@@ -15,8 +15,8 @@ TStwo implements a Circle STARK prover and verifier in TypeScript. It targets th
 [Stwo revision pinned by this repository](https://github.com/starkware-libs/stwo/tree/7452572803436df0674ab2c7c619568949757591).
 The TypeScript core proves and verifies mixed-height components and LogUp
 with BLAKE2s or Poseidon252. Separate GKR APIs handle product and lookup layers.
-WebAssembly SIMD acceleration is optional. The Cairo frontend runs in TypeScript
-and uses a native VM and Cairo prover. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
+WebAssembly SIMD acceleration is optional. The standalone Cairo path executes compiled programs, expands the witness and
+proves in TypeScript. Rust provides a separate interoperability oracle. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
 for measured results and limitations.
 
 ## Prove a constraint
@@ -84,14 +84,55 @@ to `verifyGkrOrThrow(inputs, bytes, expected)`. See the
 
 ## Cairo
 
-The [Cairo frontend](packages/cairo/index.ts) accepts compiled Cairo program
-JSON in the pinned VM's proof mode. It calls the native VM, adapts the trace
-and memory in TypeScript, then invokes the pinned native Cairo prover. It
-compares the TypeScript encoding of the full proof against Rust, checks the
-public lookup sum and verifies the PCS openings and FRI in TypeScript. The
-native verifier checks the Cairo AIR. This requires Bun, Rust nightly,
-Git and substantial memory or disk scratch. See the [report](PROVER_IMPLEMENTATION_SUMMARY.md)
-for exact pins, memory requirements and benchmark scope.
+### Standalone TypeScript
+
+The [standalone prover](packages/cairo/prove.ts) takes compiled Cairo Zero JSON in
+the pinned `all_cairo_stwo` proof layout. Use Bun to build the local
+AssemblyScript kernels and Node bundle. No Rust toolchain or native prover is
+required. The bundled test profiles use deliberately low security parameters.
+Use them only for interoperability tests.
+
+```sh
+bun run cairo:build
+bun run cairo:standalone packages/cairo/test-params.json compiled.json proof.bin
+```
+
+The Node command uses four workers by default for public columns. Set
+`CAIRO_WORKERS=1` for serial preprocessing. Append additional input/output
+pairs to reuse preprocessing within a single process. A `.bin` suffix selects
+full Rust bincode, other suffixes select CairoProof JSON. Output files are
+created exclusively.
+
+Use the canonical public table for Pedersen and the all-builtins case. The
+Bun command maps large arrays and Merkle levels into a private temporary
+directory. Allow at least 24 GiB of free disk space per proof. Scratch may
+contain witness-derived data. Use a trusted local filesystem.
+
+```sh
+CAIRO_SCRATCH="$PWD" bun run cairo:mapped packages/cairo/test-params-all.json compiled.json proof.bin
+```
+
+The [module](packages/cairo/index.ts) exports `executeCairo`, `adaptCairo`,
+`expandWitness`, `preprocess`, `proveCairoStandalone` and `checkCairoExecution`.
+The last re-executes the program and checks a JSON proof against the derived
+statement and AIR. Pass trusted `{powBits, queries, pedersen}` parameters.
+The VM supports the reference layout and the segment allocation hint. It
+rejects other executed hints. See the [report](PROVER_IMPLEMENTATION_SUMMARY.md)
+for coverage, resource usage and limitations.
+
+### Independent Rust comparison
+
+The following commands require the pinned native reference. The compare
+command generates two proofs, compares every byte and feeds the TypeScript
+binary into the Rust verifier. With no case names it runs all nine programs.
+
+```sh
+bun run cairo:setup
+bun run cairo:build
+RAYON_NUM_THREADS=4 TSTWO_DISK_SCRATCH=1 bun run cairo:compare bitwise
+```
+
+The older hybrid path remains available for comparison.
 
 ```sh
 bun run cairo:setup

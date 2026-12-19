@@ -25,6 +25,7 @@ export function quotients(
   xs: Uint32Array,
   ys: Uint32Array,
   row: (i: number) => ArrayLike<number>,
+  destination?: Uint32Array,
 ): Q[] {
   const groups = new Map<number, { cols: number[]; values: Q[] }>();
   offsets.forEach((mask, col) =>
@@ -35,7 +36,8 @@ export function quotients(
       g.values.push(samples[col]![j]!);
     }),
   );
-  const out = Array<Q>(xs.length).fill(zero);
+  if (!groups.size) return Array<Q>(xs.length).fill(zero);
+  const out: Q[] = [];
   for (const [m, { cols, values }] of groups) {
     const { x, y } = points.get(m)!;
     const c = minus(conjugate(y), y);
@@ -51,9 +53,25 @@ export function quotients(
       intercept = plus(intercept, times(power, minus(times(v, c), times(a, y))));
       weights.push(times(power, c));
     }
-    if (groups.size === 1) {
-      const fast = fastQuotient(x, y, slope, intercept, weights, cols, xs, ys, row);
-      if (fast) return fast;
+    {
+      const fast = fastQuotient(
+        x,
+        y,
+        slope,
+        intercept,
+        weights,
+        cols,
+        xs,
+        ys,
+        row,
+        groups.size === 1 ? destination : undefined,
+      );
+      if (fast) {
+        if (groups.size === 1) return fast;
+        if (!out.length) for (let i = 0; i < xs.length; i++) out.push(fast[i]!);
+        else for (let i = 0; i < xs.length; i++) out[i] = plus(times(out[i] ?? zero, power), fast[i]!);
+        continue;
+      }
     }
     // D = (Re(x)-X) Im(y) - (Re(y)-Y) Im(x), a CM31 value.
     // Batch-invert the M31 norms, including when only verifying sparse rows.
@@ -86,7 +104,7 @@ export function quotients(
       }
       const numerator = minus([a, b, c0, d], plus(scale(slope, ys[i]!), intercept));
       const reciprocal: Q = [mul(re[i]!, inverses[i]!), sub(0, mul(im[i]!, inverses[i]!)), 0, 0];
-      out[i] = plus(times(out[i]!, power), times(numerator, reciprocal));
+      out[i] = plus(times(out[i] ?? zero, power), times(numerator, reciprocal));
     }
   }
   return out;

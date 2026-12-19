@@ -49,6 +49,7 @@ export interface Row {
   addConstraint(value: Expr): void;
 }
 export interface Air {
+  lookupBatchSize?: 1 | 2;
   logSize(): number;
   maxConstraintLogDegreeBound(): number;
   evaluate(row: Row): unknown;
@@ -104,7 +105,8 @@ export function compile(air: Air) {
     },
     addConstraint(expr) {
       check(expr.belongsTo(ops), 'unrelated AIR expressions');
-      check(expr.degree <= 2 ** (comp - log), 'constraint exceeds declared degree');
+      // Dividing by the degree-N trace vanishing polynomial removes one factor of N.
+      check(expr.degree <= 1 + 2 ** (comp - log), 'constraint exceeds declared degree');
       constraints.push(expr.id);
     },
   };
@@ -166,6 +168,19 @@ export function compile(air: Air) {
     const values = secureRegs(samples);
     return constraints.map((i) => values[i]!);
   }
-  return { log, comp, fixed, fixedIds, offsets, constraints, ops, base, secure, secureRegs, relations };
+  return {
+    batchSize: air.lookupBatchSize ?? 2,
+    log,
+    comp,
+    fixed,
+    fixedIds,
+    offsets,
+    constraints,
+    ops,
+    base,
+    secure,
+    secureRegs,
+    relations,
+  };
 }
 export type Program = ReturnType<typeof compile>;

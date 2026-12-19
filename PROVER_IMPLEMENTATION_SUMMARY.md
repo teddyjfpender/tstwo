@@ -88,7 +88,37 @@ RUNS=21 bun run bench:node
 The Rust command prints nanoseconds per case. Discard the first three runs
 per case. Use `bun run parity` and `bun run parity:fast` for the reverse checks.
 
-## Cairo proof path
+## Standalone Cairo
+
+The TypeScript prover accepts compiled Cairo Zero in the proof layout of
+`stwo-cairo` at `921797c40598babfcf1b7270e6cb559fd3f935da`. It executes the
+relocatable VM, builds a memory dictionary and instruction cache, expands
+opcode, memory, range, bitwise, modular, BLAKE, Poseidon and Pedersen traces,
+then uses the mixed-height STARK prover with the Cairo transcript. It returns
+the full claim, interaction claim and proof in JSON and bincode. Both public
+commitments are recomputed from the public data and checked against the pinned
+roots. Reuse a trusted preprocessing object only with the matching profile.
+
+The [generator](packages/cairo/generate/regenerate.sh) extracts symbolic AIR
+expressions and straight-line witness operations from the pinned Rust source.
+The resulting compressed program is data interpreted in TypeScript. It contains
+no compiled Rust, proof, trace or per-program constants. To regenerate after
+`bun run cairo:setup`, install Python packages `tree-sitter==0.27.0` and
+`tree-sitter-rust==0.24.2`, then run
+`bash packages/cairo/generate/regenerate.sh`. The generator also trims the
+nine upstream programs to the fields consumed by the VM and saves SHA-256
+digests of the independent Rust VM JSON, claim JSON and length-prefixed
+little-endian base columns for tests. The prover never reads test vectors.
+
+The VM expects the all-Cairo-Stwo builtin list, start PC 0, end PC 4 and the
+proof-mode stack layout. It supports the allocation hint
+`memory[ap] = segments.add()`. Other Python hints and alternative runner
+layouts are outside this implementation. There is no source or Sierra
+compiler. The supported Cairo PCS profile uses BLAKE2s, log blowup 1 and
+a constant last layer. The bundled profiles have 8 PCS PoW bits and 18
+queries and are unsuitable for production. This code has not been audited.
+
+## Native reference and hybrid Cairo proof path
 
 The [setup script](packages/cairo/native/setup.sh) uses
 [stwo-cairo 921797c4](https://github.com/starkware-libs/stwo-cairo/tree/921797c40598babfcf1b7270e6cb559fd3f935da)
@@ -111,8 +141,8 @@ by the VM in proof mode with the all_cairo_stwo layout and built-in hints.
    the TypeScript binary to the native verifier. The checked-in compressed
    all-opcode fixture lets CI test the TypeScript checks without Rust.
 
-The VM, witness expansion and full AIR evaluation remain native dependencies.
-The additional TypeScript checks alone are insufficient for Cairo verification.
+The hybrid API still relies on the native driver. Its partial PCS check alone
+does not validate the Cairo AIR. The separate standalone replay checks it.
 The test inputs do not cover every Cairo program or hint. There is no Cairo
 source or Sierra compiler in this package. These test parameters use 8 PCS
 PoW bits, log blowup 1, 18 queries and a constant last layer. They are unsuitable
@@ -125,7 +155,7 @@ with O_TMPFILE support. Allow at least 24 GiB free for the canonical run.
 Without this option, the native backend needs substantial RAM. Run one
 Cairo proof at a time on memory-limited machines.
 
-### Cairo measurements
+### Earlier hybrid measurements
 
 All nine adapter outputs matched Rust byte for byte after sorting the
 instruction cache by address. Adapter timings are upper medians of 30

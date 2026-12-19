@@ -4,6 +4,7 @@ import type { Q } from './math';
 // code from a proof. The default prover does not require WebAssembly.
 type HashKernel = (src: number, dst: number, n: number) => void;
 interface Exports {
+  tableAir: (n: number, fixed: number, count: number, step: number, buf: number, scale: number) => void;
   column: (op: number, dest: number, a: number, b: number, n: number) => void;
   accumulate: (out: number, src: number, n: number, a: number, b: number, c: number, d: number) => void;
   normalize: (out: number, n: number, offset: number, count: number, scalar: number) => void;
@@ -27,6 +28,9 @@ interface Exports {
     out: number,
   ) => number;
   memory: { buffer: ArrayBuffer; grow: (pages: number) => number };
+  hash1: HashKernel;
+  hash10: HashKernel;
+  hash17: HashKernel;
   hash4: HashKernel;
   hash8: HashKernel;
   hash16: HashKernel;
@@ -77,10 +81,27 @@ export function fastLevel(
   width: number,
   children?: Uint8Array,
   row?: (i: number) => ArrayLike<number>,
-) {
+  target?: Uint8Array,
+): Uint8Array | undefined {
   if (!active || n < 4 || n % 4) return;
   const w = children ? 16 + width : width;
-  if (w !== 4 && w !== 8 && w !== 16 && w !== 20) return;
+  if (![1, 4, 8, 10, 16, 17, 20, 32, 73].includes(w)) return;
+  const kernel = active[('hash' + w) as 'hash4'];
+  if (!kernel) return;
+  if (n > 262144) {
+    const out = new Uint8Array(32 * n);
+    for (let i = 0; i < n; i += 262144) {
+      const m = Math.min(262144, n - i);
+      fastLevel(
+        m,
+        width,
+        children?.subarray(i * 64, (i + m) * 64),
+        row ? (j) => row(i + j) : undefined,
+        out.subarray(i * 32, (i + m) * 32),
+      );
+    }
+    return out;
+  }
   const len = n * w * 4;
   if (len + 32 * n > maxBytes) return;
   const buf = scratch(len + 32 * n);
@@ -100,8 +121,13 @@ export function fastLevel(
       for (let j = 0; j < w; j++) words[i * w + j] = r[j]!;
     }
   }
-  active[w === 4 ? 'hash4' : w === 8 ? 'hash8' : w === 16 ? 'hash16' : 'hash20'](base, base + len, n);
-  return new Uint8Array(buf, base + len, 32 * n).slice();
+  kernel(base, base + len, n);
+  const view = new Uint8Array(buf, base + len, 32 * n);
+  if (target) {
+    target.set(view);
+    return target;
+  }
+  return view.slice();
 }
 export function fastTransform(
   input: Uint32Array,
@@ -110,7 +136,7 @@ export function fastTransform(
   inverse: boolean,
   normalizer: number,
 ) {
-  if (!active || n < 128 || n * 8 > maxBytes) return;
+  if (!active || n < 128 || n * 8 > 2 * maxBytes) return;
   const buf = scratch(n * 8);
   const data = new Uint32Array(buf, base, n);
   data.set(input);
@@ -136,14 +162,14 @@ function result(a: Uint32Array, i: number, n: number) {
   return values;
 }
 export function fastFold(
-  line: Q[],
-  circle: Q[] | undefined,
+  line: Q[] | Uint32Array,
+  circle: Q[] | Uint32Array | undefined,
   x: Uint32Array | undefined,
   y: Uint32Array | undefined,
   alpha: Q,
   alpha2: Q,
 ) {
-  const n = (line.length || circle!.length) / 2;
+  const n = x?.length ?? y!.length;
   const size = (12 + 22 * n) * 4;
   if (!active || n < 64 || size > maxBytes) return;
   const a = new Uint32Array(scratch(size), base, size / 4);
@@ -156,11 +182,13 @@ export function fastFold(
     out = py + n;
   if (x) {
     a.set(x, px);
-    for (let i = 0; i < line.length; i++) put(a, l + 4 * i, line[i]!);
+    if (line instanceof Uint32Array) a.set(line, l);
+    else for (let i = 0; i < line.length; i++) put(a, l + 4 * i, line[i]!);
   }
   if (y && circle) {
     a.set(y, py);
-    for (let i = 0; i < circle.length; i++) put(a, c + 4 * i, circle[i]!);
+    if (circle instanceof Uint32Array) a.set(circle, c);
+    else for (let i = 0; i < circle.length; i++) put(a, c + 4 * i, circle[i]!);
   }
   active.foldLayer(
     n,
@@ -171,7 +199,7 @@ export function fastFold(
     base + 4 * py,
     base + 4 * out,
   );
-  return result(a, out, n);
+  return a.slice(out, out + n * 4);
 }
 export function fastQuotient(
   x: Q,
@@ -183,7 +211,8 @@ export function fastQuotient(
   xs: Uint32Array,
   ys: Uint32Array,
   row: (i: number) => ArrayLike<number>,
-) {
+  destination?: Uint32Array,
+): Q[] | undefined {
   const n = xs.length,
     w = weights.length,
     px = 16 + 4 * w,
@@ -192,7 +221,34 @@ export function fastQuotient(
     temp = rows + n * w,
     out = temp + 4 * n;
   const size = (out + 4 * n) * 4;
-  if (!active || n < 128 || size > maxBytes) return;
+  if (!active || n < 128) return;
+  if (size > maxBytes) {
+    const half = n >>> 1;
+    if (half < 128) return;
+    const a = fastQuotient(
+      x,
+      y,
+      slope,
+      intercept,
+      weights,
+      cols,
+      xs.subarray(0, half),
+      ys.subarray(0, half),
+      row,
+    );
+    const b = fastQuotient(
+      x,
+      y,
+      slope,
+      intercept,
+      weights,
+      cols,
+      xs.subarray(half),
+      ys.subarray(half),
+      (i) => row(i + half),
+    );
+    return a && b ? a.concat(b) : undefined;
+  }
   const a = new Uint32Array(scratch(size), base, size / 4);
   put(a, 0, x);
   put(a, 4, y);
@@ -218,6 +274,10 @@ export function fastQuotient(
     )
   )
     throw new Error('zero denominator');
+  if (destination) {
+    destination.set(a.subarray(out, out + 4 * n));
+    return [];
+  }
   return result(a, out, n);
 }
 
@@ -259,5 +319,68 @@ export function fastComposition(
   }
   for (let i = 0; i < n; i += block) active.normalize(dest, n, i, block, reciprocal(i));
   for (let k = 0; k < 4; k++) cols[k]!.set(mem.subarray(out + n * k, out + n * (k + 1)));
+  return true;
+}
+
+// BLAKE2s(digest || nonce.to_le_bytes()) in increasing nonce order.
+export function fastGrind(bytes: Uint8Array, bits: number) {
+  if (!active?.hash10 || bits < 14) return;
+  const n = 8192,
+    data = new Uint32Array(scratch(72 * n), base, 18 * n);
+  const digest = new Uint32Array(bytes.slice().buffer);
+  for (let i = 0; i < n; i++) data.set(digest, i * 10);
+  const mask = 2 ** bits - 1;
+  for (let hi = 0; hi < 2 ** 32; hi++) {
+    for (let i = 0; i < n; i++) data[10 * i + 9] = hi;
+    for (let start = 0; start < 2 ** 32; start += n) {
+      for (let i = 0; i < n; i++) data[10 * i + 8] = start + i;
+      active.hash10(base, base + n * 40, n);
+      for (let i = 0; i < n; i++)
+        if ((data[n * 10 + i * 8]! & mask) === 0) return (BigInt(hi) << 32n) + BigInt(start + i);
+    }
+  }
+  throw Error('nonce exhausted');
+}
+export function fastTable(
+  p: Program,
+  cols: Uint32Array[],
+  extra: Uint32Array[],
+  weights: Q[],
+  start: number,
+  out: Uint32Array[],
+  shift: Q,
+  coefficients: Q[][],
+  inv: (i: number) => number,
+  previous: (i: number) => number,
+) {
+  if (!active?.tableAir || p.log < 8) return false;
+  const n = Math.min(65536, 2 ** p.log),
+    batches = extra.length / 4,
+    all = cols.concat(extra);
+  const header = 4 + coefficients.length * 4 * (1 + p.fixed) + 4 * batches + 16;
+  const size = header + n * (all.length + 8);
+  if (4 * size > maxBytes) return false;
+  const buf = new Uint32Array(scratch(4 * size), base, size);
+  put(buf, 0, shift);
+  let ptr = 4;
+  for (const row of coefficients)
+    for (const q of row) {
+      put(buf, ptr, q);
+      ptr += 4;
+    }
+  for (let j = 0; j < batches; j++) {
+    put(buf, ptr, weights[start + j]!);
+    ptr += 4;
+  }
+  for (let i = 0; i < 2 ** p.comp; i += n) {
+    for (let k = 0; k < all.length; k++) buf.set(all[k]!.subarray(i, i + n), header + n * k);
+    const a = header + n * all.length;
+    for (let j = 0; j < n; j++) {
+      const prev = previous(i + j);
+      for (let h = 0; h < 4; h++) buf[a + h * n + j] = extra[extra.length - 4 + h]![prev]!;
+    }
+    active.tableAir(n, p.fixed, coefficients.length, p.batchSize, base, inv(i));
+    for (let h = 0; h < 4; h++) out[h]!.set(buf.subarray(a + (4 + h) * n, a + (5 + h) * n), i);
+  }
   return true;
 }

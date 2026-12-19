@@ -106,17 +106,7 @@ export function checkNativeCairo(proof: Uint8Array, sizes: number[][]) {
   for (const v of [c.powBits, c.logBlowup, c.queries, c.logLast]) ch.mix_u64(v);
   mix(ch, p.roots[0]!);
   const data: PublicData = raw.claim.public_data;
-  mixPublic(ch, data);
-  function claim(value: unknown, key: string) {
-    if (value === null || key === 'public_data' || key === 'range_checks') return;
-    if (typeof value === 'number') {
-      ch.mix_u64(value);
-      return;
-    }
-    if (Array.isArray(value)) ch.mix_u64(value.length);
-    for (const [k, v] of Object.entries(value as object)) claim(v, k);
-  }
-  claim(raw.claim, 'claim');
+  mixCairoClaim(ch, raw.claim);
   mix(ch, p.roots[1]!);
   ch.mix_u64(raw.interaction_pow);
   check(ch.trailing_zeros() >= 24, 'incorrect Cairo interaction PoW');
@@ -159,4 +149,18 @@ export function checkNativeCairo(proof: Uint8Array, sizes: number[][]) {
     max = heights[0]!;
   check(p.layers.length === max - c.logBlowup - c.logLast, 'wrong Cairo FRI depth');
   verifyOpenings({ trees, groups, sizes: heights, max, c, ch }, p, point);
+}
+
+export function mixCairoClaim(ch: Blake2sChannel, statement: { public_data: PublicData }) {
+  mixPublic(ch, statement.public_data);
+  function claim(value: unknown, key: string) {
+    if (value === null || key === 'public_data' || key === 'range_checks') return;
+    if (typeof value === 'number') {
+      ch.mix_u64(value);
+      return;
+    }
+    if (Array.isArray(value)) ch.mix_u64(value.length);
+    for (const [k, v] of Object.entries(value as object)) claim(v, k);
+  }
+  claim(statement, 'claim');
 }

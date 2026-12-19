@@ -1,0 +1,97 @@
+import { fillPedersen } from './pedersen';
+import { Domain } from '../core/src/stark/math';
+import { SIGMA } from '../core/src/vcs/blake2s_ref';
+import { Tree, type Rows } from '../core/src/stark/merkle';
+import keys from './protocol/keys.json';
+export const ranges = [
+  [6],
+  [8],
+  [11],
+  [12],
+  [18],
+  [19],
+  [4, 3],
+  [4, 4],
+  [5, 4],
+  [9, 9],
+  [7, 2, 5],
+  [3, 6, 6, 3],
+  [4, 4, 4, 4],
+  [3, 3, 3, 3, 3],
+];
+export function publicColumns(pedersen = false, points?: Uint32Array[]) {
+  const cols: { name: string; log: number; value: (i: number) => number }[] = [];
+  for (let log = 4; log <= 24; log++) cols.push({ name: 'seq_' + log, log, value: (i) => i });
+  for (const n of [4, 7, 8, 9, 10])
+    for (let k = 0; k < 3; k++)
+      cols.push({
+        name: 'bitwise_xor_' + n + '_' + k,
+        log: 2 * n,
+        value: (i) => {
+          const a = i >>> n,
+            b = i & ((1 << n) - 1);
+          return k === 0 ? a : k === 1 ? b : a ^ b;
+        },
+      });
+  for (const r of ranges)
+    if (r.length > 1)
+      r.forEach((bits, k) => {
+        const shift = r.slice(k + 1).reduce((a, b) => a + b, 0);
+        cols.push({
+          name: 'range_check_' + r.join('_') + '_column_' + k,
+          log: r.reduce((a, b) => a + b),
+          value: (i) => (i >>> shift) & ((1 << bits) - 1),
+        });
+      });
+  for (let k = 0; k < 30; k++)
+    cols.push({ name: 'poseidon_round_keys_' + k, log: 6, value: (i) => keys[i < 35 ? i : 0]![k]! });
+  for (let k = 0; k < 16; k++)
+    cols.push({ name: 'blake_sigma_' + k, log: 4, value: (i) => SIGMA[i < 10 ? i : 0]![k]! });
+  if (pedersen)
+    for (let k = 0; k < 56; k++)
+      cols.push({ name: 'pedersen_points_' + k, log: 23, value: (i) => points![k]![i]! });
+  return cols.sort((a, b) => b.log - a.log);
+}
+export function reader(cols: Uint32Array[]) {
+  const r = new Uint32Array(cols.length);
+  return (i: number) => {
+    for (let j = 0; j < cols.length; j++) r[j] = cols[j]![i]!;
+    return r;
+  };
+}
+export interface Preparation {
+  pedersen?: boolean;
+  store?: (name: string, data: Uint8Array) => Uint8Array;
+}
+export function preprocess({ pedersen = false, store = (_, v) => v }: Preparation = {}) {
+  const save = (name: string, v: Uint32Array) => {
+    const b = store(name, new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    return new Uint32Array(b.buffer, b.byteOffset, v.length);
+  };
+  const points = pedersen
+    ? Array.from({ length: 56 }, (_, i) => save('b' + i, new Uint32Array(2 ** 23)))
+    : [];
+  if (pedersen) fillPedersen(points);
+  const info = publicColumns(pedersen, points),
+    polys: Uint32Array[] = [],
+    ext: Uint32Array[] = [];
+  let d: Domain | undefined, e: Domain | undefined;
+  for (const [i, { name, log, value }] of info.entries()) {
+    if (d?.log !== log) {
+      e = d?.log === log + 1 ? d : new Domain(log + 1);
+      d = new Domain(log);
+    }
+    const point = name.startsWith('pedersen_points_');
+    const v = point ? points[Number(name.slice(16))]! : new Uint32Array(2 ** log);
+    if (!point) for (let j = 0; j < v.length; j++) v[j] = value(j);
+    const a = d.transform(v, true);
+    polys.push(save('p' + i, a));
+    ext.push(save('x' + i, e!.transform(a, false)));
+  }
+  const rows: Rows = new Map();
+  for (const l of new Set(info.map((v) => v.log)))
+    rows.set(l + 1, reader(ext.filter((_, i) => info[i]!.log === l)));
+  const tree = new Tree(25, rows, 'blake2s', 25, (l, v) => store('t' + l, v));
+  return { tree, polys, ext, pedersen, points };
+}
+export type Preprocessing = ReturnType<typeof preprocess>;

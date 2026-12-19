@@ -140,3 +140,40 @@ export function encodeNativeCairoProof(proof: Uint8Array) {
   encodeField(p.interaction_claim, 'interaction_claim', '');
   return { stark, bincode: Buffer.concat([Uint8Array.from(bytes), stark]) };
 }
+
+export const feltJson = ([a, b, c, d]: Q): Felt => [
+  [a, b],
+  [c, d],
+];
+export function starkJson(p: Proof): StarkJson {
+  const c = p.config;
+  const decommit = (hashes: Uint8Array[]) => ({
+    hash_witness: hashes.map((h) => Array.from(h)),
+    column_witness: [],
+  });
+  const layers = p.layers.map((l) => ({
+    fri_witness: l.witness.map(feltJson),
+    decommitment: decommit(l.hashes),
+    commitment: Array.from(l.root),
+  }));
+  return {
+    config: {
+      pow_bits: c.powBits,
+      fri_config: {
+        log_blowup_factor: c.logBlowup,
+        log_last_layer_degree_bound: c.logLast,
+        n_queries: c.queries,
+      },
+    },
+    commitments: p.roots.map((h) => Array.from(h)),
+    sampled_values: p.samples.map((t) => t.map((col) => col.map(feltJson))),
+    decommitments: p.paths.map(decommit),
+    queried_values: p.values,
+    proof_of_work: Number(p.nonce),
+    fri_proof: {
+      first_layer: layers[0]!,
+      inner_layers: layers.slice(1),
+      last_layer_poly: { coeffs: p.last.map(feltJson), log_size: c.logLast },
+    },
+  };
+}

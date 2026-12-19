@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 // Generate a fixed ten-round SIMD schedule. Each lane is an independent row.
-// Messages occupy 4, 8 or 16 words, including the 16-word Merkle parent.
+// Include single-column leaves, mixed-height parents and the 10-word PoW input.
 let code = readFileSync('kernels/field.asc', 'utf8');
 const emit = (s: string) => {
   code += '\n' + s;
@@ -50,7 +50,7 @@ for (const n of [7, 12])
   emit(
     `@inline function rot${n}(v:v128):v128 {return v128.or(i32x4.shr_u(v,${n}),i32x4.shl(v,${32 - n}));}`,
   );
-for (const width of [4, 8, 16, 20]) {
+for (const width of [1, 4, 8, 10, 16, 17, 20, 32, 73]) {
   emit(`export function hash${width}(src:usize,dst:usize,n:u32):void {
    for(let row:u32=0;row<n;row+=4){`);
   const init = IV.map((x, i) => (x ^ (i === 0 ? 0x1010020 : 0)) | 0);
@@ -59,7 +59,13 @@ for (const width of [4, 8, 16, 20]) {
     const count = Math.min(16, width - block);
     const final = block + count === width;
     emit('{');
-    for (let j = 0; j < count; j += 4) transpose('src+' + 4 * block, j, width);
+    for (let j = 0; j + 4 <= count; j += 4) transpose('src+' + 4 * block, j, width);
+    for (let j = count - (count % 4); j < count; j++) {
+      const word = (lane: number) => `load<i32>(src+${(lane * width + block + j) * 4})`;
+      emit(`let m${j}=i32x4.splat(${word(0)});`);
+      for (let lane = 1; lane < 4; lane++)
+        emit(`m${j}=i32x4.replace_lane(m${j},${lane},${word(lane)});`);
+    }
     for (let j = count; j < 16; j++) emit(`const m${j}=i32x4.splat(0);`);
     const iv = IV.map((x, i) => x ^ (i === 4 ? 4 * (block + count) : i === 6 && final ? -1 : 0));
     init.forEach((_, i) => emit(`let v${i}=h${i};`));

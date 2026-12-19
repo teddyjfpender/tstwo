@@ -89,3 +89,8 @@ export function verifyCairoOrThrow(
       throw new Error('unexpected Cairo statement');
   });
 }
+
+export { executeCairo } from './vm';
+export { expandWitness } from './witness';
+export { preprocess, type Preprocessing } from './public';
+export { proveCairoStandalone, checkCairoExecution, type ProvingOptions } from './prove';

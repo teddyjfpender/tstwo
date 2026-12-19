@@ -1,4 +1,4 @@
-import { fastFold } from './accelerator';
+import { fastGrind, fastFold } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { Poseidon252MerkleChannel } from '../vcs/poseidon252_merkle';
 import { felt } from './poseidon';
@@ -33,7 +33,7 @@ export function mix(ch: Transcript, root: Hash) {
 }
 export const draw = (ch: Transcript) => unbox(ch.draw_felt());
 
-function grind(ch: Transcript, bits: number): bigint {
+export function grind(ch: Transcript, bits: number): bigint {
   if (ch instanceof Poseidon252Channel) {
     for (let i = 0n; i < 1n << 64n; i++) {
       const candidate = ch.clone();
@@ -44,6 +44,8 @@ function grind(ch: Transcript, bits: number): bigint {
   }
   const block = new Block();
   const bytes = ch.digestBytes();
+  const nonce = fastGrind(bytes, bits);
+  if (nonce !== undefined) return nonce;
   const input = new DataView(bytes.buffer, bytes.byteOffset);
   for (let j = 0; j < 8; j++) block.words[j] = input.getUint32(4 * j, true);
   const digest = new Uint8Array(32),
@@ -71,7 +73,7 @@ function fold(a: Q, b: Q, alpha: Q, reciprocal: number): Q {
 
 // Interpolate a line polynomial in the x, double(x), ... basis.
 // Rust stores the surviving coefficients in bit-reversed order.
-function finalPolynomial(line: Q[], domain: Domain, logLast: number) {
+function finalPolynomial(line: Q[], domain: Pick<Domain, 'backward'>, logLast: number) {
   const n = line.length,
     bound = 2 ** logLast;
   for (let h = 1, s = 1; h < n; h *= 2, s++) {
@@ -100,11 +102,40 @@ function evaluateLast(coeffs: Q[], x: number): Q {
   return a[0]!;
 }
 
-type FullLayer = { tree: Tree; columns: Map<number, Q[]> };
-function commit(ch: Transcript, log: number, columns: Map<number, Q[]>): FullLayer {
+// Large FRI columns use contiguous coordinate limbs. Empty columns denote
+// the all-zero quotient for a height without sampled columns.
+export type FriColumn = Q[] | Uint32Array;
+function read(v: FriColumn, i: number): Q {
+  if (!v.length) return zero;
+  if (!(v instanceof Uint32Array)) return v[i]!;
+  return [v[4 * i]!, v[4 * i + 1]!, v[4 * i + 2]!, v[4 * i + 3]!];
+}
+type FullLayer = { tree: Tree; columns: ReadonlyMap<number, FriColumn> };
+function commit(
+  ch: Transcript,
+  log: number,
+  columns: ReadonlyMap<number, FriColumn>,
+  store?: LayerStore,
+): FullLayer {
   const rows: Rows = new Map();
-  for (const [l, v] of columns) rows.set(l, (i) => v[i]!);
-  const tree = new Tree(log, rows, ch instanceof Poseidon252Channel ? 'poseidon252' : 'blake2s');
+  let dense = -1;
+  for (const [l, v] of columns) {
+    if (v.length) dense = Math.max(dense, l);
+    if (v instanceof Uint32Array) {
+      const row = new Uint32Array(4);
+      rows.set(l, (i) => {
+        for (let j = 0; j < 4; j++) row[j] = v[4 * i + j]!;
+        return row;
+      });
+    } else rows.set(l, (i) => read(v, i));
+  }
+  const tree = new Tree(
+    log,
+    rows,
+    ch instanceof Poseidon252Channel ? 'poseidon252' : 'blake2s',
+    dense,
+    store,
+  );
   mix(ch, tree.root);
   return { tree, columns };
 }
@@ -115,43 +146,80 @@ function open({ tree, columns }: FullLayer, qs: number[]): Layer {
     const known = new Set(qs.map((i) => i >>> (tree.log - l)));
     const indices = pairs([...known]);
     positions.set(l, indices);
-    for (const i of indices) if (!known.has(i)) witness.push(v[i]!);
+    for (const i of indices) if (!known.has(i)) witness.push(read(v, i));
   }
   return { root: tree.root, hashes: tree.open(positions), witness };
 }
 
 // The first tree commits to one circle quotient per distinct degree.
 // Each smaller column joins the line accumulator at its own folded size.
+export type LayerStore = (log: number, data: Uint8Array) => Uint8Array;
 export function commitFri(
   ch: Transcript,
   c: Config,
-  columns: Map<number, Q[]>,
-  domain: (l: number) => Domain,
+  columns: ReadonlyMap<number, FriColumn>,
+  domain: (l: number) => Pick<Domain, 'backward'>,
+  store?: LayerStore,
 ) {
   const max = Math.max(...columns.keys());
-  const trees = [commit(ch, max, columns)];
-  let line: Q[] = [];
+  const trees = [commit(ch, max, columns, store)];
+  let line: FriColumn = [];
   for (let l = max; l > c.logBlowup + c.logLast; l--) {
-    if (l < max) trees.push(commit(ch, l, new Map([[l, line]])));
+    if (l < max) trees.push(commit(ch, l, new Map([[l, line]]), store));
     const alpha = draw(ch),
       alpha2 = times(alpha, alpha),
       circle = columns.get(l);
-    const xt = l < max ? domain(l + 1).backward[1]! : undefined;
-    const yt = circle ? domain(l).backward[0]! : undefined;
-    const fast = fastFold(line, circle, xt, yt, alpha, alpha2);
-    if (fast) {
-      line = fast;
-      continue;
-    }
-    const next: Q[] = [];
-    for (let i = 0; i < 2 ** l; i += 2) {
-      let v = xt ? fold(line[i]!, line[i + 1]!, alpha, xt[i / 2]!) : zero;
-      if (circle) v = plus(times(v, alpha2), fold(circle[i]!, circle[i + 1]!, alpha, yt![i / 2]!));
-      next.push(v);
+    if (!line.length && !circle?.length) continue;
+    const xt = line.length ? domain(l + 1).backward[1]! : undefined;
+    const yt = circle?.length ? domain(l).backward[0]! : undefined;
+    const n = 2 ** (l - 1);
+    const next: FriColumn = l >= 15 ? new Uint32Array(4 * n) : new Array<Q>(n);
+    for (let offset = 0; offset < n; offset += 65536) {
+      const count = Math.min(n - offset, 65536);
+      const part = (v: FriColumn) =>
+        v instanceof Uint32Array
+          ? v.subarray(8 * offset, 8 * (offset + count))
+          : v.slice(2 * offset, 2 * (offset + count));
+      const fast =
+        circle && !circle.length
+          ? undefined
+          : fastFold(
+              part(line),
+              circle ? part(circle) : undefined,
+              xt?.subarray(offset, offset + count),
+              yt?.subarray(offset, offset + count),
+              alpha,
+              alpha2,
+            );
+      if (fast && next instanceof Uint32Array) {
+        next.set(fast, 4 * offset);
+        continue;
+      }
+      for (let j = 0; j < count; j++) {
+        const i = 2 * (offset + j);
+        let v: Q;
+        if (fast) v = read(fast, j);
+        else {
+          v = xt ? fold(read(line, i), read(line, i + 1), alpha, xt[i / 2]!) : zero;
+          if (circle)
+            v = plus(
+              times(v, alpha2),
+              circle.length ? fold(read(circle, i), read(circle, i + 1), alpha, yt![i / 2]!) : zero,
+            );
+        }
+        if (next instanceof Uint32Array) next.set(v, 4 * (offset + j));
+        else next[offset + j] = v;
+      }
     }
     line = next;
   }
-  const last = finalPolynomial(line, domain(c.logBlowup + c.logLast + 1), c.logLast);
+  const last = finalPolynomial(
+    line instanceof Uint32Array
+      ? Array.from({ length: line.length / 4 }, (_, i) => read(line, i))
+      : line,
+    domain(c.logBlowup + c.logLast + 1),
+    c.logLast,
+  );
   ch.mix_felts(last.map(box));
   return { trees, last, max };
 }
@@ -159,10 +227,11 @@ export function commitFri(
 export function proveFri(
   ch: Transcript,
   c: Config,
-  columns: Map<number, Q[]>,
-  domain: (l: number) => Domain,
+  columns: ReadonlyMap<number, FriColumn>,
+  domain: (l: number) => Pick<Domain, 'backward'>,
+  store?: LayerStore,
 ) {
-  const { trees, last, max } = commitFri(ch, c, columns, domain);
+  const { trees, last, max } = commitFri(ch, c, columns, domain, store);
   const nonce = grind(ch, c.powBits);
   const qs = queries(ch, c, max, nonce);
   return { layers: openFri(trees, qs), last, nonce, qs };

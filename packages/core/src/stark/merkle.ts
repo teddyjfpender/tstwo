@@ -29,22 +29,45 @@ function node(left: Hash | undefined, right: Hash | undefined, row?: ArrayLike<n
 
 export class Tree {
   readonly levels: Uint8Array[] = [];
+  static fromLevels(levels: Uint8Array[]): Tree {
+    check(levels.length > 0 && levels.every((v, i) => v.length === 32 * 2 ** i), 'invalid tree levels');
+    return Object.assign(Object.create(Tree.prototype), {
+      log: levels.length - 1,
+      root: levels[0]!,
+      levels,
+    });
+  }
   readonly root: Hash;
   constructor(
     readonly log: number,
     rows: Rows,
     kind?: HashKind,
+    denseThrough = log,
+    store?: (l: number, v: Uint8Array) => Uint8Array,
   ) {
     for (let l = log; l >= 0; l--) {
-      const children = this.levels[l + 1],
-        row = rows.get(l);
-      this.levels[l] = (kind === 'poseidon252' ? poseidonLevel : hashLevel)(2 ** l, children, row);
+      const n = l > denseThrough ? 1 : 2 ** l;
+      const row = rows.get(l);
+      let children = this.levels[l + 1];
+      // Above the first nonzero quotient all subtrees are identical.
+      if (children?.length === 32) {
+        const repeated = new Uint8Array(n * 64);
+        repeated.set(children);
+        for (let i = 32; i < repeated.length; i *= 2) repeated.copyWithin(i, 0, i);
+        children = repeated;
+      }
+      const level = (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
+      this.levels[l] = store ? store(l, level) : level;
     }
     this.root = this.levels[0]!;
   }
   open(positions: Positions): Hash[] {
     const witness: Hash[] = [];
-    walk(this.log, positions, (l, i) => witness.push(this.levels[l]!.subarray(32 * i, 32 * i + 32)));
+    walk(this.log, positions, (l, i) =>
+      witness.push(
+        this.levels[l]!.length === 32 ? this.levels[l]! : this.levels[l]!.subarray(32 * i, 32 * i + 32),
+      ),
+    );
     return witness;
   }
 }
@@ -125,5 +148,8 @@ export function verifyTree(
     },
   );
   const hash = levels[0]!.get(0);
-  check(k === witness.length && hash && hash.every((v, i) => v === root[i]), 'invalid Merkle opening');
+  check(
+    k === witness.length && hash && hash.every((v, i) => v === root[i]),
+    'invalid Merkle opening ' + log,
+  );
 }

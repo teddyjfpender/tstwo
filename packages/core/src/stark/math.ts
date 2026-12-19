@@ -85,9 +85,11 @@ generators[31] = [2, 1268011823];
 for (let i = 30; i >= 0; i--) generators[i] = rotate(generators[i + 1]!, generators[i + 1]!);
 
 export function reverse(x: number, bits: number): number {
-  let r = 0;
-  for (let i = 0; i < bits; i++, x >>>= 1) r = (r << 1) | (x & 1);
-  return r;
+  x = ((x >>> 1) & 0x55555555) | ((x & 0x55555555) << 1);
+  x = ((x >>> 2) & 0x33333333) | ((x & 0x33333333) << 2);
+  x = ((x >>> 4) & 0x0f0f0f0f) | ((x & 0x0f0f0f0f) << 4);
+  x = ((x >>> 8) & 0x00ff00ff) | ((x & 0x00ff00ff) << 8);
+  return bits ? ((x >>> 16) | (x << 16)) >>> (32 - bits) : 0;
 }
 
 // Sparse point lookup for verification. Never allocate the prover domain here.
@@ -108,13 +110,16 @@ export class Domain {
     const n = 2 ** log;
     this.x = new Uint32Array(n);
     this.y = new Uint32Array(n);
-    let p = generators[log + 1]!;
+    let [x, y] = generators[log + 1]!;
+    const [a, b] = generators[Math.max(0, log - 1)] ?? [1, 0];
     for (let i = 0; i < n / 2; i++) {
       const j = reverse(i, log - 1) * 2;
-      this.x[j] = this.x[j + 1] = p[0];
-      this.y[j] = p[1];
-      this.y[j + 1] = neg(p[1]);
-      p = rotate(p, generators[log - 1]!);
+      this.x[j] = this.x[j + 1] = x;
+      this.y[j] = y;
+      this.y[j + 1] = neg(y);
+      const nx = sub(mul(x, a), mul(y, b));
+      y = add(mul(x, b), mul(y, a));
+      x = nx;
     }
     for (let s = 0; s < log; s++) {
       const t = new Uint32Array(n >>> (s + 1));
