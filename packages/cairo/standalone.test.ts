@@ -41,18 +41,36 @@ test('replay Rust proof with standalone AIR and reject a different program or pa
   const [, proof] = read('opcodes');
   const program = cases.find((x) => x.name === 'all_opcode_components')!.program;
   const params = { powBits: 8, queries: 18, pedersen: false };
-  expect(checkCairoExecution(bytes(program), bytes(proof), params)).toEqual(proof.claim.public_data);
-  expect(() => checkCairoExecution(bytes(program), bytes(proof), { ...params, queries: 19 })).toThrow(
-    'parameters',
+  expect(checkCairoExecution(bytes(program), bytes(proof), params)).toEqual(
+    proof.claim.public_data,
   );
+  expect(() =>
+    checkCairoExecution(bytes(program), bytes(proof), { ...params, queries: 19 }),
+  ).toThrow('parameters');
   proof.claim.public_data.public_memory.program[11][1][0] ^= 1;
   expect(() => checkCairoExecution(bytes(program), bytes(proof), params)).toThrow('execution');
 });
 test('unknown hints, runaway execution and invalid program words fail closed', () => {
   const p = cases[0]!.program;
-  expect(() => executeCairo(bytes({ ...p, hints: { 0: [{ code: 'raise Exception()' }] } }))).toThrow(
-    'unsupported hint',
-  );
+  expect(() =>
+    executeCairo(bytes({ ...p, hints: { 0: [{ code: 'raise Exception()' }] } })),
+  ).toThrow('unsupported hint');
   expect(() => executeCairo(bytes(p), 1)).toThrow('step limit');
   expect(() => executeCairo(bytes({ ...p, data: ['-1'] }))).toThrow('noncanonical');
+});
+
+test('invalid instruction forms fail during decoding before operand access', () => {
+  const p = cases[0]!.program;
+  // Set all three signed offsets to zero.
+  const decode = (flags: number) => () =>
+    executeCairo(
+      bytes({ ...p, hints: {}, data: [String((BigInt(flags) << 48n) | 0x800080008000n)] }),
+    );
+  expect(decode(1 << 2)).toThrow('invalid Cairo flags'); // immediate must be pc + 1
+  expect(decode((4 << 7) | (1 << 5))).toThrow('invalid Cairo flags'); // conditional jump with addition
+  expect(decode(1 << 12)).toThrow('invalid Cairo call');
+  expect(decode(2 << 12)).toThrow('invalid Cairo return');
+  expect(decode(1 << 15)).toThrow('invalid BLAKE2s flags');
+  expect(decode(2 << 15)).toThrow('invalid BLAKE2s flags');
+  expect(decode(3 << 15)).toThrow('invalid QM31 flags');
 });

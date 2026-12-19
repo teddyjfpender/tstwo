@@ -8,7 +8,10 @@ export const mod = (a: bigint) => (a < 0n || a >= prime ? ((a % prime) + prime) 
 type Address = { segment_index: number; offset: number };
 type Value = Address | bigint;
 const ptr = (segment_index: number, offset: number): Address => {
-  check(Number.isSafeInteger(offset) && offset >= 0 && offset < 2 ** 32, 'invalid VM address ' + offset);
+  check(
+    Number.isSafeInteger(offset) && offset >= 0 && offset < 2 ** 32,
+    'invalid VM address ' + offset,
+  );
   return { segment_index, offset };
 };
 const int = (x: Value | undefined) => {
@@ -100,7 +103,10 @@ export function executeCairo(compiled: Uint8Array, limit = 10_000_000): VmOutput
       program.identifiers?.['__main__.__end__']?.pc === 4,
     'unsupported Cairo proof layout',
   );
-  check(JSON.stringify(program.builtins) === JSON.stringify(builtinNames), 'unsupported builtin layout');
+  check(
+    JSON.stringify(program.builtins) === JSON.stringify(builtinNames),
+    'unsupported builtin layout',
+  );
   const code = program.data.map((x: string) => {
     const v = BigInt(x);
     check(v >= 0n && v < prime, 'noncanonical program word');
@@ -170,9 +176,26 @@ export function executeCairo(compiled: Uint8Array, limit = 10_000_000): VmOutput
         [0, 1, 2, 4].includes(op) &&
         [0, 1, 2, 4].includes(jump) &&
         upd !== 3 &&
-        arith !== 3,
+        arith !== 3 &&
+        (jump !== 4 || arith === 0) &&
+        (mode !== 1 || off(32n) === 1),
       'invalid Cairo flags',
     );
+    // Mirror the pinned cairo-vm decoder before touching operand memory.
+    if (ext === 1 || ext === 2)
+      check(
+        op === 0 && (mode === 2 || mode === 4) && !arith && !jump && upd !== 1,
+        'invalid BLAKE2s flags',
+      );
+    if (ext === 3)
+      check(op === 4 && mode !== 0 && arith !== 0 && !jump && upd !== 1, 'invalid QM31 flags');
+    if (op === 1)
+      check(off(0n) === 0 && off(16n) === 1 && !upd && (f & 3) === 0, 'invalid Cairo call');
+    if (op === 2)
+      check(
+        off(0n) === -2 && off(32n) === -1 && (f & 1) === 1 && mode === 2 && !arith && jump === 1,
+        'invalid Cairo return',
+      );
     const da = ptr(1, (f & 1 ? fp : ap) + off(0n)),
       xa = ptr(1, (f & 2 ? fp : ap) + off(16n)),
       next = pc + (mode === 1 ? 2 : 1);
@@ -213,8 +236,8 @@ export function executeCairo(compiled: Uint8Array, limit = 10_000_000): VmOutput
         });
       const out = address(load(ptr(1, ap)));
       check(int(dst) < 1n << 32n, 'bad BLAKE2s count');
-      compress(read(x, 8), read(y, 16), Number(dst), 0, ext === 2 ? 0xffffffff : 0, 0).forEach((v, i) =>
-        put(step(out, i), BigInt(v >>> 0)),
+      compress(read(x, 8), read(y, 16), Number(dst), 0, ext === 2 ? 0xffffffff : 0, 0).forEach(
+        (v, i) => put(step(out, i), BigInt(v >>> 0)),
       );
     }
     if (op === 1) fp = ap + 2;

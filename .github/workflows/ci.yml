@@ -31,6 +31,11 @@ jobs:
       - name: Test with coverage
         run: bun run coverage
 
+      - name: Prove Cairo bitwise and check the full Rust proof digest
+        run: |
+          bun run cairo:build
+          bun run cairo:golden
+
       - name: Run benchmarks
         run: bun run bench
 

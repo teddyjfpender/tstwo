@@ -65,7 +65,16 @@ async function main() {
         preprocessed,
         powBits,
         queries: f.n_queries,
-        progress,
+        progress(stage) {
+          // Quotients and openings read only the extended public columns.
+          // Retire the last proof's mapped coefficients before storing FRI.
+          if (dir && stage === 'samples' && i + 2 === args.length) {
+            for (let j = 0; j < preprocessed.polys.length; j++)
+              rmSync(join(dir, 'p' + j), { force: true });
+            preprocessed.polys.length = 0;
+          }
+          progress(stage);
+        },
         storeLayer: mapped
           ? (log, data) => {
               if (log >= 23) return store('layer' + i + '-' + next++, data);

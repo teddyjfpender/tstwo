@@ -1,0 +1,38 @@
+{
+  "add_mod": {
+    "bytes": 294370,
+    "sha256": "ffe5e5e104be18125414193dae7dda5c0d5b832d26f1ec4aaad6141dacaa09f3"
+  },
+  "all_builtins": {
+    "bytes": 640838,
+    "sha256": "6fd28d754e6d2c53ef034f130a34ae834b0de90a7cf57ae1615bad21c3ff645e"
+  },
+  "all_opcode_components": {
+    "bytes": 452350,
+    "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886"
+  },
+  "bitwise": {
+    "bytes": 261798,
+    "sha256": "80340b3102514175a44d1e663b429f82f5c80ea70742998c47dff6e1660714dc"
+  },
+  "mul_mod": {
+    "bytes": 320790,
+    "sha256": "5e810f1132be286d2181a38adb3f28ea0c5405674d2ee0a20083947949b3cd47"
+  },
+  "pedersen": {
+    "bytes": 395282,
+    "sha256": "1cf90e54c212c98229ad8b9d5efb1d0df1686b8ad07ee2dedbda399de8aac880"
+  },
+  "poseidon": {
+    "bytes": 350262,
+    "sha256": "37543832a6fda993501210b8b7541f2887770447485da383ba381535c27ad55f"
+  },
+  "range_check_bits_128": {
+    "bytes": 254746,
+    "sha256": "64ef2ef083a2902b30e9bf536c3ece2d2b5644d894ee512b1f0e69b9aa442665"
+  },
+  "range_check_bits_96": {
+    "bytes": 252314,
+    "sha256": "ca1978d20df96c8646d994669ebc8bb565212efd87567bce5e65d99f3eb868f7"
+  }
+}

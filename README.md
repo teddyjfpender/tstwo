@@ -97,6 +97,11 @@ bun run cairo:build
 bun run cairo:standalone packages/cairo/test-params.json compiled.json proof.bin
 ```
 
+After the build, `bun run cairo:golden` regenerates the bitwise proof and
+checks its complete bincode length and SHA-256 against the pinned Rust output.
+Pass fixture names from [proofs.json](packages/cairo/vectors/proofs.json)
+to select other programs. This check needs no Rust installation.
+
 Node uses four workers by default for public columns. Both CLIs distribute
 large Merkle levels across three hashing workers and a coordinator by default.
 Set `CAIRO_WORKERS=1` to disable both forms of parallelism. Append additional input/output

@@ -22,6 +22,7 @@
     "test:kernels": "bun run build:kernels && bun test --preload ./kernels/enable.ts test-equivalence/stark packages/cairo",
     "bench:fast": "bun run build:kernels && bun --preload ./kernels/enable.ts bench/proof.bench.ts",
     "cairo:build": "bash packages/cairo/build.sh",
+    "cairo:golden": "bun packages/cairo/golden.ts",
     "cairo:compare": "bash packages/cairo/compare.sh",
     "cairo:standalone": "node packages/cairo/target/standalone.mjs",
     "cairo:mapped": "bun --smol packages/cairo/standalone.ts",
