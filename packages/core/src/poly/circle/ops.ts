@@ -4,7 +4,7 @@ import type { SecureField } from "../../fields/qm31";
 // `SecureField`.
 
 import type { M31 as BaseField } from "../../fields/m31";
-import type { CanonicCoset } from "./canonic";
+import { CanonicCoset } from "./canonic";
 import type { CircleDomain } from "./domain";
 import type { CircleEvaluation, BitReversedOrder, ColumnOps } from "./evaluation";
 import type { CirclePoly } from "./poly";
@@ -90,11 +90,13 @@ export function evaluatePolynomialsDefault<B extends ColumnOps<BaseField>, T>(
   polynomials: readonly CirclePoly<B>[],
   logBlowupFactor: number,
   twiddles: TwiddleTree<B, T>,
-  CanonicCosetCtor: { new (logSize: number): CanonicCoset },
+  CanonicCosetCtor?: { new (logSize: number): CanonicCoset },
 ): CircleEvaluation<B, BaseField, BitReversedOrder>[] {
   return polynomials.map((poly) =>
     poly.evaluateWithTwiddles(
-      new CanonicCosetCtor(poly.logSize() + logBlowupFactor).circleDomain(),
+      (CanonicCosetCtor
+        ? new CanonicCosetCtor(poly.logSize() + logBlowupFactor)
+        : CanonicCoset.new(poly.logSize() + logBlowupFactor)).circleDomain(),
       twiddles,
     ),
   );

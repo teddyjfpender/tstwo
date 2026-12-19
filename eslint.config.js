@@ -3,7 +3,7 @@ import parser from '@typescript-eslint/parser';
 export default [
   { ignores: ['**/node_modules/**', '**/dist/**', '**/target/**', '**/coverage/**', 'rust-reference/**'] },
   {
-    files: ['packages/core/src/stark/**/*.ts', 'test-equivalence/stark/**/*.ts', 'bench/**/*.ts'],
+    files: ['packages/core/**/*.ts', 'test-equivalence/**/*.ts', 'bench/**/*.ts'],
     languageOptions: { parser },
     rules: {
       'no-constant-condition': 'error',

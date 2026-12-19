@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { CpuCirclePoly, CpuCircleEvaluation } from "../../../src/backend/cpu/circle";
-import { CpuColumnOps } from "../../../src/backend/cpu/index";
 import { 
   accumulateQuotients, 
   accumulateRowQuotients,

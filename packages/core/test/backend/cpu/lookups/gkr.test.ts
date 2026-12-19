@@ -6,6 +6,11 @@ import { eq, Fraction, Reciprocal, UnivariatePoly } from '../../../../src/lookup
 import { CpuGkrOps } from '../../../../src/backend/cpu/lookups/gkr';
 import { EqEvals, GkrMultivariatePolyOracle, Layer } from '../../../../src/lookups/gkr_prover';
 
+function requireLayer(layer: Layer | null): Layer {
+  if (!layer) throw new Error('Expected another GKR layer');
+  return layer;
+}
+
 describe('CPU Backend GKR Operations', () => {
   describe('genEqEvals', () => {
     it('should generate correct eq evaluations', () => {
@@ -112,11 +117,11 @@ describe('CPU Backend GKR Operations', () => {
       const layer = { type: 'GrandProduct' as const, data: mle };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer).not.toBeNull();
-      expect(nextLayer!.type).toBe('GrandProduct');
-      if (nextLayer!.type === 'GrandProduct') {
+      expect(nextLayer.type).toBe('GrandProduct');
+      if (nextLayer.type === 'GrandProduct') {
         expect(nextLayer.data.len()).toBe(2);
         expect(nextLayer.data.nVariables()).toBe(1);
 
@@ -154,11 +159,11 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer).not.toBeNull();
-      expect(nextLayer!.type).toBe('LogUpGeneric');
-      if (nextLayer!.type === 'LogUpGeneric') {
+      expect(nextLayer.type).toBe('LogUpGeneric');
+      if (nextLayer.type === 'LogUpGeneric') {
         expect(nextLayer.numerators.len()).toBe(2);
         expect(nextLayer.denominators.len()).toBe(2);
 
@@ -200,11 +205,11 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer).not.toBeNull();
-      expect(nextLayer!.type).toBe('LogUpGeneric');
-      if (nextLayer!.type === 'LogUpGeneric') {
+      expect(nextLayer.type).toBe('LogUpGeneric');
+      if (nextLayer.type === 'LogUpGeneric') {
         expect(nextLayer.numerators.len()).toBe(2);
         expect(nextLayer.denominators.len()).toBe(2);
 
@@ -241,11 +246,11 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer).not.toBeNull();
-      expect(nextLayer!.type).toBe('LogUpGeneric');
-      if (nextLayer!.type === 'LogUpGeneric') {
+      expect(nextLayer.type).toBe('LogUpGeneric');
+      if (nextLayer.type === 'LogUpGeneric') {
         expect(nextLayer.numerators.len()).toBe(2);
         expect(nextLayer.denominators.len()).toBe(2);
 
@@ -272,11 +277,11 @@ describe('CPU Backend GKR Operations', () => {
       const layer = { type: 'GrandProduct' as const, data: mle };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer).not.toBeNull();
-      expect(nextLayer!.type).toBe('GrandProduct');
-      if (nextLayer!.type === 'GrandProduct') {
+      expect(nextLayer.type).toBe('GrandProduct');
+      if (nextLayer.type === 'GrandProduct') {
         expect(nextLayer.data.len()).toBe(8);
         expect(nextLayer.data.nVariables()).toBe(3);
 
@@ -303,11 +308,11 @@ describe('CPU Backend GKR Operations', () => {
       const layer = { type: 'GrandProduct' as const, data: mle };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer).not.toBeNull();
-      expect(nextLayer!.type).toBe('GrandProduct');
-      if (nextLayer!.type === 'GrandProduct') {
+      expect(nextLayer.type).toBe('GrandProduct');
+      if (nextLayer.type === 'GrandProduct') {
         expect(nextLayer.data.len()).toBe(4); // floor(8/2) = 4
         
         expect(nextLayer.data.at(0).equals(values[0]!.mul(values[1]!))).toBe(true);
@@ -369,7 +374,7 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('LogUpGeneric');
       if (nextLayer.type === 'LogUpGeneric') {
@@ -407,7 +412,7 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('LogUpGeneric');
       if (nextLayer.type === 'LogUpGeneric') {
@@ -430,7 +435,7 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('LogUpGeneric');
       if (nextLayer.type === 'LogUpGeneric') {
@@ -458,7 +463,7 @@ describe('CPU Backend GKR Operations', () => {
       const layer: Layer = { type: 'GrandProduct', data: mle };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('GrandProduct');
       if (nextLayer.type === 'GrandProduct') {
@@ -487,7 +492,7 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('LogUpGeneric');
       if (nextLayer.type === 'LogUpGeneric') {
@@ -509,7 +514,7 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('LogUpGeneric');
       if (nextLayer.type === 'LogUpGeneric') {
@@ -560,8 +565,8 @@ describe('CPU Backend GKR Operations', () => {
       const layer = { type: 'GrandProduct' as const, data: mle };
 
       const gkrOps = new CpuGkrOps();
-      const layer1 = gkrOps.nextLayer(layer);
-      const layer2 = gkrOps.nextLayer(layer1);
+      const layer1 = requireLayer(gkrOps.nextLayer(layer));
+      const layer2 = requireLayer(gkrOps.nextLayer(layer1));
 
       if (layer1.type === 'GrandProduct' && layer2.type === 'GrandProduct') {
         expect(layer1.data.len()).toBe(4);
@@ -582,7 +587,7 @@ describe('CPU Backend GKR Operations', () => {
       const layer = { type: 'GrandProduct' as const, data: mle };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('GrandProduct');
       if (nextLayer.type === 'GrandProduct') {
@@ -607,7 +612,7 @@ describe('CPU Backend GKR Operations', () => {
       };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('LogUpGeneric');
       if (nextLayer.type === 'LogUpGeneric') {
@@ -633,7 +638,7 @@ describe('CPU Backend GKR Operations', () => {
       const layer = { type: 'GrandProduct' as const, data: mle };
 
       const gkrOps = new CpuGkrOps();
-      const nextLayer = gkrOps.nextLayer(layer);
+      const nextLayer = requireLayer(gkrOps.nextLayer(layer));
 
       expect(nextLayer.type).toBe('GrandProduct');
       if (nextLayer.type === 'GrandProduct') {

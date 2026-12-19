@@ -9,7 +9,7 @@ class DummyEval extends CircleEvaluation<any, number> {
     for (let i = 0; i < n; i++) {
       const j = bitReverseIndex(i, logSize);
       if (j > i) {
-        [col[i], col[j]] = [col[j], col[i]];
+        [col[i], col[j]] = [col[j]!, col[i]!];
       }
     }
   }

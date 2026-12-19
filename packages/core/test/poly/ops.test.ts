@@ -1,36 +1,35 @@
 import { describe, it, expect } from "vitest";
 import { interpolateColumnsDefault, evaluatePolynomialsDefault } from "../../src/poly/circle/ops";
 import { TwiddleTree } from "../../src/poly/twiddles";
-
-class DummyEval {
-  constructor(public vals: number[]) {}
-  interpolateWithTwiddles(_: TwiddleTree<any, any>) {
-    return new DummyPoly(this.vals);
-  }
-}
-
-class DummyPoly {
-  constructor(public coeffs: number[]) {}
-  logSize() { return Math.log2(this.coeffs.length); }
-  evaluateWithTwiddles(_: any, __: TwiddleTree<any, any>) {
-    return new DummyEval(this.coeffs);
-  }
-}
-
-class DummyCoset { constructor(public logSizeVal: number) {} circleDomain() { return {}; } }
+import { M31 } from "../../src/fields/m31";
+import { CanonicCoset } from "../../src/poly/circle/canonic";
+import { CirclePoly } from "../../src/poly/circle/poly";
+import { CircleEvaluation, type DefaultColumnOps } from "../../src/poly/circle/evaluation";
 
 describe("PolyOps defaults", () => {
-  it("interpolateColumnsDefault maps evaluations", () => {
-    const evals = [new DummyEval([1]), new DummyEval([2,3])];
-    const res = interpolateColumnsDefault(evals, new TwiddleTree(null, null, null));
-    expect(res.length).toBe(2);
-    expect(res[0] instanceof DummyPoly).toBe(true);
+  const coset = CanonicCoset.new(3);
+  const twiddles = new TwiddleTree<DefaultColumnOps<M31>, null>(coset.halfCoset(), null, null);
+  const polys = [[1, 2, 3, 4], [4, 3, 2, 1]].map(coeffs =>
+    new CirclePoly<DefaultColumnOps<M31>>(coeffs.map(v => M31.from(v)))
+  );
+
+  it("interpolates each column independently", () => {
+    const evals = polys.map(p => p.evaluate(coset.circleDomain()));
+    const result = interpolateColumnsDefault(evals, twiddles);
+    expect(result).toHaveLength(2);
+    for (const [i, poly] of result.entries()) {
+      expect(poly).toBeInstanceOf(CirclePoly);
+      expect(poly.coeffs).toEqual([...polys[i]!.coeffs, ...Array(4).fill(M31.zero())]);
+    }
   });
 
-  it("evaluatePolynomialsDefault maps polynomials", () => {
-    const polys = [new DummyPoly([1,2]), new DummyPoly([3,4])];
-    const res = evaluatePolynomialsDefault(polys, 1, new TwiddleTree(null, null, null), DummyCoset);
-    expect(res.length).toBe(2);
-    expect(res[0] instanceof DummyEval).toBe(true);
+  it("evaluates both polynomials on the enlarged canonical domain", () => {
+    const result = evaluatePolynomialsDefault(polys, 1, twiddles);
+    expect(result).toHaveLength(2);
+    for (const [i, evaluation] of result.entries()) {
+      expect(evaluation).toBeInstanceOf(CircleEvaluation);
+      expect(evaluation.values).toHaveLength(8);
+      expect(evaluation.values).toEqual(polys[i]!.evaluate(coset.circleDomain()).values);
+    }
   });
 });

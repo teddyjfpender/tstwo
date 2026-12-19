@@ -1,10 +1,3 @@
-/**
- * Comprehensive tests for the air components module.
- * 
- * This test suite achieves 100% test coverage for the air components module,
- * following John Carmack's standards for code quality and testing.
- */
-
 import { describe, it, expect, beforeEach } from 'vitest';
 import { QM31 } from '../../src/fields/qm31';
 import { M31 } from '../../src/fields/m31';
@@ -12,7 +5,7 @@ import { CpuBackend } from '../../src/backend/cpu';
 import { TreeVec } from '../../src/pcs/utils';
 import { Components, ComponentProvers } from '../../src/air/components';
 import type { Component, ComponentProver, Trace } from '../../src/air/index';
-import type { CirclePoint } from '../../src/circle';
+import { CirclePoint } from '../../src/circle';
 import type { SecureField } from '../../src/fields/qm31';
 import type { ColumnVec } from '../../src/fri';
 import type { PointEvaluationAccumulator, DomainEvaluationAccumulator } from '../../src/air/accumulator';
@@ -128,95 +121,13 @@ class MockComponentProver implements ComponentProver<CpuBackend> {
   }
 }
 
-class MockCirclePoint {
-  constructor(public x: SecureField, public y: SecureField) {}
-  
-  add(other: CirclePoint<SecureField>): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x.add(other.x), this.y.add(other.y)) as any;
-  }
-  
-  double(): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x.add(this.x), this.y.add(this.y)) as any;
-  }
-  
-  conjugate(): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x, this.y.neg()) as any;
-  }
-  
-  log_size(): number {
-    return 4;
-  }
-
-  // Additional required methods for CirclePoint interface
-  clone(): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x, this.y) as any;
-  }
-
-  log_order(): number {
-    return 4;
-  }
-
-  mul(scalar: SecureField): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x.mul(scalar), this.y.mul(scalar)) as any;
-  }
-
-  repeated_double(n: number): CirclePoint<SecureField> {
-    let result = this as any;
-    for (let i = 0; i < n; i++) {
-      result = result.double();
-    }
-    return result;
-  }
-
-  neg(): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x.neg(), this.y.neg()) as any;
-  }
-
-  sub(other: CirclePoint<SecureField>): CirclePoint<SecureField> {
-    return this.add(other.neg());
-  }
-
-  equals(other: CirclePoint<SecureField>): boolean {
-    return this.x.equals(other.x) && this.y.equals(other.y);
-  }
-
-  isZero(): boolean {
-    return this.x.isZero() && this.y.isZero();
-  }
-
-  neutral(): CirclePoint<SecureField> {
-    return new MockCirclePoint(QM31.zero(), QM31.one()) as any;
-  }
-
-  // Additional missing methods
-  antipode(): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x.neg(), this.y.neg()) as any;
-  }
-
-  intoEf<T>(fn: (x: SecureField) => T): T {
-    return fn(this.x);
-  }
-
-  mul_signed(scalar: SecureField, sign: boolean): CirclePoint<SecureField> {
-    const multiplier = sign ? scalar : scalar.neg();
-    return new MockCirclePoint(this.x.mul(multiplier), this.y.mul(multiplier)) as any;
-  }
-
-  complexConjugate(): CirclePoint<SecureField> {
-    return new MockCirclePoint(this.x, this.y.neg()) as any;
-  }
-}
-
 describe('Air Components Module', () => {
   let testPoint: CirclePoint<SecureField>;
   let mockComponents: MockComponent[];
   let mockComponentProvers: MockComponentProver[];
 
   beforeEach(() => {
-    testPoint = new MockCirclePoint(
-      QM31.fromM31Array([M31.one(), M31.zero(), M31.zero(), M31.zero()]),
-      QM31.fromM31Array([M31.zero(), M31.one(), M31.zero(), M31.zero()])
-    );
+    testPoint = CirclePoint.get_point(1234n);
 
     mockComponents = [
       new MockComponent(2, 4, [0, 1]),

@@ -42,7 +42,7 @@ describe("SecureColumnByCoords", () => {
     });
 
     it("should throw an error if the number of columns is not SECURE_EXTENSION_DEGREE", () => {
-      const invalidCols = [createValidColumns(2)[0]]; // Only one column
+      const invalidCols = [createValidColumns(2)[0]!]; // Only one column
       expect(() => new SecureColumnByCoords(invalidCols)).toThrow(
         `expected ${SECURE_EXTENSION_DEGREE} coordinate columns`
       );
@@ -50,7 +50,7 @@ describe("SecureColumnByCoords", () => {
 
     it("should throw an error if column lengths are mismatched", () => {
       const mismatchedCols = createValidColumns(2);
-      mismatchedCols[1].push(M31.one()); // Make one column longer
+      mismatchedCols[1]!.push(M31.one()); // Make one column longer
       expect(() => new SecureColumnByCoords(mismatchedCols)).toThrow(
         "coordinate column length mismatch"
       );
@@ -152,7 +152,7 @@ describe("SecureColumnByCoords", () => {
       sc.set(0, qm2);
       const qm2Coords = qm2.toM31Array();
       for (let i = 0; i < SECURE_EXTENSION_DEGREE; i++) {
-        expect(sc.columns[i][0].equals(qm2Coords[i])).toBe(true);
+        expect(sc.columns[i]![0]!.equals(qm2Coords[i]!)).toBe(true);
       }
     });
 
@@ -197,13 +197,13 @@ describe("SecureColumnByCoords", () => {
       expect(cpuCopy.columns).not.toBe(original.columns); // Outer array is different
       for (let i = 0; i < SECURE_EXTENSION_DEGREE; i++) {
         expect(cpuCopy.columns[i]).not.toBe(original.columns[i]); // Inner arrays are different (due to slice in constructor)
-        expect(cpuCopy.columns[i][0].equals(original.columns[i][0])).toBe(true); // M31 values are the same
+        expect(cpuCopy.columns[i]![0]!.equals(original.columns[i]![0]!)).toBe(true); // M31 values are the same
       }
       
       // Modify a value in the copy's columns directly (testing the copy's independence)
       const originalM31Value = cpuCopy.columns[0]![0]!;
       cpuCopy.columns[0]![0] = M31.from(originalM31Value.value + 100); 
-      expect(original.columns[0][0].equals(originalM31Value)).toBe(true); // Original should be unchanged.
+      expect(original.columns[0]![0]!.equals(originalM31Value)).toBe(true); // Original should be unchanged.
     });
   });
 
@@ -220,7 +220,7 @@ describe("SecureColumnByCoords", () => {
       const iteratedValues = Array.from(sc);
       expect(iteratedValues.length).toBe(values.length);
       for (let i = 0; i < values.length; i++) {
-        expect(iteratedValues[i].equals(values[i])).toBe(true);
+        expect(iteratedValues[i]!.equals(values[i]!)).toBe(true);
       }
     });
   });
@@ -261,7 +261,7 @@ describe("SecureColumnByCoords", () => {
       const expectedOrder = [qm1, qm2, qm_zero];
       expect(sc.len()).toBe(valueSet.size);
        for(let i=0; i<expectedOrder.length; ++i) {
-        expect(sc.at(i).equals(expectedOrder[i])).toBe(true);
+        expect(sc.at(i).equals(expectedOrder[i]!)).toBe(true);
       }
     });
   });
@@ -279,7 +279,7 @@ describe("SecureColumnByCoords", () => {
       const vec = sc.to_vec();
       expect(vec.length).toBe(values.length);
       for (let i = 0; i < values.length; i++) {
-        expect(vec[i].equals(values[i])).toBe(true);
+        expect(vec[i]!.equals(values[i]!)).toBe(true);
       }
     });
   });

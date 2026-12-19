@@ -18,7 +18,7 @@ describe("accumulate_line", () => {
     const alphaSquared = alpha.square();
     const expected = [sf(1).mul(alphaSquared).add(sf(4)), sf(2).mul(alphaSquared).add(sf(5)), sf(3).mul(alphaSquared).add(sf(6))];
     for (let i = 0; i < layer.length; i++) {
-      expect(layer[i].equals(expected[i])).toBe(true);
+      expect(layer[i]!.equals(expected[i]!)).toBe(true);
     }
   });
 });

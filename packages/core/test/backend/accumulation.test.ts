@@ -12,9 +12,9 @@ describe("CpuBackend accumulation", () => {
     const felt = qm31(1,2,3,4);
     const powers = generate_secure_powers(felt, 10);
     expect(powers.length).toBe(10);
-    expect(powers[0].equals(QM31.one())).toBe(true);
-    expect(powers[1].equals(felt)).toBe(true);
-    expect(powers[7].equals(felt.pow(7))).toBe(true);
+    expect(powers[0]!.equals(QM31.one())).toBe(true);
+    expect(powers[1]!.equals(felt)).toBe(true);
+    expect(powers[7]!.equals(felt.pow(7))).toBe(true);
   });
 
   it("generate_secure_powers empty", () => {

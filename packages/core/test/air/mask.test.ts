@@ -1,58 +1,12 @@
-/**
- * Comprehensive tests for the air mask module.
- * 
- * This test suite achieves 100% test coverage for the air mask module,
- * following John Carmack's standards for code quality and testing.
- */
-
 import { describe, it, expect } from 'vitest';
 import { QM31 } from '../../src/fields/qm31';
-import { M31 } from '../../src/fields/m31';
 import { fixedMaskPoints, shiftedMaskPoints } from '../../src/air/mask';
-import type { CirclePoint } from '../../src/circle';
-import type { SecureField } from '../../src/fields/qm31';
+import { CirclePoint } from '../../src/circle';
+import { CanonicCoset } from '../../src/poly/circle/canonic';
 import type { ColumnVec } from '../../src/fri';
 
-// Simple mock for testing
-const mockPoint = {
-  x: QM31.fromM31Array([M31.one(), M31.zero(), M31.zero(), M31.zero()]),
-  y: QM31.fromM31Array([M31.zero(), M31.one(), M31.zero(), M31.zero()]),
-  add: function() { return this; },
-  double: function() { return this; },
-  conjugate: function() { return this; },
-  log_size: function() { return 4; }
-} as unknown as CirclePoint<SecureField>;
-
-class MockCanonicCoset {
-  coset: any = {};
-  
-  constructor(private mockSize: number = 4) {}
-  
-  size(): number { return this.mockSize; }
-  log_size(): number { return Math.log2(this.mockSize); }
-  logSize(): number { return this.log_size(); }
-  
-  at(index: number) {
-    return {
-      intoEf: (fn: (x: any) => any) => mockPoint
-    };
-  }
-  
-  // Required methods for CanonicCoset interface
-  half_coset(): any { return {}; }
-  halfCoset(): any { return this.half_coset(); }
-  circle_domain(): any { return {}; }
-  circleDomain(): any { return this.circle_domain(); }
-  initial_index(): any { return 0; }
-  initialIndex(): any { return this.initial_index(); }
-  step_size(): any { return 1; }
-  stepSize(): any { return this.step_size(); }
-  step(): any { return mockPoint; }
-  index_at(index: number): any { return index; }
-  indexAt(index: number): any { return this.index_at(index); }
-}
-
-const mockDomain = new MockCanonicCoset(4);
+const point = CirclePoint.get_point(1234n);
+const domain = CanonicCoset.new(2);
 
 describe('Air Mask Module', () => {
   describe('fixedMaskPoints', () => {
@@ -63,7 +17,7 @@ describe('Air Mask Module', () => {
         []      // Column 2: no mask items
       ];
       
-      const result = fixedMaskPoints(mask, mockPoint);
+      const result = fixedMaskPoints(mask, point);
       
       expect(result).toHaveLength(3);
       expect(result[0]).toHaveLength(2);
@@ -71,15 +25,15 @@ describe('Air Mask Module', () => {
       expect(result[2]).toHaveLength(0);
       
       // All returned points should be the same as the input point
-      expect(result[0]![0]).toBe(mockPoint);
-      expect(result[0]![1]).toBe(mockPoint);
-      expect(result[1]![0]).toBe(mockPoint);
+      expect(result[0]![0]).toBe(point);
+      expect(result[0]![1]).toBe(point);
+      expect(result[1]![0]).toBe(point);
     });
 
     it('should handle empty mask', () => {
       const mask: ColumnVec<number[]> = [];
       
-      const result = fixedMaskPoints(mask, mockPoint);
+      const result = fixedMaskPoints(mask, point);
       
       expect(result).toHaveLength(0);
     });
@@ -87,7 +41,7 @@ describe('Air Mask Module', () => {
     it('should handle mask with empty columns', () => {
       const mask: ColumnVec<number[]> = [[], [], []];
       
-      const result = fixedMaskPoints(mask, mockPoint);
+      const result = fixedMaskPoints(mask, point);
       
       expect(result).toHaveLength(3);
       expect(result[0]).toHaveLength(0);
@@ -102,7 +56,7 @@ describe('Air Mask Module', () => {
       ];
       
       expect(() => {
-        fixedMaskPoints(mask, mockPoint);
+        fixedMaskPoints(mask, point);
       }).toThrow('fixedMaskPoints: expected all mask items to be 0, but found: [0, 1]');
     });
 
@@ -112,7 +66,7 @@ describe('Air Mask Module', () => {
       ];
       
       expect(() => {
-        fixedMaskPoints(mask, mockPoint);
+        fixedMaskPoints(mask, point);
       }).toThrow('fixedMaskPoints: expected all mask items to be 0, but found: [1, 2, 3]');
     });
 
@@ -122,7 +76,7 @@ describe('Air Mask Module', () => {
       ];
       
       expect(() => {
-        fixedMaskPoints(mask, mockPoint);
+        fixedMaskPoints(mask, point);
       }).toThrow('fixedMaskPoints: expected all mask items to be 0, but found: [0, 1, 2, 3]');
     });
   });
@@ -135,9 +89,10 @@ describe('Air Mask Module', () => {
         [0, 2]     // Column 2: mask items 0, 2 (domain size 4)
       ];
       
-      const domains = [mockDomain, mockDomain, mockDomain];
+      const domains = [domain, domain, domain];
       
-      const result = shiftedMaskPoints(mask, domains, mockPoint);
+      const result = shiftedMaskPoints(mask, domains, point);
+      expect(result[0]![1]).toEqual(point.add(domain.at(1).intoEf(QM31.from)));
       
       expect(result).toHaveLength(3);
       expect(result[0]).toHaveLength(2);
@@ -152,9 +107,9 @@ describe('Air Mask Module', () => {
         []   // Empty column
       ];
       
-      const domains = [mockDomain, mockDomain, mockDomain];
+      const domains = [domain, domain, domain];
       
-      const result = shiftedMaskPoints(mask, domains, mockPoint);
+      const result = shiftedMaskPoints(mask, domains, point);
       
       expect(result).toHaveLength(3);
       expect(result[0]).toHaveLength(0);
@@ -166,10 +121,10 @@ describe('Air Mask Module', () => {
       const mask: ColumnVec<number[]> = [
         [0], [0]  // 2 columns
       ];
-      const shortDomains = [mockDomain]; // 1 domain
+      const shortDomains = [domain]; // 1 domain
       
       expect(() => {
-        shiftedMaskPoints(mask, shortDomains, mockPoint);
+        shiftedMaskPoints(mask, shortDomains, point);
       }).toThrow('shiftedMaskPoints: mask length (2) must match domains length (1)');
     });
 
@@ -179,7 +134,7 @@ describe('Air Mask Module', () => {
       ];
       
       expect(() => {
-        shiftedMaskPoints(mask, [mockDomain], mockPoint);
+        shiftedMaskPoints(mask, [domain], point);
       }).toThrow('shiftedMaskPoints: mask item 5 out of bounds for domain of size 4 at column 0');
     });
 
@@ -189,7 +144,7 @@ describe('Air Mask Module', () => {
       ];
       
       expect(() => {
-        shiftedMaskPoints(mask, [mockDomain], mockPoint);
+        shiftedMaskPoints(mask, [domain], point);
       }).toThrow('shiftedMaskPoints: mask item -1 out of bounds for domain of size 4 at column 0');
     });
 
@@ -199,7 +154,7 @@ describe('Air Mask Module', () => {
         [0, 1]  // 0 and 1 are valid for domain size 4 (0-3)
       ];
       
-      const result = shiftedMaskPoints(mask, [mockDomain, mockDomain], mockPoint);
+      const result = shiftedMaskPoints(mask, [domain, domain], point);
       
       expect(result).toHaveLength(2);
       expect(result[0]).toHaveLength(2);
@@ -211,7 +166,7 @@ describe('Air Mask Module', () => {
     it('should handle mixed empty and non-empty masks', () => {
       // Test fixedMaskPoints with mixed empty columns
       const fixedMask: ColumnVec<number[]> = [[], [0, 0], []];
-      const fixedResult = fixedMaskPoints(fixedMask, mockPoint);
+      const fixedResult = fixedMaskPoints(fixedMask, point);
       
       expect(fixedResult).toHaveLength(3);
       expect(fixedResult[0]).toHaveLength(0);
@@ -220,8 +175,8 @@ describe('Air Mask Module', () => {
       
       // Test shiftedMaskPoints with mixed empty columns
       const shiftedMask: ColumnVec<number[]> = [[], [0, 1], []];
-      const domains = [mockDomain, mockDomain, mockDomain];
-      const shiftedResult = shiftedMaskPoints(shiftedMask, domains, mockPoint);
+      const domains = [domain, domain, domain];
+      const shiftedResult = shiftedMaskPoints(shiftedMask, domains, point);
       
       expect(shiftedResult).toHaveLength(3);
       expect(shiftedResult[0]).toHaveLength(0);
@@ -231,16 +186,11 @@ describe('Air Mask Module', () => {
 
     it('should handle extreme mask sizes', () => {
       // Test with large domain
-      const largeDomain = {
-        size: () => 1024,
-        at: (index: number) => ({
-          intoEf: (fn: (x: any) => any) => mockPoint
-        })
-      };
+      const largeDomain = CanonicCoset.new(10);
       
       const mask: ColumnVec<number[]> = [[0, 512, 1023]]; // Boundary values
       
-      const result = shiftedMaskPoints(mask, [largeDomain], mockPoint);
+      const result = shiftedMaskPoints(mask, [largeDomain], point);
       
       expect(result).toHaveLength(1);
       expect(result[0]).toHaveLength(3);

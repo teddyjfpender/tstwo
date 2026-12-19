@@ -24,7 +24,7 @@ describe("fold", () => {
       CM31.fromM31(M31.from(2), M31.zero()),
       CM31.fromM31(M31.from(3), M31.zero()),
       CM31.fromM31(M31.from(4), M31.zero()),
-    ];
+    ] as [CM31, CM31, CM31, CM31];
     const z = CM31.fromM31(M31.from(5), M31.zero());
     const y = CM31.fromM31(M31.from(6), M31.zero());
     const res = fold(vals, [y, z]);
