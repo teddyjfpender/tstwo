@@ -1,5 +1,6 @@
 import { Blake2sChannel } from '../channel/blake2';
-import { P } from '../fields/m31';
+import { Mle } from './mle';
+import { M31, P } from '../fields/m31';
 import { QM31 } from '../fields/qm31';
 import { box, check, unbox } from '../stark/math';
 import { Layer, proveBatch } from './gkr_prover';
@@ -82,9 +83,32 @@ export function decodeGkr(bytes: Uint8Array, inputs: readonly Layer[]) {
   check(pos === bytes.length, 'trailing GKR data');
   return new GkrBatchProof(rounds, masks, claims);
 }
+// A consumer can load the source and the distribution through different
+// entry points. Rebox foreign columns before the CPU backend dispatches by
+// field constructor. Local inputs stay on the zero-copy path.
+function localLayer(l: Layer): Layer {
+  function secure(m: Mle<QM31>) {
+    if (m instanceof Mle && m.at(0) instanceof QM31) return m;
+    return new Mle(m.intoEvals().map((v) => box(unbox(v))));
+  }
+  function base(m: Mle<M31>) {
+    if (m instanceof Mle && m.at(0) instanceof M31) return m;
+    return new Mle(
+      m.intoEvals().map(({ value }) => {
+        check(Number.isInteger(value) && value >= 0 && value < P, 'noncanonical M31 evaluation');
+        return M31.from_u32_unchecked(value);
+      }),
+    );
+  }
+  if (l.type === 'GrandProduct') return { type: l.type, data: secure(l.data) };
+  const denominators = secure(l.denominators);
+  if (l.type === 'LogUpSingles') return { type: l.type, denominators };
+  if (l.type === 'LogUpGeneric') return { type: l.type, denominators, numerators: secure(l.numerators) };
+  return { type: l.type, denominators, numerators: base(l.numerators) };
+}
 export function proveGkr(inputs: Layer[]) {
   dimensions(inputs);
-  const [proof] = proveBatch(Blake2sChannel.create(), inputs);
+  const [proof] = proveBatch(Blake2sChannel.create(), inputs.map(localLayer));
   return encodeGkr(proof);
 }
 /** Complete the Rust partial verifier by evaluating the supplied input MLEs.
@@ -104,7 +128,7 @@ export function verifyGkrOrThrow(
   }
   const gates = inputs.map((l) => (l.type === 'GrandProduct' ? Gate.GrandProduct : Gate.LogUp));
   const result = partiallyVerifyBatch(gates, p, Blake2sChannel.create());
-  for (const [i, layer] of inputs.entries()) {
+  for (const [i, layer] of inputs.map(localLayer).entries()) {
     const point = result.oodPoint.slice(-Layer.nVariables(layer));
     const actual =
       layer.type === 'GrandProduct'

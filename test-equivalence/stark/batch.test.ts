@@ -125,3 +125,17 @@ test('component constraints cannot capture registers from a different AIR', () =
     }),
   ).toThrow('unrelated AIR expressions');
 });
+
+test('GKR accepts columns with independent field constructors', () => {
+  const inputs = gkrInputs(),
+    expected = ref('gkr.bin');
+  const foreign = (v: QM31) => ({ c0: v.c0, c1: v.c1 }) as QM31;
+  const layer = inputs[3]!;
+  if (layer.type !== 'LogUpMultiplicities') throw Error('expected multiplicities');
+  layer.denominators = new Mle(layer.denominators.intoEvals().map(foreign));
+  layer.numerators = new Mle(layer.numerators.intoEvals().map((v) => ({ value: v.value }) as typeof v));
+  expect(expected.equals(proveGkr(inputs))).toBe(true);
+  verifyGkrOrThrow(inputs, expected, decodeGkr(expected, inputs).outputClaimsByInstance);
+  layer.numerators.set(0, { value: P } as ReturnType<typeof layer.numerators.at>);
+  expect(() => proveGkr(inputs)).toThrow('noncanonical M31 evaluation');
+});
