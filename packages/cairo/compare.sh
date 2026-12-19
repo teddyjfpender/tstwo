@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ref=$(realpath "${CAIRO_REF:-packages/cairo/native/target/cairo-ref/stwo_cairo_prover}")
-tmp=$(mktemp -d "${CAIRO_SCRATCH:-$PWD}/.tstwo-bench-XXXXXXXX")
+scratch=$(realpath "${CAIRO_SCRATCH:-$PWD}")
+tmp=$(mktemp -d "$scratch/.tstwo-bench-XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 bin="$ref/target/release/tstwo_cairo"
 export RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-4}
@@ -14,11 +15,11 @@ for name in "$@"; do
     all_opcode_components|all_builtins) dir=$name ;;
     *) dir=${name}_builtin ;;
   esac
-  params=packages/cairo/test-params.json
-  case "$name" in pedersen|all_builtins) params=packages/cairo/test-params-all.json ;; esac
+  params=$PWD/packages/cairo/test-params.json
+  case "$name" in pedersen|all_builtins) params=$PWD/packages/cairo/test-params-all.json ;; esac
   compiled="$ref/test_data/test_prove_verify_$dir/compiled.json"
   echo "$name"
-  time "$bin" direct "$compiled" "$tmp/ref" "$params"
+  time (cd "$tmp" && "$bin" direct "$compiled" "$tmp/ref" "$params")
   if [[ ${CAIRO_MAPPED:-0} == 1 || $params == *-all.json ]]; then
     time bun --smol packages/cairo/standalone.ts "$params" "$compiled" "$tmp/$name.bin"
   else

@@ -488,7 +488,8 @@ export function proveLayout(
       ps = points(cols, point),
       masks = cols.map((col) => col.mask),
       values = cols.map((col) => select(samples, col));
-    const row = rowReader(cols.map((col) => select(extended, col)));
+    const sources = cols.map((col) => select(extended, col));
+    const row = rowReader(sources);
     if (l < 15) {
       columns.set(l, quotients(values, masks, ps, random, d.x, d.y, row));
       continue;
@@ -504,6 +505,7 @@ export function proveLayout(
         d.y.subarray(i, i + 32768),
         (j) => row(i + j),
         packed.subarray(i * 4, (i + 32768) * 4),
+        sources.map((col) => col.subarray(i, i + 32768)),
       );
       for (let k = 0; k < chunk.length; k++) packed.set(chunk[k]!, 4 * (i + k));
     }

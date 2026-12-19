@@ -118,6 +118,30 @@ compiler. The supported Cairo PCS profile uses BLAKE2s, log blowup 1 and
 a constant last layer. The bundled profiles have 8 PCS PoW bits and 18
 queries and are unsuitable for production. This code has not been audited.
 
+### Standalone proof measurements
+
+Cold wall time includes a fresh process, VM execution, witness expansion,
+public preprocessing, both grinding stages, composition, FRI, self-checks
+and serialization. These single runs were made on the same 9.7 GiB Linux
+host. Node 24.24 used four preprocessing workers and locally built
+AssemblyScript SIMD kernels. The rest of its prover ran on the main thread.
+The Rust release binary used four Rayon threads and the driver's Linux disk
+scratch allocator. An attempt to run Rust bitwise without scratch was killed
+by the host. The table compares the configurations that completed here.
+It does not establish which implementation wins with more RAM.
+
+| Program | Node cold wall | Node public preparation | Node after preparation | Rust with scratch | Full proof |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bitwise | 18.70 s | 11.50 s | 6.74 s | 28.2 s | 261,798 bytes |
+| Range check 128 | 17.32 s | 10.56 s | 6.52 s | 32.7 s | 254,746 bytes |
+
+The two Node phase timings exclude process startup and shutdown. The
+comparison used the same compiled JSON, BLAKE2s transcript, proof parameters
+and public trace as Rust. Each complete binary passed both byte comparison
+and independent verification by the Rust driver. Use
+`TSTWO_DISK_SCRATCH=1 bun run cairo:compare bitwise range_check_bits_128`
+after setup and building the standalone bundle to repeat the comparison.
+
 ## Native reference and hybrid Cairo proof path
 
 The [setup script](packages/cairo/native/setup.sh) uses

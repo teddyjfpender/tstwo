@@ -44,7 +44,9 @@ async function main() {
     if (!dir || data.length < 2 ** 22) return data;
     const file = join(dir, id);
     writeFileSync(file, data, { flag: 'wx' });
-    return Bun.mmap(file, { shared: true });
+    const mappedFile = Bun.mmap(file, { shared: true });
+    if (data.byteLength >= 2 ** 25) Bun.gc(true);
+    return mappedFile;
   };
   try {
     const preprocessed =
@@ -64,6 +66,9 @@ async function main() {
         storeLayer: mapped ? (l, v) => (l < 23 ? v : store('layer' + i + '-' + next++, v)) : undefined,
       });
       writeFileSync(output, output.endsWith('.bin') ? p.bincode : p.json, { flag: 'wx' });
+      if (dir) {
+        for (let j = 0; j < next; j++) rmSync(join(dir, 'layer' + i + '-' + j), { force: true });
+      }
       progress(output);
       console.log(
         JSON.stringify({

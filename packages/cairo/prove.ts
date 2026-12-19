@@ -133,6 +133,8 @@ export interface ProvingOptions {
   queries?: number;
   progress?: (stage: string) => void;
 }
+/** Generate an all_cairo_stwo proof without a Rust runtime. The default
+ * parameters match the low-security interoperability suite. */
 export function proveCairoStandalone(program: Uint8Array, opts: ProvingOptions = {}) {
   const w = expandWitness(adaptCairo(executeCairo(program)));
   opts.progress?.('witness');

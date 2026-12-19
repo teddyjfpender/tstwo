@@ -4,6 +4,7 @@ import type { Q } from './math';
 // code from a proof. The default prover does not require WebAssembly.
 type HashKernel = (src: number, dst: number, n: number) => void;
 interface Exports {
+  appendGroup: (n: number, prev: number, out: number, power: number) => void;
   tableAir: (n: number, fixed: number, count: number, step: number, buf: number, scale: number) => void;
   column: (op: number, dest: number, a: number, b: number, n: number) => void;
   accumulate: (out: number, src: number, n: number, a: number, b: number, c: number, d: number) => void;
@@ -26,6 +27,7 @@ interface Exports {
     rows: number,
     temp: number,
     out: number,
+    columnMajor: number,
   ) => number;
   memory: { buffer: ArrayBuffer; grow: (pages: number) => number };
   hash1: HashKernel;
@@ -201,6 +203,9 @@ export function fastFold(
   );
   return a.slice(out, out + n * 4);
 }
+export function canPackQuotient(n: number, width: number) {
+  return active?.appendGroup && n >= 128 && 4 * (16 + 4 * width + n * (10 + width)) <= maxBytes;
+}
 export function fastQuotient(
   x: Q,
   y: Q,
@@ -212,6 +217,8 @@ export function fastQuotient(
   ys: Uint32Array,
   row: (i: number) => ArrayLike<number>,
   destination?: Uint32Array,
+  power?: Q,
+  sources?: Uint32Array[],
 ): Q[] | undefined {
   const n = xs.length,
     w = weights.length,
@@ -257,10 +264,12 @@ export function fastQuotient(
   for (let i = 0; i < w; i++) put(a, 16 + 4 * i, weights[i]!);
   a.set(xs, px);
   a.set(ys, py);
-  for (let i = 0; i < n; i++) {
-    const r = row(i);
-    for (let j = 0; j < w; j++) a[rows + i * w + j] = r[cols[j]!]!;
-  }
+  if (sources) for (let j = 0; j < w; j++) a.set(sources[cols[j]!]!, rows + j * n);
+  else
+    for (let i = 0; i < n; i++) {
+      const r = row(i);
+      for (let j = 0; j < w; j++) a[rows + i * w + j] = r[cols[j]!]!;
+    }
   if (
     !active.quotient(
       n,
@@ -271,10 +280,16 @@ export function fastQuotient(
       base + 4 * rows,
       base + 4 * temp,
       base + 4 * out,
+      sources ? 1 : 0,
     )
   )
     throw new Error('zero denominator');
   if (destination) {
+    if (power) {
+      put(a, 0, power);
+      a.set(destination, temp);
+      active.appendGroup(n, base + 4 * temp, base + 4 * out, base);
+    }
     destination.set(a.subarray(out, out + 4 * n));
     return [];
   }

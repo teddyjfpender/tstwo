@@ -1,5 +1,6 @@
-// Additional TypeScript checks on a canonical Rust CairoProof. The native
-// verifier is still mandatory for the component AIR and structural checks.
+// Shared transcript, lookup and PCS checks. The caller also checks the
+// statement and AIR via checkCairoExecution or the native verifier.
+import { P } from '../core/src/fields/m31';
 import { Blake2sChannel } from '../core/src/channel/blake2';
 import { verifyOpenings } from '../core/src/stark';
 import { draw, mix } from '../core/src/stark/fri';
@@ -114,6 +115,17 @@ export function checkNativeCairo(proof: Uint8Array, sizes: number[][]) {
   function interaction(value: unknown, key: string) {
     if (value === null) return;
     if (key.endsWith('claimed_sum')) {
+      check(
+        Array.isArray(value) &&
+          value.length === 2 &&
+          value.every(
+            (pair) =>
+              Array.isArray(pair) &&
+              pair.length === 2 &&
+              pair.every((x) => Number.isInteger(x) && x >= 0 && x < P),
+          ),
+        'noncanonical interaction claim',
+      );
       const v = (value as number[][]).flat() as Q;
       sum = plus(sum, v);
       ch.mix_felts([box(v)]);
@@ -124,7 +136,7 @@ export function checkNativeCairo(proof: Uint8Array, sizes: number[][]) {
   interaction(raw.interaction_claim, 'interaction_claim');
   check(equal(sum, zero), 'incorrect Cairo LogUp sum');
   mix(ch, p.roots[2]!);
-  draw(ch); // Composition randomizer, used by the native AIR evaluation.
+  draw(ch); // Composition randomizer, used separately for the AIR evaluation.
   mix(ch, p.roots[3]!);
   const point = randomPoint(draw(ch));
   const comp = Math.max(...sizes[1]!) + 1;

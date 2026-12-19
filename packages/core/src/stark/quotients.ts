@@ -1,4 +1,4 @@
-import { fastQuotient } from './accelerator';
+import { canPackQuotient, fastQuotient } from './accelerator';
 import { addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
 import {
   type Point,
@@ -26,6 +26,7 @@ export function quotients(
   ys: Uint32Array,
   row: (i: number) => ArrayLike<number>,
   destination?: Uint32Array,
+  sources?: Uint32Array[],
 ): Q[] {
   const groups = new Map<number, { cols: number[]; values: Q[] }>();
   offsets.forEach((mask, col) =>
@@ -37,6 +38,8 @@ export function quotients(
     }),
   );
   if (!groups.size) return Array<Q>(xs.length).fill(zero);
+  const packed = destination && canPackQuotient(xs.length, samples.length) ? destination : undefined;
+  let first = true;
   const out: Q[] = [];
   for (const [m, { cols, values }] of groups) {
     const { x, y } = points.get(m)!;
@@ -64,8 +67,15 @@ export function quotients(
         xs,
         ys,
         row,
-        groups.size === 1 ? destination : undefined,
+        packed,
+        first ? undefined : power,
+        packed ? sources : undefined,
       );
+      if (packed) {
+        check(fast !== undefined && fast.length === 0, 'unexpected packed quotient shape');
+        first = false;
+        continue;
+      }
       if (fast) {
         if (groups.size === 1) return fast;
         if (!out.length) for (let i = 0; i < xs.length; i++) out.push(fast[i]!);
