@@ -11,49 +11,181 @@
   <h1>TStwo</h1>
 </div>
 
-## 🌟 About
+TStwo implements a Circle STARK prover and verifier in TypeScript. It targets the
+[Stwo revision pinned by this repository](https://github.com/starkware-libs/stwo/tree/7452572803436df0674ab2c7c619568949757591).
+The TypeScript core proves and verifies mixed-height components and LogUp
+with BLAKE2s or Poseidon252. Separate GKR APIs handle product and lookup layers.
+WebAssembly SIMD acceleration is optional. The standalone Cairo path executes compiled programs, expands the witness and
+proves in TypeScript. Rust provides a separate interoperability oracle. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
+for measured results and limitations.
 
-TStwo is a TypeScript port of the [Stwo](https://github.com/starkware-libs/stwo) project, built as a Bun monorepo. The project is still under heavy development by AI Agents.
+## Prove a constraint
 
-## 🚀 Key Features
+This small example checks that each row satisfies `a * b + a = c`. Its parameters
+are for interoperability tests only. The implementation has not been audited.
 
-- **TypeScript implementation** mirroring the original [Stwo](https://github.com/starkware-libs/stwo) architecture.
-- **Monorepo setup** using Bun workspaces for the core library and application packages.
-- **Ready to develop** with scripts for building, testing and running locally.
+```ts
+import { prove, verify, traceCommitment, type Air } from '@tstwo/core';
 
-## 📦 Getting Started
+const air: Air = {
+  logSize: () => 4,
+  maxConstraintLogDegreeBound: () => 5,
+  evaluate(row) {
+    const a = row.nextTraceMask();
+    const b = row.nextTraceMask();
+    const c = row.nextTraceMask();
+    row.addConstraint(a.mul(b).add(a).sub(c));
+  },
+};
+const trace = [[1, 7], [5, 11], [6, 84]].map(values => {
+  const column = new Uint32Array(16);
+  column.set(values);
+  return column;
+});
+const options = {
+  powBits: 5, logBlowup: 1, queries: 3, logLast: 0,
+  mixLogSize: true, traceRoot: traceCommitment(trace, 1),
+};
+const proof = prove(air, trace, options);
+if (!verify(air, proof, options)) throw new Error('Invalid proof');
+```
 
-```bash
-# Install dependencies
-bun install
+Supply columns of canonical M31 elements in Stwo's bit-reversed circle order.
+Each call to `nextTraceMask()` or `nextMask(offsets)` consumes one column.
+Offsets refer to cyclic rows in coset order. The [test cases](test-equivalence/stark/cases.ts)
+show shifted masks, public columns, wide Fibonacci traces and channel selection.
 
-# Start development mode
-bun run dev
+The verifier supplies the AIR and options independently. Without `traceRoot`,
+verification checks the AIR against the trace commitment in the proof. To bind
+the proof to a specific commitment, supply the expected root from a trusted source.
+For `row.preprocessed(id)`, pass public columns in first-use order as the fourth
+argument to `prove` and pin their `preprocessedRoot` in both calls. Use
+`verifyOrThrow` for diagnostics. Select `hash: 'poseidon252'` for Poseidon252
+and use the same channel when computing roots.
 
-# Build all packages
+## Mixed heights, LogUp and GKR
+
+Use `proveBatch(airs, columns, options, publicColumns)` and
+`verifyBatchOrThrow(airs, batch, options)`. Each component has its own
+power-of-two height. Concatenate witness columns in component order and
+provide shared public columns once, in first-use order. Keep both
+`batch.proof` and `batch.claimedSums` for verification.
+
+Use `row.addRelation(id, values, multiplicity)` with linear expressions.
+Relation names select shared challenges. The verifier supplies the expected
+net public fractions through `options.publicLookups`. The default is an
+empty sum. See [the two-coordinate state machine](test-equivalence/stark/batches.ts)
+for a complete example. The verifier must choose the expected endpoints.
+
+For a standalone GKR batch, pass layers to `proveGkr(inputs)` and supply
+both the input multilinear extensions and independently expected outputs
+to `verifyGkrOrThrow(inputs, bytes, expected)`. See the
+[round-trip tests](test-equivalence/stark/batch.test.ts).
+
+## Cairo
+
+### Standalone TypeScript
+
+The [standalone prover](packages/cairo/prove.ts) takes compiled Cairo Zero JSON in
+the pinned `all_cairo_stwo` proof layout. Use Bun to build the local
+AssemblyScript kernels and Node bundle. No Rust toolchain or native prover is
+required. The bundled test profiles use deliberately low security parameters.
+Use them only for interoperability tests.
+
+```sh
+bun run cairo:build
+bun run cairo:standalone packages/cairo/test-params.json compiled.json proof.bin
+```
+
+After the build, `bun run cairo:golden` regenerates the bitwise proof and
+checks its complete bincode length and SHA-256 against the pinned Rust output.
+Pass fixture names from [proofs.json](packages/cairo/vectors/proofs.json)
+to select other programs. This check needs no Rust installation.
+
+Node uses four workers by default for public columns. Both CLIs distribute
+large Merkle levels across three hashing workers and a coordinator by default.
+Set `CAIRO_WORKERS=1` to disable both forms of parallelism. Append additional input/output
+pairs to reuse preprocessing within a single process. A `.bin` suffix selects
+full Rust bincode, other suffixes select CairoProof JSON. Output files are
+created exclusively.
+
+Use the canonical public table for Pedersen and the all-builtins case. The
+Bun command maps large arrays and Merkle levels into a private temporary
+directory. Allow at least 24 GiB of free disk space per proof. Scratch may
+contain witness-derived data. Use a trusted local filesystem.
+
+```sh
+CAIRO_SCRATCH="$PWD" bun run cairo:mapped packages/cairo/test-params-all.json compiled.json proof.bin
+```
+
+The [module](packages/cairo/index.ts) exports `executeCairo`, `adaptCairo`,
+`expandWitness`, `preprocess`, `proveCairoStandalone` and `checkCairoExecution`.
+The last re-executes the program and checks a JSON proof against the derived
+statement and AIR. Pass trusted `{powBits, queries, pedersen}` parameters.
+The VM supports the reference layout and the segment allocation hint. It
+rejects other executed hints. See the [report](PROVER_IMPLEMENTATION_SUMMARY.md)
+for coverage, resource usage and limitations.
+
+### Independent Rust comparison
+
+The following commands require the pinned native reference. The compare
+command generates two proofs, compares every byte and feeds the TypeScript
+binary into the Rust verifier. With no case names it runs all nine programs.
+
+```sh
+bun run cairo:setup
+bun run cairo:build
+RAYON_NUM_THREADS=4 TSTWO_DISK_SCRATCH=1 bun run cairo:compare bitwise
+```
+
+The older hybrid path remains available for comparison.
+
+```sh
+bun run cairo:setup
+bun run cairo:bench --frontend-only
+RAYON_NUM_THREADS=4 CAIRO_SCRATCH="$PWD" bun run cairo:bench
+RAYON_NUM_THREADS=4 CAIRO_SCRATCH="$PWD" CAIRO_CASE=test_prove_verify_all_builtins \
+  CAIRO_PARAMS=packages/cairo/test-params-all.json bun run cairo:bench
+bun run cairo:prove compiled.json packages/cairo/test-params.json proof.json
+```
+
+Use a `.bin` output name for full bincode. Supply your own trusted PCS parameters,
+preprocessed commitment and public data to `verifyCairoOrThrow` when checking a
+JSON proof. The included parameters are deliberately small for testing.
+
+## Build and test
+
+```sh
+bun install --frozen-lockfile
 bun run build
-
-# Run tests
-bun run --cwd packages/core test
-bun run --cwd packages/app test
-
-# Generate coverage report
+bun run lint
+bun run test
 bun run coverage
-
-# Run benchmarks
-bun run bench
+bun run bench:proof
+bun run bench:fast
+bun run bench:node:plain
+bun run bench:node
 ```
 
-## 📚 Working with Packages
+The normal tests use the checked-in vectors. To regenerate them with Rust, check
+for changes and verify fresh TypeScript proofs through Rust, start from a clean
+checkout with rustup installed.
 
-```bash
-# Run only the app package
-bun run --cwd packages/app dev
-
-# Build only the core package
-bun run --cwd packages/core build
+```sh
+git submodule update --init rust-reference/stwo
+rustup toolchain install nightly-2025-04-06 --profile minimal
+bun run parity
+bun run parity:fast
 ```
 
-## 📜 License
+To enable the optimized prover in an application, run `bun run build:kernels`,
+then call `enableProverKernels(bytes)` with the trusted bytes of
+`kernels/target/stwo.wasm`. Call `disableProverKernels()` to restore the
+portable path. Keep the module under application control.
 
-Released under the MIT license.
+Use `bun run dev` for the app. The core build emits JavaScript and declarations
+in `packages/core/dist`.
+
+## License
+
+[MIT](LICENSE.md)

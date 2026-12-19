@@ -1,0 +1,238 @@
+import { fastTransform } from './accelerator';
+// Numerical kernels for Stwo's M31[i][u], where i² = -1 and u² = 2+i.
+// Tuples are in the same order as the four u32s in Rust's QM31.
+import { M31, P, addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
+import { QM31 } from '../fields/qm31';
+
+export type Q = [number, number, number, number];
+export const zero: Q = [0, 0, 0, 0];
+export const one: Q = [1, 0, 0, 0];
+export function check(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw new Error(reason);
+}
+export function unbox(v: QM31): Q {
+  return [v.c0.real.value, v.c0.imag.value, v.c1.real.value, v.c1.imag.value];
+}
+export const box = (v: Q) => QM31.from_u32_unchecked(...v);
+export const inv = (v: number) => M31.from_u32_unchecked(v).inverse().value;
+export const neg = (v: number) => (v === 0 ? 0 : P - v);
+export const plus = (x: Q, y: Q): Q => [
+  add(x[0], y[0]),
+  add(x[1], y[1]),
+  add(x[2], y[2]),
+  add(x[3], y[3]),
+];
+export const minus = (x: Q, y: Q): Q => [
+  sub(x[0], y[0]),
+  sub(x[1], y[1]),
+  sub(x[2], y[2]),
+  sub(x[3], y[3]),
+];
+export const scale = (x: Q, y: number): Q => [
+  mul(x[0], y),
+  mul(x[1], y),
+  mul(x[2], y),
+  mul(x[3], y),
+];
+export const conjugate = (x: Q): Q => [x[0], x[1], neg(x[2]), neg(x[3])];
+export const equal = (x: Q, y: Q) => x.every((v, i) => v === y[i]);
+export const inverse = (v: Q): Q => unbox(box(v).inverse());
+
+export function times(x: Q, y: Q): Q {
+  const a = x[0],
+    b = x[1],
+    c = x[2],
+    d = x[3],
+    e = y[0],
+    f = y[1],
+    g = y[2],
+    h = y[3];
+  const r = sub(mul(c, g), mul(d, h)),
+    s = add(mul(c, h), mul(d, g));
+  return [
+    add(sub(mul(a, e), mul(b, f)), sub(add(r, r), s)),
+    add(add(mul(a, f), mul(b, e)), add(add(s, s), r)),
+    add(sub(mul(a, g), mul(b, h)), sub(mul(c, e), mul(d, f))),
+    add(add(mul(a, h), mul(b, g)), add(mul(c, f), mul(d, e))),
+  ];
+}
+
+export function batchInverse(values: Uint32Array): Uint32Array {
+  const out = new Uint32Array(values.length);
+  let acc = 1;
+  for (let i = 0; i < values.length; i++) {
+    out[i] = acc;
+    acc = mul(acc, values[i]!);
+  }
+  acc = inv(acc);
+  for (let i = values.length - 1; i >= 0; i--) {
+    out[i] = mul(out[i]!, acc);
+    acc = mul(acc, values[i]!);
+  }
+  return out;
+}
+
+export type Point = { x: Q; y: Q };
+export function randomPoint(t: Q): Point {
+  const t2 = times(t, t),
+    denom = inverse(plus(one, t2));
+  return { x: times(minus(one, t2), denom), y: times(plus(t, t), denom) };
+}
+export const doubleX = (x: Q) => minus(scale(times(x, x), 2), one);
+export const doubleBaseX = (x: number) => sub(mul(add(x, x), x), 1);
+
+type Pair = [number, number];
+function rotate([x, y]: Pair, [a, b]: Pair): Pair {
+  return [sub(mul(x, a), mul(y, b)), add(mul(x, b), mul(y, a))];
+}
+const generators: Pair[] = [];
+generators[31] = [2, 1268011823];
+for (let i = 30; i >= 0; i--) generators[i] = rotate(generators[i + 1]!, generators[i + 1]!);
+
+export function reverse(x: number, bits: number): number {
+  x = ((x >>> 1) & 0x55555555) | ((x & 0x55555555) << 1);
+  x = ((x >>> 2) & 0x33333333) | ((x & 0x33333333) << 2);
+  x = ((x >>> 4) & 0x0f0f0f0f) | ((x & 0x0f0f0f0f) << 4);
+  x = ((x >>> 8) & 0x00ff00ff) | ((x & 0x00ff00ff) << 8);
+  return bits ? ((x >>> 16) | (x << 16)) >>> (32 - bits) : 0;
+}
+
+// Sparse point lookup for verification. Never allocate the prover domain here.
+export function at(log: number, index: number): Pair {
+  let p = generators[log + 1]!;
+  for (let i = 1; i < log; i++) if (index & (1 << i)) p = rotate(p, generators[i]!);
+  return index & 1 ? [p[0], neg(p[1])] : p;
+}
+
+// The first circle butterfly uses y, then x, then 2x²-1 and its iterates.
+// Each stage pairs consecutive blocks of increasing power-of-two width.
+export class Domain {
+  readonly x: Uint32Array;
+  readonly y: Uint32Array;
+  readonly forward: Uint32Array[] = [];
+  private inverses?: Uint32Array[];
+  get backward() {
+    // Extension domains need no inverse twiddles until interpolation or FRI.
+    return (this.inverses ??= this.forward.map(batchInverse));
+  }
+  constructor(readonly log: number) {
+    const n = 2 ** log;
+    this.x = new Uint32Array(n);
+    this.y = new Uint32Array(n);
+    // Populate each contiguous half from its predecessor in bit-reversed
+    // order. Bit k adds generators[k], and bit zero conjugates the point.
+    const [x0, y0] = generators[log + 1]!;
+    this.x[0] = this.x[1] = x0;
+    this.y[0] = y0;
+    this.y[1] = neg(y0);
+    for (let k = 1; k < log; k++) {
+      const half = 2 ** k;
+      const [a, b] = generators[k]!;
+      for (let i = 0; i < half; i += 2) {
+        const x = this.x[i]!,
+          y = this.y[i]!,
+          j = half + i;
+        this.x[j] = this.x[j + 1] = sub(mul(x, a), mul(y, b));
+        const v = add(mul(x, b), mul(y, a));
+        this.y[j] = v;
+        this.y[j + 1] = neg(v);
+      }
+    }
+    for (let s = 0; s < log; s++) {
+      const t = new Uint32Array(n >>> (s + 1));
+      for (let j = 0; j < t.length; j++)
+        t[j] =
+          s === 0
+            ? this.y[j * 2]!
+            : s === 1
+              ? this.x[j * 4]!
+              : doubleBaseX(this.forward[s - 1]![2 * j]!);
+      this.forward.push(t);
+    }
+  }
+
+  transform(input: Uint32Array, interpolate: boolean): Uint32Array {
+    const n = this.x.length;
+    check(interpolate ? input.length === n : input.length <= n, 'incorrect FFT length');
+    const fast = fastTransform(
+      input,
+      n,
+      interpolate ? this.backward : this.forward,
+      interpolate,
+      interpolate ? inv(n) : 1,
+    );
+    if (fast) return fast;
+    const a = new Uint32Array(n);
+    a.set(input);
+    for (let i = 0; i < this.log; i++) {
+      const s = interpolate ? i : this.log - 1 - i;
+      const t = (interpolate ? this.backward : this.forward)[s]!;
+      const h = 1 << s;
+      for (let j = 0; j < t.length; j++) {
+        const w = t[j]!,
+          start = j * 2 * h;
+        for (let k = start; k < start + h; k++) {
+          const u = a[k]!,
+            v = a[k + h]!;
+          if (interpolate) {
+            a[k] = add(u, v);
+            a[k + h] = mul(sub(u, v), w);
+          } else {
+            const z = mul(w, v);
+            a[k] = add(u, z);
+            a[k + h] = sub(u, z);
+          }
+        }
+      }
+    }
+    if (interpolate) {
+      const normalizer = inv(n);
+      for (let i = 0; i < n; i++) a[i] = mul(a[i]!, normalizer);
+    }
+    return a;
+  }
+}
+
+// Reuse the same basis for every column sampled at this point.
+export function basis(p: Point, log: number): Q[] {
+  const terms = [one];
+  let x = p.x;
+  for (let i = 0; i < log; i++) {
+    const factor = i === 0 ? p.y : x;
+    for (let j = 0; j < 1 << i; j++) terms.push(times(terms[j]!, factor));
+    if (i > 0) x = doubleX(x);
+  }
+  return terms;
+}
+export function sample(poly: Uint32Array, terms: Q[]): Q {
+  let a = 0,
+    b = 0,
+    c = 0,
+    d = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const v = poly[i]!,
+      t = terms[i]!;
+    a = add(a, mul(t[0], v));
+    b = add(b, mul(t[1], v));
+    c = add(c, mul(t[2], v));
+    d = add(d, mul(t[3], v));
+  }
+  return [a, b, c, d];
+}
+
+// On the expanded domain one trace step advances 2^(expansion-1)
+// positions in the half coset, backwards on its conjugate half.
+export function shiftedIndex(i: number, log: number, traceLog: number, offset: number) {
+  if (!offset) return i;
+  const delta = offset * 2 ** (log - traceLog - 1);
+  const j = reverse(i >>> 1, log - 1) + (i & 1 ? -delta : delta);
+  return 2 * reverse(j & (2 ** (log - 1) - 1), log - 1) + (i & 1);
+}
+export function shiftedPoint(p: Point, log: number, offset: number): Point {
+  let r: Pair = [1, 0];
+  for (let i = 0; i < log; i++) if (offset & (1 << i)) r = rotate(r, generators[log - i]!);
+  return {
+    x: minus(scale(p.x, r[0]), scale(p.y, r[1])),
+    y: plus(scale(p.y, r[0]), scale(p.x, r[1])),
+  };
+}

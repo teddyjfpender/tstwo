@@ -108,7 +108,7 @@ export class Mle<F extends Field<F>> {
     const secureEvals: SecureField[] = [];
     for (const val of this.evals) {
       // We assume this MLE contains SecureField values or values convertible to SecureField
-      secureEvals.push(val as unknown as SecureField);
+      secureEvals.push(val instanceof M31 ? SecureField.from(val) : val as unknown as SecureField);
     }
     return evaluateMle(secureEvals, point);
   }
@@ -127,8 +127,8 @@ export class Mle<F extends Field<F>> {
         throw new Error(`Missing evaluation at index ${i}`);
       }
       // Convert to SecureField for folding
-      const lhsSecure = lhsEval as unknown as SecureField;
-      const rhsSecure = rhsEval as unknown as SecureField;
+      const lhsSecure = lhsEval instanceof M31 ? SecureField.from(lhsEval) : lhsEval as unknown as SecureField;
+      const rhsSecure = rhsEval instanceof M31 ? SecureField.from(rhsEval) : rhsEval as unknown as SecureField;
       return foldMleEvals(assignment, lhsSecure, rhsSecure);
     });
 

@@ -2,7 +2,7 @@ import { describe, test, expect } from 'vitest';
 import { partiallyVerifyBatch, Gate, GkrBatchProof, GkrArtifact, GkrMask, GkrError, GkrErrorType } from '../src/lookups/gkr_verifier';
 import { QM31 as SecureField } from '../src/fields/qm31';
 import { M31 as BaseField } from '../src/fields/m31';
-import type { Channel } from '../src/channel';
+import { ChannelTime, type Channel } from '../src/channel';
 import { SumcheckProof } from '../src/lookups/sumcheck';
 
 // TODO: Import or create mock implementations for missing dependencies
@@ -16,6 +16,16 @@ import { SumcheckProof } from '../src/lookups/sumcheck';
 class MockChannel implements Channel {
   readonly BYTES_PER_HASH = 32;
   private counter = 0;
+
+  clone(): MockChannel {
+    const copy = new MockChannel();
+    copy.counter = this.counter;
+    return copy;
+  }
+
+  getChannelTime(): ChannelTime {
+    return ChannelTime.fromValues(this.counter, 0);
+  }
 
   trailing_zeros(): number {
     return 8;

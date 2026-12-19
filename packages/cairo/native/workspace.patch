@@ -1,0 +1,83 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 66e1419f..99ae2ae3 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -287,2 +287,11 @@ dependencies = [
+
++[[package]]
++name = "bincode"
++version = "1.3.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad"
++dependencies = [
++ "serde",
++]
++
+ [[package]]
+@@ -453,6 +462,5 @@ name = "cairo-vm"
+ version = "2.0.1"
+-source = "git+https://github.com/lambdaclass/cairo-vm?rev=b1a91f929b5fa29a1a2e9e6990a68a1220c0c673#b1a91f929b5fa29a1a2e9e6990a68a1220c0c673"
+ dependencies = [
+  "anyhow",
+- "bincode",
++ "bincode 2.0.1",
+  "bitvec",
+@@ -667,6 +675,10 @@ version = "0.1.1"
+ dependencies = [
++ "bincode 1.3.3",
+  "cairo-air",
++ "cairo-vm",
+  "clap",
++ "libc",
+  "log",
+  "serde",
++ "serde_json",
+  "sonic-rs",
+@@ -1966,3 +1978,2 @@ name = "stwo-air-utils"
+ version = "0.1.1"
+-source = "git+https://github.com/starkware-libs/stwo?rev=ca3e98f#ca3e98f96c2f1a365b5347e412ea7aa8a23d6fc0"
+ dependencies = [
+@@ -1978,3 +1989,2 @@ name = "stwo-air-utils-derive"
+ version = "0.1.0"
+-source = "git+https://github.com/starkware-libs/stwo?rev=ca3e98f#ca3e98f96c2f1a365b5347e412ea7aa8a23d6fc0"
+ dependencies = [
+@@ -1990,3 +2000,3 @@ version = "0.1.0"
+ dependencies = [
+- "bincode",
++ "bincode 2.0.1",
+  "bytemuck",
+@@ -2046,3 +2056,2 @@ name = "stwo-prover"
+ version = "0.1.1"
+-source = "git+https://github.com/starkware-libs/stwo?rev=ca3e98f#ca3e98f96c2f1a365b5347e412ea7aa8a23d6fc0"
+ dependencies = [
+diff --git a/Cargo.toml b/Cargo.toml
+index 7332b054..9786ad51 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -22,3 +22,3 @@ cairo-lang-casm = "2.7.1"
+ # Note: This revision does not originate from the main branch but from 'starkware-development'.
+-cairo-vm = { git = "https://github.com/lambdaclass/cairo-vm", rev = "b1a91f929b5fa29a1a2e9e6990a68a1220c0c673", features = [
++cairo-vm = { path = "../../cairo-vm-ref/vm", features = [
+     "mod_builtin",
+@@ -45,7 +45,7 @@ stwo-cairo-serialize = { path = "crates/cairo-serialize", version = "~0.1.0" }
+ # TODO(ShaharS): take stwo version from the source repository.
+-stwo-prover = { git = "https://github.com/starkware-libs/stwo", rev = "ca3e98f", features = [
++stwo-prover = { path = "../../ref/crates/prover", features = [
+     "parallel",
+ ], default-features = false }
+-stwo-air-utils-derive = { git = "https://github.com/starkware-libs/stwo", rev = "ca3e98f" }
+-stwo-air-utils = { git = "https://github.com/starkware-libs/stwo", rev = "ca3e98f" }
++stwo-air-utils-derive = { path = "../../ref/crates/air_utils_derive" }
++stwo-air-utils = { path = "../../ref/crates/air_utils" }
+ test-case = "3.3.1"
+diff --git a/crates/dev_utils/Cargo.toml b/crates/dev_utils/Cargo.toml
+index a5084d47..270a9bd3 100644
+--- a/crates/dev_utils/Cargo.toml
++++ b/crates/dev_utils/Cargo.toml
+@@ -20 +20,6 @@ log.workspace = true
+
++
++cairo-vm.workspace = true
++serde_json.workspace = true
++libc = "0.2"
++bincode = "=1.3.3"

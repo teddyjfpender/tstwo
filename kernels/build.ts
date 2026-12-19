@@ -1,0 +1,116 @@
+import { IV, SIGMA } from '../packages/core/src/vcs/blake2s_ref';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+// Generate a fixed ten-round SIMD schedule. Each lane is an independent row.
+// Include single-column leaves, mixed-height parents and the 10-word PoW input.
+let code = readFileSync('kernels/field.asc', 'utf8');
+const emit = (s: string) => {
+  code += '\n' + s;
+};
+function transpose(source: string, word: number, width: number) {
+  for (let j = 0; j < 4; j++)
+    emit(`let u${word}_${j}=v128.load(${source}+${word * 4 + j * 4 * width});`);
+  transpose4(
+    Array.from({ length: 4 }, (_, j) => 'u' + word + '_' + j),
+    'm',
+    word,
+  );
+}
+function transpose4(v: string[], name: string, word: number) {
+  for (let i = 0; i < 4; i++) {
+    const k = 2 * (i % 2),
+      j = i < 2 ? 0 : 2;
+    emit(`let ${name}t${word}_${i}=i32x4.shuffle(${v[j]},${v[j + 1]},${k},${k + 1},${k + 4},${k + 5});`);
+  }
+  for (let i = 0; i < 4; i++) {
+    const t = name + 't' + word + '_',
+      j = i >> 1,
+      k = i % 2;
+    emit(`let ${name}${word + i}=i32x4.shuffle(${t}${j},${t}${j + 2},${k},${k + 2},${k + 4},${k + 6});`);
+  }
+}
+function mix(a: number, b: number, c: number, d: number, x: number, y: number) {
+  for (const [word, left, right] of [
+    [x, 16, 12],
+    [y, 8, 7],
+  ] as const) {
+    emit(`v${a}=i32x4.add(i32x4.add(v${a},v${b}),m${word});
+        v${d}=rot${left}(v128.xor(v${d},v${a}));
+        v${c}=i32x4.add(v${c},v${d});
+        v${b}=rot${right}(v128.xor(v${b},v${c}));`);
+  }
+}
+// Eight- and sixteen-bit rotations fit in a single SIMD byte shuffle.
+for (const n of [8, 16]) {
+  const bytes = Array.from({ length: 16 }, (_, j) => (j & ~3) + ((j + n / 8) % 4));
+  emit(`@inline function rot${n}(v:v128):v128 {return i8x16.shuffle(v,v,${bytes.join(',')});}`);
+}
+for (const n of [7, 12])
+  emit(
+    `@inline function rot${n}(v:v128):v128 {return v128.or(i32x4.shr_u(v,${n}),i32x4.shl(v,${32 - n}));}`,
+  );
+for (const width of [1, 4, 8, 10, 16, 17, 20, 32, 73]) {
+  emit(`export function hash${width}(src:usize,dst:usize,n:u32):void {
+   for(let row:u32=0;row<n;row+=4){`);
+  const init = IV.map((x, i) => (x ^ (i === 0 ? 0x1010020 : 0)) | 0);
+  init.forEach((v, i) => emit(`let h${i}=i32x4.splat(${v});`));
+  for (let block = 0; block < width; block += 16) {
+    const count = Math.min(16, width - block);
+    const final = block + count === width;
+    emit('{');
+    for (let j = 0; j + 4 <= count; j += 4) transpose('src+' + 4 * block, j, width);
+    for (let j = count - (count % 4); j < count; j++) {
+      const word = (lane: number) => `load<i32>(src+${(lane * width + block + j) * 4})`;
+      emit(`let m${j}=i32x4.splat(${word(0)});`);
+      for (let lane = 1; lane < 4; lane++)
+        emit(`m${j}=i32x4.replace_lane(m${j},${lane},${word(lane)});`);
+    }
+    for (let j = count; j < 16; j++) emit(`const m${j}=i32x4.splat(0);`);
+    const iv = IV.map((x, i) => x ^ (i === 4 ? 4 * (block + count) : i === 6 && final ? -1 : 0));
+    init.forEach((_, i) => emit(`let v${i}=h${i};`));
+    iv.forEach((v, i) => emit(`let v${i + 8}=i32x4.splat(${v});`));
+    for (const schedule of SIGMA) {
+      for (let j = 0; j < 8; j++) {
+        const i = j % 4,
+          d = j >> 2;
+        mix(
+          i,
+          4 + ((i + d) % 4),
+          8 + ((i + 2 * d) % 4),
+          12 + ((i + 3 * d) % 4),
+          schedule[j * 2]!,
+          schedule[j * 2 + 1]!,
+        );
+      }
+    }
+    init.forEach((_, i) => emit(`h${i}=v128.xor(h${i},v128.xor(v${i},v${i + 8}));`));
+    emit('}');
+  }
+  for (let j = 0; j < 8; j += 4) {
+    transpose4(
+      Array.from({ length: 4 }, (_, i) => 'h' + (i + j)),
+      'r',
+      j,
+    );
+    for (let i = 0; i < 4; i++) emit(`v128.store(dst+${i * 32 + 4 * j},r${i + j});`);
+  }
+  emit(`src+=${16 * width};dst+=128;}}`);
+}
+mkdirSync('kernels/target', { recursive: true });
+writeFileSync('kernels/target/assembly.ts', code);
+execFileSync(
+  'node_modules/.bin/asc',
+  [
+    'kernels/target/assembly.ts',
+    '--enable',
+    'simd',
+    '--runtime',
+    'stub',
+    '--optimize',
+    '--noAssert',
+    '-o',
+    'kernels/target/stwo.wasm',
+  ],
+  { stdio: 'inherit' },
+);

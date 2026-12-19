@@ -1,10 +1,12 @@
 {
   "name": "@tstwo/core",
   "module": "index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "type": "module",
   "scripts": {
     "dev": "bun run --watch index.ts",
-    "build": "vite build",
+    "build": "vite build && tsc -p tsconfig.build.json --noEmit false --declaration --emitDeclarationOnly --outDir dist",
     "test": "bun test --coverage",
     "lint": "eslint . --max-warnings=0"
   },

@@ -28,7 +28,7 @@ const simpleOps: MerkleOps<Uint8Array> = {
     const size = 1 << logSize;
     for (let i = 0; i < size; i++) {
       const children = prev ? [prev[2 * i], prev[2 * i + 1]] as [Uint8Array, Uint8Array] : undefined;
-      const vals = columns.map(c => c[i]);
+      const vals = columns.map(c => c[i]!);
       out[i] = hasher.hashNode(children, vals);
     }
     return out;

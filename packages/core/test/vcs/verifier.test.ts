@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { blake2s } from '@noble/hashes/blake2.js';
 import { M31 } from "../../src/fields/m31";
-import { MerkleVerifier, MerkleDecommitment, MerkleVerificationError } from "../../src/vcs/verifier";
+import { MerkleVerifier, type MerkleDecommitment, MerkleVerificationError } from "../../src/vcs/verifier";
 import type { MerkleHasher } from "../../src/vcs/ops";
 
 class SimpleHasher implements MerkleHasher<Uint8Array> {
@@ -22,7 +22,7 @@ class SimpleHasher implements MerkleHasher<Uint8Array> {
 
 function buildSimple() {
   const hasher = new SimpleHasher();
-  const column = [M31.from(3), M31.from(5)];
+  const column = [M31.from(3), M31.from(5)] as const;
   // layers[0] - root, layers[1] - leaves
   const leaf0 = hasher.hashNode(undefined, [column[0]]);
   const leaf1 = hasher.hashNode(undefined, [column[1]]);

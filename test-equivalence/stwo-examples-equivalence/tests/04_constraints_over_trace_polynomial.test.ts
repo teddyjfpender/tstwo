@@ -1,3 +1,6 @@
+import { compile } from "../../../packages/core/src/stark/air";
+import { prove, verify } from "../../../packages/core/src/stark";
+import { options } from "../typescript-examples/03_committing_to_the_trace_polynomials";
 import { describe, it, expect } from "vitest";
 import { constraintsOverTracePolynomial } from "../typescript-examples/04_constraints_over_trace_polynomial";
 import { BaseColumn } from "../../../packages/core/src/backend/simd/column";
@@ -77,21 +80,14 @@ describe("Constraints Over Trace Polynomial Rust-TypeScript Equivalence", () => 
     });
 
     it("should implement constraint evaluation pattern", () => {
-      // Test that constraint evaluation produces expected output
-      const logOutput: string[] = [];
-      const originalLog = console.log;
-      console.log = (...args) => logOutput.push(args.join(' '));
-      
-      try {
-        constraintsOverTracePolynomial();
-        
-        // Should have logged the constraint
-        const constraintLog = logOutput.find(line => line.includes('Constraint added:'));
-        expect(constraintLog).toBeDefined();
-        expect(constraintLog).toContain('col_1 * col_2 + col_1 - col_3');
-      } finally {
-        console.log = originalLog;
+      const { component, columns } = constraintsOverTracePolynomial();
+      const program = compile(component);
+      for (let i = 0; i < N_LANES; i++) {
+        const values = program.base(col => columns[col]![i]!);
+        expect(values[program.constraints[0]!]).toBe(0);
       }
+      columns[2]![0] = 7;
+      expect(() => prove(component, columns, options)).toThrow("AIR constraints not satisfied");
     });
   });
 
@@ -190,29 +186,10 @@ describe("Constraints Over Trace Polynomial Rust-TypeScript Equivalence", () => 
 
   describe("Framework Trait Implementation", () => {
     it("should implement FrameworkEval interface correctly", () => {
-      // Test that the interface methods exist and work
-      const result = constraintsOverTracePolynomial();
-      
-      // The component should have been created successfully
-      expect(result.component).toBeDefined();
-      
-      // Verify that the constraint evaluation was called (via console output)
-      const logOutput: string[] = [];
-      const originalLog = console.log;
-      console.log = (...args) => logOutput.push(args.join(' '));
-      
-      try {
-        constraintsOverTracePolynomial();
-        
-        // Should have setup and constraint messages
-        const setupLog = logOutput.find(line => line.includes('Setting up commitment scheme'));
-        const constraintLog = logOutput.find(line => line.includes('Constraint added:'));
-        
-        expect(setupLog).toBeDefined();
-        expect(constraintLog).toBeDefined();
-      } finally {
-        console.log = originalLog;
-      }
+      const program = compile(constraintsOverTracePolynomial().component);
+      expect(program.constraints).toHaveLength(1);
+      expect(program.offsets).toEqual([[0], [0], [0]]);
+      expect(program.comp).toBe(LOG_N_LANES + 1);
     });
 
     it("should use QM31::zero() for claimed_sum as in Rust", () => {
@@ -232,26 +209,12 @@ describe("Constraints Over Trace Polynomial Rust-TypeScript Equivalence", () => 
   });
 
   describe("Commitment Scheme Integration", () => {
-    it("should simulate commitment scheme setup", () => {
-      const logOutput: string[] = [];
-      const originalLog = console.log;
-      console.log = (...args) => logOutput.push(args.join(' '));
-      
-      try {
-        const result = constraintsOverTracePolynomial();
-        
-        // Verify commitment scheme logging
-        const setupLog = logOutput.find(line => line.includes('Setting up commitment scheme'));
-        const domainLog = logOutput.find(line => line.includes(`Domain log size: ${LOG_N_LANES}`));
-        const columnsLog = logOutput.find(line => line.includes('Trace columns: 3'));
-        
-        expect(setupLog).toBeDefined();
-        expect(domainLog).toBeDefined();
-        expect(columnsLog).toBeDefined();
-        expect(result.trace.length).toBe(3);
-      } finally {
-        console.log = originalLog;
-      }
+    it("binds verification to the trace commitment", () => {
+      const { component, columns, traceRoot } = constraintsOverTracePolynomial();
+      const proof = prove(component, columns, options);
+      expect(verify(component, proof, { ...options, traceRoot })).toBe(true);
+      traceRoot[0] ^= 1;
+      expect(verify(component, proof, { ...options, traceRoot })).toBe(false);
     });
   });
 

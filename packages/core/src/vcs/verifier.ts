@@ -72,14 +72,14 @@ export class MerkleVerifier<Hash> {
             if (hashWitnessIdx >= decommitment.hashWitness.length) {
               throw new Error(MerkleVerificationError.WitnessTooShort);
             }
-            return decommitment.hashWitness[hashWitnessIdx++];
+            return decommitment.hashWitness[hashWitnessIdx++]!;
           })();
           const right = takePrev(2 * nodeIndex + 1);
           const rightHash = right !== undefined ? right : (() => {
             if (hashWitnessIdx >= decommitment.hashWitness.length) {
               throw new Error(MerkleVerificationError.WitnessTooShort);
             }
-            return decommitment.hashWitness[hashWitnessIdx++];
+            return decommitment.hashWitness[hashWitnessIdx++]!;
           })();
           nodeHashes = [leftHash, rightHash];
         }
@@ -97,12 +97,12 @@ export class MerkleVerifier<Hash> {
             if (queriedIdx >= queriedValues.length) {
               throw new Error(err);
             }
-            nodeValues.push(queriedValues[queriedIdx++]);
+            nodeValues.push(queriedValues[queriedIdx++]!);
           } else {
             if (columnWitnessIdx >= decommitment.columnWitness.length) {
               throw new Error(err);
             }
-            nodeValues.push(decommitment.columnWitness[columnWitnessIdx++]);
+            nodeValues.push(decommitment.columnWitness[columnWitnessIdx++]!);
           }
         }
 
@@ -125,7 +125,7 @@ export class MerkleVerifier<Hash> {
       throw new Error(MerkleVerificationError.WitnessTooLong);
     }
 
-    const computedRoot = lastLayerHashes![0][1];
+    const computedRoot = lastLayerHashes![0]![1];
     // Check if the root matches, handling both HashLike objects and Uint8Array
     let rootsMatch = false;
     if (typeof (computedRoot as any).equals === 'function') {

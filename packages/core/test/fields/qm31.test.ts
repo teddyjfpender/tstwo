@@ -246,7 +246,8 @@ describe("QM31", () => {
     it("should handle complex conjugate", () => {
       const f = qm31(1, 2, 3, 4);
       const conj = f.complexConjugate();
-      expect(conj.c0.imag.value).toBe(P - 2);
+      expect(conj.c0.imag.value).toBe(2);
+      expect(conj.c1.real.value).toBe(P - 3);
       expect(conj.c1.imag.value).toBe(P - 4);
     });
 

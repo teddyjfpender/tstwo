@@ -5,6 +5,28 @@ export const MODULUS_BITS: number = 31;
 export const N_BYTES_FELT: number = 4;
 export const P: number = 2147483647; // 2^31 - 1
 
+/** Unboxed arithmetic for canonical operands in [0, P). */
+export function addM31(a: number, b: number): number {
+  // After subtracting P the result is a signed 32-bit integer.
+  const d = (a + b - P) | 0;
+  return (d + ((d >> 31) & P)) | 0;
+}
+
+export function subM31(a: number, b: number): number {
+  const diff = (a - b) | 0;
+  return (diff + ((diff >> 31) & P)) | 0;
+}
+
+export function mulM31(a: number, b: number): number {
+  // imul gives the exact low 31 bits. After removing those, the exact
+  // product is a multiple of 2^31. Binary64 roundings here introduce
+  // at most 768 absolute error (< 2^30). Adding half a limb recovers
+  // the exact high limb even when a*b rounded across a limb boundary.
+  const low = Math.imul(a, b) & P;
+  const high = ((a * b - low + 0x40000000) / 0x80000000) | 0;
+  return addM31(low, high);
+}
+
 /**
  * M31 represents elements of a finite field with modulus 2^31-1 (prime field)
  */
@@ -41,15 +63,6 @@ export class M31 implements Field<M31> {
       throw new Error("partialReduce: val must be a non-negative integer");
     }
     return new M31(val >= P ? val - P : val);
-  }
-
-  /**
-   * Internal helper: Returns `val % P` when `val` is in the range `[0, 2P)` for BigInt inputs.
-   */
-  private static _partialReduceBig(valBig: bigint): M31 {
-    const pBig = BigInt(P);
-    const result = valBig >= pBig ? valBig - pBig : valBig;
-    return new M31(Number(result));
   }
 
   /**
@@ -145,7 +158,7 @@ export class M31 implements Field<M31> {
    * Adds two field elements
    */
   add(rhs: M31): M31 {
-    return M31._partialReduceBig(BigInt(this.value) + BigInt(rhs.value));
+    return new M31(addM31(this.value, rhs.value));
   }
   
   /**
@@ -159,17 +172,14 @@ export class M31 implements Field<M31> {
    * Subtracts rhs from this element
    */
   sub(rhs: M31): M31 {
-    return M31._partialReduceBig(BigInt(this.value) + BigInt(P) - BigInt(rhs.value));
+    return new M31(subM31(this.value, rhs.value));
   }
 
   /**
    * Multiplies two field elements
    */
   mul(rhs: M31): M31 {
-    // Use BigInt to avoid precision loss when the intermediate product
-    // exceeds 2^53. The final result fits into a 32-bit integer.
-    const product = BigInt(this.value) * BigInt(rhs.value);
-    return M31._reduceBig(product);
+    return new M31(mulM31(this.value, rhs.value));
   }
 
   /**
@@ -254,16 +264,9 @@ export class M31 implements Field<M31> {
       throw new Error("M31.from: value must be an integer");
     }
     
-    if (value < 0) {
-      // Handle negative numbers exactly like Rust implementation
-      // Map negative values into [0, 2P) range, then reduce
-      const P2 = BigInt(2) * BigInt(P);
-      const absValue = BigInt(Math.abs(value));
-      const normalized = P2 - absValue;
-      return M31._reduceBig(normalized);
-    }
-    
-    return M31._reduceBig(BigInt(value));
+    if (value >= 0 && value < P) return new M31(value || 0);
+    const r = value % P;
+    return new M31(r < 0 ? r + P : r || 0);
   }
 
   /**
@@ -271,14 +274,9 @@ export class M31 implements Field<M31> {
    */
   static intoSlice(elements: M31[]): Uint8Array {
     const result = new Uint8Array(elements.length * 4);
+    const view = new DataView(result.buffer);
     for (let i = 0; i < elements.length; i++) {
-      // TypeScript doesn't understand that our loop access is safe
-      // so we use a non-null assertion
-      const element = elements[i]!;
-      const bytes = new Uint8Array(4);
-      const view = new DataView(bytes.buffer);
-      view.setUint32(0, element.value, true); // true for little-endian
-      result.set(bytes, i * 4);
+      view.setUint32(i * 4, elements[i]!.value, true);
     }
     return result;
   }

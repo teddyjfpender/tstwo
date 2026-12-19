@@ -2,7 +2,7 @@ import { CirclePoint, Coset } from "./circle";
 import { M31 } from "./fields/m31";
 import { QM31 as SecureField } from "./fields/qm31";
 import type { ExtensionOf, Field } from "./fields/fields";
-import type { PointSample } from "./pcs/quotients";
+import type { PointSample } from "./backend/cpu/quotients";
 
 function convertBase<F>(FClass: any, v: M31): F {
   if (FClass === M31) {

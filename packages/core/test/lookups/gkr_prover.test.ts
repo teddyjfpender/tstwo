@@ -289,12 +289,15 @@ describe('GKR Prover', () => {
       });
 
       it('should generate next layer for non-output layer', () => {
-        // TODO(Sonnet4): This test requires backend implementation
-        // For now, we'll test that it throws an error indicating missing implementation
         const mle = createTestMle(generateRandomSecureFields(4, channel));
         const layer: Layer = { type: 'GrandProduct', data: mle };
         
-        expect(() => Layer.nextLayer(layer)).toThrow();
+        const next = Layer.nextLayer(layer);
+        expect(next?.type).toBe('GrandProduct');
+        if (next?.type === 'GrandProduct') {
+          expect(next.data.len()).toBe(2);
+          expect(next.data.at(0)).toEqual(mle.at(0).mul(mle.at(1)));
+        }
       });
     });
 
@@ -445,11 +448,10 @@ describe('GKR Prover', () => {
     });
 
     it('should compute sum as poly in first variable', () => {
-      // TODO(Sonnet4): This test requires backend implementation
-      // For now, we'll test that it throws an error indicating missing implementation
       const claim = SecureField.from(BaseField.from(10));
       
-      expect(() => oracle.sumAsPolyInFirstVariable(claim)).toThrow();
+      const poly = oracle.sumAsPolyInFirstVariable(claim);
+      expect(poly.evalAtPoint(SecureField.zero()).add(poly.evalAtPoint(SecureField.one()))).toEqual(claim);
     });
   });
 
@@ -552,19 +554,16 @@ describe('GKR Prover', () => {
     });
 
     it('should handle single GrandProduct layer', () => {
-      // TODO(Sonnet4): This test requires full backend implementation
-      // For now, we'll test basic structure validation
       const values = generateRandomSecureFields(4, channel);
       const mle = createTestMle(values);
       const layer: Layer = { type: 'GrandProduct', data: mle };
       const inputLayers = [layer];
       
-      // This should throw due to missing backend implementation
-      expect(() => proveBatch(channel, inputLayers)).toThrow();
+      const [proof] = proveBatch(channel, inputLayers);
+      expect(proof.outputClaimsByInstance).toEqual([[values.reduce((a,b) => a.mul(b))]]);
     });
 
     it('should handle multiple layers with different sizes', () => {
-      // TODO(Sonnet4): This test requires full backend implementation
       const layer1: Layer = { 
         type: 'GrandProduct', 
         data: createTestMle(generateRandomSecureFields(4, channel)) 
@@ -575,19 +574,18 @@ describe('GKR Prover', () => {
       };
       const inputLayers = [layer1, layer2];
       
-      // This should throw due to missing backend implementation
-      expect(() => proveBatch(channel, inputLayers)).toThrow();
+      const [proof] = proveBatch(channel, inputLayers);
+      expect(proof.layerMasksByInstance.map(m=>m.length)).toEqual([2,3]);
     });
 
     it('should handle LogUp layers', () => {
-      // TODO(Sonnet4): This test requires full backend implementation
       const numerators = createTestMle(generateRandomSecureFields(4, channel));
       const denominators = createTestMle(generateRandomSecureFields(4, channel));
       const layer: Layer = { type: 'LogUpGeneric', numerators, denominators };
       const inputLayers = [layer];
       
-      // This should throw due to missing backend implementation
-      expect(() => proveBatch(channel, inputLayers)).toThrow();
+      const [proof] = proveBatch(channel, inputLayers);
+      expect(proof.outputClaimsByInstance[0]![1]).toEqual(denominators.intoEvals().reduce((a,b)=>a.mul(b)));
     });
   });
 

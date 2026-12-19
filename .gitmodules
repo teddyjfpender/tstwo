@@ -1,0 +1,3 @@
+[submodule "rust-reference/stwo"]
+	path = rust-reference/stwo
+	url = https://github.com/starkware-libs/stwo.git

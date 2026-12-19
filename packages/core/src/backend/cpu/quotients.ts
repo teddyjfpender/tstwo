@@ -1,6 +1,6 @@
 // TypeScript implementation of quotient polynomial operations
 
-import { CpuBackend, CpuColumnOps } from "./index";
+import type { CpuBackend } from "./index";
 import { CirclePoint } from "../../circle";
 import { complexConjugateLineCoeffs } from "../../constraints";
 import { CM31 } from "../../fields/cm31";
@@ -51,11 +51,11 @@ export interface QuotientConstants {
  */
 export function accumulateQuotients(
   domain: CircleDomain,
-  columns: Array<CircleEvaluation<CpuColumnOps<M31>, M31, BitReversedOrder>>,
+  columns: Array<CircleEvaluation<CpuBackend, M31, BitReversedOrder>>,
   random_coeff: SecureField,
   sample_batches: ColumnSampleBatch[],
   _log_blowup_factor: number,
-): SecureEvaluation<CpuColumnOps<M31>, BitReversedOrder> {
+): SecureEvaluation<CpuBackend, BitReversedOrder> {
   const values = SecureColumnByCoords.uninitialized(domain.size());
   const quotient_constants = quotientConstants(sample_batches, random_coeff);
 
@@ -164,14 +164,10 @@ function denominatorInverses(
   const denominators: CM31[] = [];
 
   for (const sample_batch of sample_batches) {
-    // Extract Pr, Pi from QM31 coordinates
-    const prx = sample_batch.point.x.c0.real; // Real part of c0
-    const pry = sample_batch.point.y.c0.real; // Real part of c0
-    const pix = sample_batch.point.x.c0.imag; // Imaginary part of c0
-    const piy = sample_batch.point.y.c0.imag; // Imaginary part of c0
-    
-    const denominator = prx.sub(domain_point.x).mul(piy).sub(pry.sub(domain_point.y).mul(pix));
-    denominators.push(new CM31(denominator, M31.zero()));
+    const { x, y } = sample_batch.point;
+    const dx = x.c0.sub(CM31.from(domain_point.x));
+    const dy = y.c0.sub(CM31.from(domain_point.y));
+    denominators.push(dx.mul(y.c1).sub(dy.mul(x.c1)));
   }
 
   return batchInverse(denominators);

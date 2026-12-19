@@ -5,10 +5,10 @@ import { M31 } from "../../src/fields/m31";
 import { QM31 } from "../../src/fields/qm31";
 
 describe("Backend Interface", () => {
-  const backends: { name: string; backend: Backend }[] = [
+  const backends = [
     { name: "CpuBackend", backend: new CpuBackend() },
     { name: "SimdBackend", backend: new SimdBackend() },
-  ];
+  ] satisfies { name: string; backend: Backend }[];
 
   backends.forEach(({ name, backend }) => {
     describe(`${name}`, () => {

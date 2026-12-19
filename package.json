@@ -6,15 +6,32 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "bun run build:core && bun run build:app",
+    "build": "bun run typecheck && bun run build:core && bun run build:app",
     "build:core": "cd packages/core && bun run build",
     "build:app": "cd packages/app && bun run build",
     "dev": "cd packages/app && bun run dev",
     "test": "bun test",
-    "coverage": "bun vitest run --coverage",
+    "coverage": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov && bun run test:kernels",
     "bench": "bun run bench/m31.bench.ts",
-    "lint": "eslint . --max-warnings=1000 --no-error-on-unmatched-pattern",
-    "docs:check": "markdownlint \"docs/**/*.md\""
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
+    "docs:check": "markdownlint \"docs/**/*.md\"",
+    "typecheck": "tsc -p packages/core/tsconfig.json && tsc -p test-equivalence/stark && tsc -p packages/cairo && tsc -p kernels",
+    "bench:proof": "bun run bench/proof.bench.ts",
+    "parity": "cd test-equivalence/stark && cargo run --locked --release && git diff --exit-code -- vectors && bun run emit.ts && cargo run --locked --release -- target/typescript",
+    "build:kernels": "bun kernels/build.ts",
+    "test:kernels": "bun run build:kernels && bun test --preload ./kernels/enable.ts test-equivalence/stark packages/cairo",
+    "bench:fast": "bun run build:kernels && bun --preload ./kernels/enable.ts bench/proof.bench.ts",
+    "cairo:build": "bash packages/cairo/build.sh",
+    "cairo:golden": "bun packages/cairo/golden.ts",
+    "cairo:compare": "bash packages/cairo/compare.sh",
+    "cairo:standalone": "node packages/cairo/target/standalone.mjs",
+    "cairo:mapped": "bun --smol packages/cairo/standalone.ts",
+    "cairo:setup": "bash packages/cairo/native/setup.sh",
+    "cairo:bench": "bun packages/cairo/bench.ts",
+    "cairo:prove": "bun packages/cairo/cli.ts",
+    "bench:node": "bun run build:kernels && bun build bench/fast.ts --target node --format esm --outfile kernels/target/bench.mjs && node kernels/target/bench.mjs",
+    "parity:fast": "bun run build:kernels && cd test-equivalence/stark && bun --preload ../../kernels/enable.ts emit.ts target/fast && cargo run --locked --release -- target/fast",
+    "bench:node:plain": "bun build bench/proof.bench.ts --target node --format esm --outfile kernels/target/plain.mjs && node kernels/target/plain.mjs"
   },
   "devDependencies": {
     "@types/bun": "latest",
@@ -22,10 +39,11 @@
     "@typescript-eslint/eslint-plugin": "^8.32.1",
     "@typescript-eslint/parser": "^8.32.1",
     "@vitest/coverage-istanbul": "^3.1.3",
+    "assemblyscript": "0.28.8",
     "eslint": "^9.27.0",
+    "markdownlint-cli": "^0.39.0",
     "vite": "^6.3.5",
-    "vitest": "^3.1.3",
-    "markdownlint-cli": "^0.39.0"
+    "vitest": "^3.1.3"
   },
   "peerDependencies": {
     "typescript": "^5"

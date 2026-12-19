@@ -344,10 +344,7 @@ describe('FRI Tests', () => {
     const verifier = verifier_result.value!;
     expect(verifier).toBeDefined();
     
-    // For now, we just test that the basic structure works
-    // Full end-to-end verification would require complete merkle tree implementation
-    // and proper proof generation, which is beyond the current scope
-    expect(true).toBe(true); // Test passes if we get this far without errors
+    expect(verifier.decommitOnQueries(queries, [decommitment_value]).error).toBeUndefined();
   });
 
   test('valid_proof_with_constant_last_layer_passes_verification', () => {
@@ -381,8 +378,7 @@ describe('FRI Tests', () => {
     const verifier = verifier_result.value!;
     expect(verifier).toBeDefined();
     
-    // This should work since the constant last layer configuration is valid
-    expect(true).toBe(true); // Test passes if we get this far without errors
+    expect(verifier.decommitOnQueries(queries, [decommitment_value]).error).toBeUndefined();
   });
 
   test('valid_mixed_degree_proof_passes_verification', () => {
@@ -419,8 +415,7 @@ describe('FRI Tests', () => {
     const verifier = verifier_result.value!;
     expect(verifier).toBeDefined();
     
-    // This should work since the mixed degree proof configuration is valid
-    expect(true).toBe(true); // Test passes if we get this far without errors
+    expect(verifier.decommitOnQueries(queries, query_evals).error).toBeUndefined();
   });
   test('mixed_degree_proof_with_queries_sampled_from_channel_passes_verification', () => {
     const LOG_DEGREES = [6, 5, 4];
@@ -469,8 +464,7 @@ describe('FRI Tests', () => {
       expect(verifier_positions!.length).toBe(positions.length);
     }
     
-    // Test passes if we get this far without errors
-    expect(true).toBe(true);
+    expect(verifier.decommit(query_evals_by_column).error).toBeUndefined();
   });
   test('proof_with_removed_layer_fails_verification', () => {
     const LOG_DEGREE = 6;

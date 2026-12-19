@@ -1,0 +1,155 @@
+import { usingKernels } from './accelerator';
+import { poseidonLevel, poseidonNode } from './poseidon';
+import { hashLevel } from './hash';
+import { blake2s } from '@noble/hashes/blake2.js';
+import { check } from './math';
+
+export type HashKind = 'blake2s' | 'poseidon252';
+export type Hash = Uint8Array;
+export type Positions = Map<number, number[]>;
+export type Rows = Map<number, (i: number) => ArrayLike<number>>;
+export const foldPositions = (qs: number[]) => [...new Set(qs.map((i) => i >>> 1))];
+export const pairs = (qs: number[]) => foldPositions(qs).flatMap((i) => [2 * i, 2 * i + 1]);
+export const emptyRoot = (kind?: HashKind) =>
+  kind === 'poseidon252' ? poseidonNode() : blake2s(new Uint8Array());
+
+function node(left: Hash | undefined, right: Hash | undefined, row?: ArrayLike<number>): Hash {
+  const offset = left ? 64 : 0;
+  const bytes = new Uint8Array(offset + 4 * (row?.length ?? 0));
+  if (left && right) {
+    bytes.set(left);
+    bytes.set(right, 32);
+  }
+  if (row) {
+    const view = new DataView(bytes.buffer);
+    for (let i = 0; i < row.length; i++) view.setUint32(offset + i * 4, row[i]!, true);
+  }
+  return blake2s(bytes);
+}
+
+export class Tree {
+  readonly levels: Uint8Array[] = [];
+  static fromLevels(levels: Uint8Array[]): Tree {
+    check(levels.length > 0 && levels.every((v, i) => v.length === 32 * 2 ** i), 'invalid tree levels');
+    return Object.assign(Object.create(Tree.prototype), {
+      log: levels.length - 1,
+      root: levels[0]!,
+      levels,
+    });
+  }
+  readonly root: Hash;
+  constructor(
+    readonly log: number,
+    rows: Rows,
+    kind?: HashKind,
+    denseThrough = log,
+    store?: (l: number, v: Uint8Array) => Uint8Array,
+  ) {
+    for (let l = log; l >= 0; l--) {
+      const n = l > denseThrough ? 1 : 2 ** l;
+      const row = rows.get(l);
+      let children = this.levels[l + 1];
+      // Above the first nonzero quotient all subtrees are identical.
+      if (children?.length === 32) {
+        const repeated = new Uint8Array(n * 64);
+        repeated.set(children);
+        for (let i = 32; i < repeated.length; i *= 2) repeated.copyWithin(i, 0, i);
+        children = repeated;
+      }
+      const level = (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
+      this.levels[l] = store ? store(l, level) : level;
+    }
+    this.root = this.levels[0]!;
+  }
+  open(positions: Positions): Hash[] {
+    const witness: Hash[] = [];
+    walk(this.log, positions, (l, i) =>
+      witness.push(
+        this.levels[l]!.length === 32 ? this.levels[l]! : this.levels[l]!.slice(32 * i, 32 * i + 32),
+      ),
+    );
+    return witness;
+  }
+}
+
+// A shorter column can introduce new openings at an internal layer.
+// Visit missing children in Rust's bottom-up, left-to-right order.
+function walk(
+  log: number,
+  positions: Positions,
+  missing: (l: number, i: number) => void,
+  visit?: (l: number, indices: number[]) => void,
+) {
+  let prev = new Set<number>();
+  for (let l = log; l >= 0; l--) {
+    const indices = new Set([...prev].map((i) => i >>> 1));
+    for (const i of positions.get(l) ?? []) indices.add(i);
+    const ordered = [...indices].sort((a, b) => a - b);
+    for (const i of ordered) {
+      if (l < log) {
+        if (!prev.has(2 * i)) missing(l + 1, 2 * i);
+        if (!prev.has(2 * i + 1)) missing(l + 1, 2 * i + 1);
+      }
+    }
+    visit?.(l, ordered);
+    prev = indices;
+  }
+}
+
+export function verifyTree(
+  root: Hash,
+  log: number,
+  rows: Rows,
+  positions: Positions,
+  witness: Hash[],
+  kind?: HashKind,
+) {
+  const levels = Array.from({ length: log + 1 }, () => new Map<number, Hash>());
+  let k = 0;
+  walk(
+    log,
+    positions,
+    (l, i) => {
+      check(k < witness.length, 'missing Merkle sibling');
+      levels[l]!.set(i, witness[k++]!);
+    },
+    (l, indices) => {
+      const children = levels[l + 1],
+        read = rows.get(l),
+        level = levels[l]!;
+      if (kind !== 'poseidon252' && usingKernels() && indices.length >= 4) {
+        // Pack sparse siblings into independent SIMD lanes. Ignore the
+        // padded tail and retain the original tree indices for the next level.
+        const count = Math.ceil(indices.length / 4) * 4;
+        const packed = children ? new Uint8Array(count * 64) : undefined;
+        if (children && packed)
+          for (let j = 0; j < indices.length; j++) {
+            const i = 2 * indices[j]!;
+            packed.set(children.get(i)!, 64 * j);
+            packed.set(children.get(i + 1)!, 64 * j + 32);
+          }
+        const digests = hashLevel(
+          count,
+          packed,
+          read ? (j) => read(indices[j] ?? indices[0]!) : undefined,
+        );
+        indices.forEach((i, j) => level.set(i, digests.subarray(j * 32, j * 32 + 32)));
+        return;
+      }
+      for (const i of indices)
+        level.set(
+          i,
+          (kind === 'poseidon252' ? poseidonNode : node)(
+            children?.get(2 * i),
+            children?.get(2 * i + 1),
+            read?.(i),
+          ),
+        );
+    },
+  );
+  const hash = levels[0]!.get(0);
+  check(
+    k === witness.length && hash && hash.every((v, i) => v === root[i]),
+    'invalid Merkle opening ' + log,
+  );
+}

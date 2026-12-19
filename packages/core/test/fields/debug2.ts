@@ -32,7 +32,7 @@ console.log("imagPart:", imagPart.value);
 
 // Check the result by multiplying by the original complex number
 const cm = cm31(1, 2);
-const cmInv = new CM31(realPart, imagPart);
+const cmInv = CM31.fromM31(realPart, imagPart);
 const product = cm.mul(cmInv);
 
 console.log("\nCheck result by multiplying:");

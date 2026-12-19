@@ -7,7 +7,8 @@ import type { Channel } from '../channel';
 import { M31 as BaseField } from '../fields/m31';
 import { QM31 as SecureField } from '../fields/qm31';
 
-// TODO(Sonnet4): when the dependency on backend system is available, implement GkrOps trait and backend abstractions
+import { CpuGkrOps } from '../backend/cpu/lookups/gkr';
+
 
 /**
  * TypeScript interface equivalent to Rust trait GkrOps
@@ -53,7 +54,6 @@ export class EqEvals {
 
   /**
    * Generates EqEvals for the given y vector.
-   * Currently returns a simplified implementation - full implementation requires GkrOps backend.
    */
   static generate(y: SecureField[]): EqEvals {
     const yVec = [...y];
@@ -63,12 +63,7 @@ export class EqEvals {
       return new EqEvals(yVec, evals);
     }
 
-    // TODO(Sonnet4): when the dependency on GkrOps backend is available, implement proper eq evaluation generation
-    // For now, create a simple placeholder that maintains the correct structure
-    const evalCount = 1 << (yVec.length - 1);
-    const evalArray = new Array(evalCount).fill(SecureField.zero());
-    const evals = new Mle(evalArray);
-    
+    const evals = new CpuGkrOps().genEqEvals(yVec.slice(1), SecureField.one().sub(yVec[0]!));
     return new EqEvals(yVec, evals);
   }
 
@@ -155,8 +150,7 @@ export namespace Layer {
       return null;
     }
 
-    // TODO(Sonnet4): when the dependency on GkrOps backend is available, implement proper next layer generation
-    throw new Error('nextLayer requires GkrOps backend implementation');
+    return new CpuGkrOps().nextLayer(layer);
   }
 
   /**
@@ -311,8 +305,7 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
   }
 
   sumAsPolyInFirstVariable(claim: SecureField): UnivariatePoly<SecureField> {
-    // TODO(Sonnet4): when the dependency on GkrOps backend is available, implement proper sum calculation
-    throw new Error('sumAsPolyInFirstVariable requires GkrOps backend implementation');
+    return new CpuGkrOps().sumAsPolyInFirstVariable(this,claim);
   }
 
   fixFirstVariable(challenge: SecureField): GkrMultivariatePolyOracle {
@@ -358,8 +351,6 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
 
     switch (this.inputLayer.type) {
       case 'GrandProduct': {
-        // TODO(Sonnet4): when the dependency on CPU backend conversion is available, implement proper conversion
-        // For now, create placeholder values
         const col = this.inputLayer.data.intoEvals();
         if (col.length < 2) {
           throw new Error('GrandProduct layer must have at least 2 evaluations');
@@ -380,7 +371,9 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
         break;
       }
       case 'LogUpMultiplicities': {
-        throw new Error('LogUpMultiplicities should never reach tryIntoMask');
+        const {numerators:n, denominators:d}=this.inputLayer;
+        columns=[[SecureField.from(n.at(0)),SecureField.from(n.at(1))],[d.at(0),d.at(1)]];
+        break;
       }
       case 'LogUpSingles': {
         const denominators = this.inputLayer.denominators.intoEvals();
@@ -403,7 +396,6 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
    * Returns a copy of this oracle converted to use simple arrays (CPU backend equivalent).
    */
   toCpu(): GkrMultivariatePolyOracle {
-    // TODO(Sonnet4): when the dependency on CPU backend conversion is available, implement proper conversion
     const nEqEvals = 1 << (this.nVariables() - 1);
     const evalArray = new Array(nEqEvals);
     for (let i = 0; i < nEqEvals; i++) {

@@ -5,7 +5,7 @@
  */
 
 import type { CirclePoint } from '../circle';
-import type { SecureField } from '../fields/qm31';
+import { QM31, type SecureField } from '../fields/qm31';
 import type { CanonicCoset } from '../poly/circle/canonic';
 import type { ColumnVec } from '../fri';
 
@@ -98,7 +98,7 @@ export function shiftedMaskPoints(
       
       // Get the domain point and convert to extended field
       const domainPoint = domain.at(maskItem);
-      const extendedPoint = domainPoint.intoEf((x: any) => x); // Convert to SecureField
+      const extendedPoint = domainPoint.intoEf(QM31.from);
       
       // Add the shifted point
       const shiftedPoint = point.add(extendedPoint);
