@@ -11,6 +11,9 @@ export class Expr {
     readonly id: number,
     readonly degree: number,
   ) {}
+  belongsTo(ops: Instruction[]) {
+    return this.ops === ops;
+  }
   clone() {
     return this;
   }
@@ -41,6 +44,8 @@ export interface Row {
   /** A public column, in first-use order. Repeated IDs reuse the same column. */
   preprocessed(id: string): Expr;
   constant(value: number): Expr;
+  /** Register a LogUp fraction with a named, transcript-derived denominator. */
+  addRelation(id: string, values: readonly Expr[], multiplicity: Expr): void;
   addConstraint(value: Expr): void;
 }
 export interface Air {
@@ -59,6 +64,7 @@ export function compile(air: Air) {
   const offsets: number[][] = [],
     ops: Instruction[] = [],
     constraints: number[] = [];
+  const relations: { id: string; values: number[]; multiplicity: number }[] = [];
   const fixedIds: string[] = [];
   const row: Row = {
     preprocessed(id) {
@@ -84,13 +90,26 @@ export function compile(air: Air) {
       check(Number.isInteger(n) && n >= 0 && n < P, 'noncanonical constant');
       return new Expr(ops, ops.push(['const', n, 0]) - 1, 0);
     },
+    addRelation(id, values, multiplicity) {
+      check(id.length && values.length, 'empty relation');
+      check(
+        multiplicity.belongsTo(ops) && values.every((v) => v.belongsTo(ops)),
+        'unrelated AIR expressions',
+      );
+      check(
+        values.every((v) => v.degree <= 1) && multiplicity.degree <= 1,
+        'expected linear LogUp terms',
+      );
+      relations.push({ id, values: values.map((v) => v.id), multiplicity: multiplicity.id });
+    },
     addConstraint(expr) {
+      check(expr.belongsTo(ops), 'unrelated AIR expressions');
       check(expr.degree <= 2 ** (comp - log), 'constraint exceeds declared degree');
       constraints.push(expr.id);
     },
   };
   air.evaluate(row);
-  check(constraints.length && offsets.length, 'empty AIR');
+  check((constraints.length || relations.length) && offsets.length, 'empty AIR');
   const fixed = fixedIds.length;
   if (fixed) {
     offsets.unshift(...fixedIds.map(() => [0]));
@@ -120,7 +139,7 @@ export function compile(air: Air) {
     }
     return regs;
   }
-  function secure(samples: Q[][]) {
+  function secureRegs(samples: Q[][]) {
     const values: Q[] = [];
     for (const [op, a, b] of ops) {
       switch (op) {
@@ -141,8 +160,12 @@ export function compile(air: Air) {
           break;
       }
     }
+    return values;
+  }
+  function secure(samples: Q[][]) {
+    const values = secureRegs(samples);
     return constraints.map((i) => values[i]!);
   }
-  return { log, comp, fixed, offsets, constraints, base, secure };
+  return { log, comp, fixed, fixedIds, offsets, constraints, ops, base, secure, secureRegs, relations };
 }
 export type Program = ReturnType<typeof compile>;

@@ -7,9 +7,7 @@ if (!Number.isInteger(count) || count < 1) throw new Error('invalid RUNS');
 const median = (a: number[]) => a.sort((a, b) => a - b)[Math.floor(a.length / 2)]!.toFixed(3);
 for (const { name, air, trace, config, preprocessed } of cases()) {
   if (process.env.CASE && name !== process.env.CASE) continue;
-  const rust = readFileSync(
-    new URL('../test-equivalence/stark/vectors/' + name + '.bin', import.meta.url),
-  );
+  const rust = readFileSync('test-equivalence/stark/vectors/' + name + '.bin');
   const proving: number[] = [],
     verifying: number[] = [];
   for (let i = -3; i < count; i++) {

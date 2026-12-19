@@ -1,3 +1,4 @@
+import { fastTransform } from './accelerator';
 // Numerical kernels for Stwo's M31[i][u], where i² = -1 and u² = 2+i.
 // Tuples are in the same order as the four u32s in Rust's QM31.
 import { M31, P, addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
@@ -132,6 +133,14 @@ export class Domain {
   transform(input: Uint32Array, interpolate: boolean): Uint32Array {
     const n = this.x.length;
     check(interpolate ? input.length === n : input.length <= n, 'incorrect FFT length');
+    const fast = fastTransform(
+      input,
+      n,
+      interpolate ? this.backward : this.forward,
+      interpolate,
+      interpolate ? inv(n) : 1,
+    );
+    if (fast) return fast;
     const a = new Uint32Array(n);
     a.set(input);
     for (let i = 0; i < this.log; i++) {

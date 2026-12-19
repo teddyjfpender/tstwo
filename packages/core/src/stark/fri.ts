@@ -1,3 +1,4 @@
+import { fastFold } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { Poseidon252MerkleChannel } from '../vcs/poseidon252_merkle';
 import { felt } from './poseidon';
@@ -137,6 +138,11 @@ export function commitFri(
       circle = columns.get(l);
     const xt = l < max ? domain(l + 1).backward[1]! : undefined;
     const yt = circle ? domain(l).backward[0]! : undefined;
+    const fast = fastFold(line, circle, xt, yt, alpha, alpha2);
+    if (fast) {
+      line = fast;
+      continue;
+    }
     const next: Q[] = [];
     for (let i = 0; i < 2 ** l; i += 2) {
       let v = xt ? fold(line[i]!, line[i + 1]!, alpha, xt[i / 2]!) : zero;

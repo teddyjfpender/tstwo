@@ -36,3 +36,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # Any ./target folder
 target
 
+
+# Transient private Cairo witness directories (cleaned on exit)
+.tstwo-cairo-*/
+.tstwo-bench-*/

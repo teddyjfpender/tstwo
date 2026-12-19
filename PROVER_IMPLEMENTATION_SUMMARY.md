@@ -10,66 +10,154 @@ the fixtures. The [TypeScript tests](test-equivalence/stark/parity.test.ts)
 compare every byte and independently verify the Rust proofs. The reverse
 direction runs with `bun run parity`.
 
-Eight proofs total 110,767 bytes. They exercise the Stwo Book transcript,
-shifted masks, a fixed public column, two channels, multiple trace widths,
-duplicate queries, proof of work and constant and nonconstant FRI final layers.
-The tests also check malformed encodings, changed commitments and samples,
-invalid openings, incorrect parameters, FRI mutations and invalid traces.
+The ten STARK proofs cover the Stwo Book transcript, cyclic masks, fixed
+columns, BLAKE2s, Poseidon252, duplicate queries, proof of work, nonconstant
+FRI last layers and two multi-component workloads. The
+[batch tests](test-equivalence/stark/batch.test.ts) also check claim binding,
+changed commitments, shuffled components and malformed proofs.
 
-## Supported API
+| Additional Rust case | Data | Encoded size |
+| --- | --- | ---: |
+| Mixed Fibonacci | 32, 256, 64 and 32 rows, four columns each | 20,000 bytes |
+| State machine | 128 and 64 rows with a shared LogUp relation | 13,784 bytes plus 32 bytes of claims |
+| GKR | Grand product, generic LogUp, singles and multiplicities | 1,952 bytes |
 
-Use the top-level exports from `@tstwo/core`. The TypeScript path records a
-polynomial AIR, interpolates and extends the trace with circle FFTs, commits
-to it, evaluates the randomized composition and out-of-domain samples,
-then opens the quotient and FRI queries. Verification uses the supplied AIR,
-configuration and proof bytes without the witness.
+Stwo stores the separate state machine sums alongside the STARK. Keep both
+when transmitting a batch. At this pin, Rust's GKR proof has no serde
+implementation. The GKR vector uses a local bincode tuple of round coefficients,
+mask pairs and output claims, in declaration order. The harness reconstructs
+the Rust proof and runs the partial verifier. TypeScript also evaluates the
+input MLEs at the returned point. This API requires the inputs and trusted
+output claims. A committed-input protocol must bind these evaluations to its PCS.
 
-One component can use multiple constraints over a common power-of-two trace
-height, including cyclic masks and fixed columns. The degree bound must cover
-each expression. Set `logLast` between zero and `min(10, logSize - 2)`.
-The channel defaults to BLAKE2s. Both sides must agree on `mixLogSize`.
+## TypeScript prover
 
-The end-to-end API does not yet support arbitrary mixed-height components,
-interaction trees for LogUp or GKR, or the full Cairo pipeline. The fixtures
-establish compatibility for the cases tested. They do not establish parity
-with every Rust API or newer upstream revisions. This implementation has not
-been independently audited. The small test parameters are unsuitable for
-production.
+The core records the AIR, interpolates and extends each component's trace,
+commits to mixed-height trees, evaluates the randomized composition, samples
+the polynomials and opens the quotient and FRI queries. The verifier checks
+the AIR with no witness. Each component has rectangular witness columns,
+cyclic masks and optional public columns. Shared column IDs require a common
+height. `logLast` is at most the smaller of 10 and the minimum log height
+minus two. Both sides must agree on `mixConfig` and `mixLogSize`.
 
-## Timings
+LogUp draws challenges in first-use order and batches linear terms in pairs.
+The last interaction column accumulates a centered prefix sum in coset order.
+Verifiers check the claimed sums against the public relation terms. Pin
+public commitments and endpoints independently of the incoming proof.
 
-Linux on AMD EPYC 9V74, Bun 1.5.0 and a release build of the pinned Rust CPU
-prover. Times are milliseconds per proof, using the upper median of 12 measured
-TypeScript runs after three warmups. Rust uses the median of 12 measured runs
-after three warmups. Both proving times include serialization. TypeScript
-verification includes proof decoding. Trace construction is outside the timer.
+## CPU measurements
 
-| Case | Rows × witness columns | Bytes | Rust prove | TS prove | TS verify |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| sheet | 16 × 3 | 2,468 | 0.186 | 1.393 | 1.020 |
-| shift | 64 × 2 | 9,080 | 0.732 | 5.338 | 5.125 |
-| poseidon | 16 × 5 | 7,399 | 36.358 | 83.610 | 41.790 |
-| fixed | 64 × 2 | 7,556 | 0.715 | 3.096 | 1.191 |
-| wide | 256 × 16 | 42,760 | 4.263 | 27.567 | 7.362 |
-| tiny | 16 × 4 | 3,128 | 0.199 | 0.588 | 0.942 |
-| fib | 64 × 100 | 6,984 | 1.023 | 5.981 | 0.991 |
-| large | 1,024 × 8 | 31,392 | 8.024 | 50.824 | 4.397 |
+Linux x86-64 on AMD EPYC 9V74, Bun 1.5.0, Node.js 24.24.0 and the pinned
+Rust CPU backend built in release mode. Values are medians in milliseconds
+over 21 runs after three warmups. Proving includes serialization and excludes
+trace construction. The TypeScript benchmarks verify each proof and compare
+every byte to the matching Rust vector outside the proving timer. These are
+shared-host measurements. Compare within a row, since parameters vary.
 
-Parameters vary by case. Compare implementations within each row. The large
-case uses BLAKE2s, log blowup 2, 18 queries, log last layer bound 3 and 8 PoW bits.
+| Case | Rows × columns | Rust prove | Bun plain | Bun SIMD | Node plain | Node SIMD | Node SIMD verify |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sheet | 16 × 3 | 0.202 | 1.391 | 1.539 | 1.017 | 0.966 | 0.963 |
+| shift | 64 × 2 | 0.773 | 2.977 | 2.295 | 3.204 | 1.725 | 1.109 |
+| poseidon | 16 × 5 | 38.135 | 90.525 | 87.473 | 123.098 | 123.844 | 61.625 |
+| fixed | 64 × 2 | 0.725 | 3.437 | 1.663 | 2.669 | 1.399 | 0.775 |
+| wide | 256 × 16 | 4.351 | 21.695 | 12.179 | 20.496 | 7.191 | 2.142 |
+| tiny | 16 × 4 | 0.237 | 0.522 | 0.654 | 0.825 | 0.606 | 0.585 |
+| fib | 64 × 100 | 1.036 | 4.561 | 2.501 | 4.102 | 2.181 | 1.141 |
+| large | 1024 × 8 | 8.137 | 46.645 | 20.759 | 34.281 | 10.016 | 1.366 |
+
+The large BLAKE2s case uses log blowup 2, 18 queries, log last layer bound 3
+and 8 PoW bits. Its 31,392-byte proof previously took 50.824 ms on Bun vs
+8.024 ms in Rust. On this run the optimized Node path takes 1.23 times the
+Rust time. The portable path remains materially slower. Small proofs and
+Poseidon252 see little benefit from these kernels.
+
+The optional AssemblyScript kernels use four independent SIMD lanes for
+BLAKE2s, including sparse Merkle verification, and specialized loops for circle transforms, unshifted AIR evaluation,
+quotients and FRI folding. They fall back to TypeScript for unsupported layouts
+or working sets over 128 MiB. Domain tables up to log size 16 are cached.
+Compilation and module startup are outside the measurement.
 
 ```sh
-RUNS=12 bun run bench:proof
-(cd test-equivalence/stark && RUNS=15 cargo run --locked --release)
-bun run bench
+RUNS=21 bun run bench:proof
+RUNS=21 bun run bench:fast
+RUNS=21 bun run bench:node:plain
+RUNS=21 bun run bench:node
+(cd test-equivalence/stark && RUNS=24 cargo run --release --locked)
 ```
 
-The Rust harness reports individual nanosecond samples. The TypeScript benchmark
-compares each result with the pinned proof outside the timed section. Use
-`CASE=large` to select just the largest trace in the TypeScript benchmark.
+The Rust command prints nanoseconds per case. Discard the first three runs
+per case. Use `bun run parity` and `bun run parity:fast` for the reverse checks.
 
-The M31 multiplication microbenchmark improved from 3.34 million to 45.36
-million operations per second versus aac356a6, using the same checksum loop
-and the median of five alternating process runs per version. Both checksums
-were 1721100304. The previous examples simulated proving, so they provide
-no valid baseline for an end-to-end proof speedup.
+## Cairo proof path
+
+The [setup script](packages/cairo/native/setup.sh) uses
+[stwo-cairo 921797c4](https://github.com/starkware-libs/stwo-cairo/tree/921797c40598babfcf1b7270e6cb559fd3f935da)
+and [cairo-vm b1a91f92](https://github.com/lambdaclass/cairo-vm/tree/b1a91f929b5fa29a1a2e9e6990a68a1220c0c673).
+The Cargo patch uses this repository's Stwo pin in place of stwo-cairo's
+ca3e98f and adds dependencies for the test driver. Upstream prover algorithms
+are unchanged. The backend is BLAKE2s. Inputs are compiled programs accepted
+by the VM in proof mode with the all_cairo_stwo layout and built-in hints.
+
+1. The native VM produces relocatable trace and memory records.
+2. TypeScript pads builtin segments, relocates memory, interns field values,
+   classifies instructions, constructs public memory and sorts the instruction cache.
+3. Rust expands the Cairo witness, evaluates the component AIR and constructs
+   the commitments, composition and FRI proof. It verifies the full proof.
+4. TypeScript checks the program, interaction PoW, public memory LogUp,
+   Merkle decommitments, quotient evaluations and FRI using Rust's trace
+   dimensions. It independently encodes the inner STARK and complete proof
+   from canonical serde JSON and compares both to Rust bincode.
+5. The benchmark compares this result with the direct Rust path and submits
+   the TypeScript binary to the native verifier. The checked-in compressed
+   all-opcode fixture lets CI test the TypeScript checks without Rust.
+
+The VM, witness expansion and full AIR evaluation remain native dependencies.
+The additional TypeScript checks alone are insufficient for Cairo verification.
+The test inputs do not cover every Cairo program or hint. There is no Cairo
+source or Sierra compiler in this package. These test parameters use 8 PCS
+PoW bits, log blowup 1, 18 queries and a constant last layer. They are unsuitable
+for production. The code has not been independently audited.
+
+Use the commands in the [README](README.md). The default test preprocessing
+omits Pedersen. The all-builtins test uses the canonical trace. On Linux
+`CAIRO_SCRATCH` selects a private disk-backed working directory on a filesystem
+with O_TMPFILE support. Allow at least 24 GiB free for the canonical run.
+Without this option, the native backend needs substantial RAM. Run one
+Cairo proof at a time on memory-limited machines.
+
+### Cairo measurements
+
+All nine adapter outputs matched Rust byte for byte after sorting the
+instruction cache by address. Adapter timings are upper medians of 30
+iterations after five warmups, excluding VM execution and JSON encoding.
+The Rust timer includes sorting. The input length is the number of
+relocatable trace entries, including the final state.
+
+| Program | Entries | Adapter bytes | TypeScript ms | Rust ms |
+| --- | ---: | ---: | ---: | ---: |
+| add mod builtin | 10423 | 431052 | 6.099 | 1.547 |
+| all builtins | 8208 | 308483 | 4.322 | 1.578 |
+| all opcode components | 1495 | 89007 | 1.009 | 0.529 |
+| bitwise builtin | 673 | 24648 | 0.229 | 0.196 |
+| mul mod builtin | 10423 | 431046 | 3.722 | 1.472 |
+| pedersen builtin | 873 | 34676 | 0.579 | 0.315 |
+| poseidon builtin | 873 | 33631 | 0.414 | 0.256 |
+| range check bits 128 builtin | 323 | 13047 | 0.107 | 0.097 |
+| range check bits 96 builtin | 323 | 13047 | 0.107 | 0.092 |
+
+Complete runs include VM execution, adaptation, proving, native verification
+and serialization. The hybrid time also includes TypeScript checks. Both
+paths use the same native backend with four Rayon threads and disk scratch.
+These are single wall-clock runs on a shared host. The direct run came
+first and can warm the file cache. They demonstrate interoperability and
+resource cost, without establishing a speed advantage for either frontend.
+
+| Program | Full bincode | Inner STARK | Rust seconds | Hybrid seconds |
+| --- | ---: | ---: | ---: | ---: |
+| All opcodes | 452,350 | 402,580 | 29.898 | 27.610 |
+| All builtins including Pedersen | 640,838 | 619,916 | 99.107 | 90.214 |
+
+SHA-256 of the complete Rust and TypeScript bincode for each case
+
+- All opcodes `15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886`
+- All builtins `6fd28d754e6d2c53ef034f130a34ae834b0de90a7cf57ae1615bad21c3ff645e`

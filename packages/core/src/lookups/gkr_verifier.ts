@@ -105,7 +105,7 @@ export function partiallyVerifyBatch(
         gateOutput = evaluateGate(gate, mask);
       } catch (e) {
         if (e instanceof InvalidNumMaskColumnsError) {
-          const instanceLayer = instanceNLayers(layer) - nRemainingLayers;
+          const instanceLayer = instanceNLayers(instance) - nRemainingLayers;
           throw new GkrError(GkrErrorType.InvalidMask, {
             instance,
             instanceLayer,
@@ -116,7 +116,7 @@ export function partiallyVerifyBatch(
       
       // TODO: Consider simplifying the code by just using the same eq eval for all instances
       // regardless of size.
-      const eqEval = eq(oodPoint.slice(nUnused), sumcheckOodPoint.slice(nUnused));
+      const eqEval = oodPoint.length === nUnused ? SecureField.one() : eq(oodPoint.slice(nUnused), sumcheckOodPoint.slice(nUnused));
       layerEvals.push(eqEval.mul(randomLinearCombination(gateOutput, instanceLambda)));
     }
 

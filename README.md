@@ -13,8 +13,10 @@
 
 TStwo implements a Circle STARK prover and verifier in TypeScript. It targets the
 [Stwo revision pinned by this repository](https://github.com/starkware-libs/stwo/tree/7452572803436df0674ab2c7c619568949757591).
-The core runs without Rust or WebAssembly. Eight checked-in Rust proofs exercise
-both BLAKE2s and Poseidon252. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
+The TypeScript core proves and verifies mixed-height components and LogUp
+with BLAKE2s or Poseidon252. Separate GKR APIs handle product and lookup layers.
+WebAssembly SIMD acceleration is optional. The Cairo frontend runs in TypeScript
+and uses a native VM and Cairo prover. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
 for measured results and limitations.
 
 ## Prove a constraint
@@ -61,6 +63,49 @@ argument to `prove` and pin their `preprocessedRoot` in both calls. Use
 `verifyOrThrow` for diagnostics. Select `hash: 'poseidon252'` for Poseidon252
 and use the same channel when computing roots.
 
+## Mixed heights, LogUp and GKR
+
+Use `proveBatch(airs, columns, options, publicColumns)` and
+`verifyBatchOrThrow(airs, batch, options)`. Each component has its own
+power-of-two height. Concatenate witness columns in component order and
+provide shared public columns once, in first-use order. Keep both
+`batch.proof` and `batch.claimedSums` for verification.
+
+Use `row.addRelation(id, values, multiplicity)` with linear expressions.
+Relation names select shared challenges. The verifier supplies the expected
+net public fractions through `options.publicLookups`. The default is an
+empty sum. See [the two-coordinate state machine](test-equivalence/stark/batches.ts)
+for a complete example. The verifier must choose the expected endpoints.
+
+For a standalone GKR batch, pass layers to `proveGkr(inputs)` and supply
+both the input multilinear extensions and independently expected outputs
+to `verifyGkrOrThrow(inputs, bytes, expected)`. See the
+[round-trip tests](test-equivalence/stark/batch.test.ts).
+
+## Cairo
+
+The [Cairo frontend](packages/cairo/index.ts) accepts compiled Cairo program
+JSON in the pinned VM's proof mode. It calls the native VM, adapts the trace
+and memory in TypeScript, then invokes the pinned native Cairo prover. It
+compares the TypeScript encoding of the full proof against Rust, checks the
+public lookup sum and verifies the PCS openings and FRI in TypeScript. The
+native verifier checks the Cairo AIR. This requires Bun, Rust nightly,
+Git and substantial memory or disk scratch. See the [report](PROVER_IMPLEMENTATION_SUMMARY.md)
+for exact pins, memory requirements and benchmark scope.
+
+```sh
+bun run cairo:setup
+bun run cairo:bench --frontend-only
+RAYON_NUM_THREADS=4 CAIRO_SCRATCH="$PWD" bun run cairo:bench
+RAYON_NUM_THREADS=4 CAIRO_SCRATCH="$PWD" CAIRO_CASE=test_prove_verify_all_builtins \
+  CAIRO_PARAMS=packages/cairo/test-params-all.json bun run cairo:bench
+bun run cairo:prove compiled.json packages/cairo/test-params.json proof.json
+```
+
+Use a `.bin` output name for full bincode. Supply your own trusted PCS parameters,
+preprocessed commitment and public data to `verifyCairoOrThrow` when checking a
+JSON proof. The included parameters are deliberately small for testing.
+
 ## Build and test
 
 ```sh
@@ -70,6 +115,9 @@ bun run lint
 bun run test
 bun run coverage
 bun run bench:proof
+bun run bench:fast
+bun run bench:node:plain
+bun run bench:node
 ```
 
 The normal tests use the checked-in vectors. To regenerate them with Rust, check
@@ -80,7 +128,13 @@ checkout with rustup installed.
 git submodule update --init rust-reference/stwo
 rustup toolchain install nightly-2025-04-06 --profile minimal
 bun run parity
+bun run parity:fast
 ```
+
+To enable the optimized prover in an application, run `bun run build:kernels`,
+then call `enableProverKernels(bytes)` with the trusted bytes of
+`kernels/target/stwo.wasm`. Call `disableProverKernels()` to restore the
+portable path. Keep the module under application control.
 
 Use `bun run dev` for the app. The core build emits JavaScript and declarations
 in `packages/core/dist`.

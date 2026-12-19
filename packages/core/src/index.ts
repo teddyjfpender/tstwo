@@ -19,5 +19,9 @@ export * from './constraint_framework';
 export * from './examples/fibonacci';
 
 export { CanonicCoset, CircleDomain } from './poly/circle';
-export { prove, verify, verifyOrThrow, traceCommitment } from './stark';
-export type { Air, Row, Expr, Options as StarkOptions } from './stark';
+export { proveBatch,verifyBatch, verifyBatchOrThrow,prove, verify, verifyOrThrow, traceCommitment } from './stark';
+export type { BatchProof,PublicTerm,Air, Row, Expr, Options as StarkOptions } from './stark';
+export { Mle } from './lookups/mle';
+export type { Layer as GkrLayer } from './lookups/gkr_prover';
+export { proveGkr,verifyGkr,verifyGkrOrThrow,encodeGkr,decodeGkr } from './lookups/batch';
+export { enableProverKernels,disableProverKernels } from './stark/accelerator';

@@ -1,3 +1,4 @@
+import { fastQuotient } from './accelerator';
 import { addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
 import {
   type Point,
@@ -49,6 +50,10 @@ export function quotients(
       slope = plus(slope, times(power, a));
       intercept = plus(intercept, times(power, minus(times(v, c), times(a, y))));
       weights.push(times(power, c));
+    }
+    if (groups.size === 1) {
+      const fast = fastQuotient(x, y, slope, intercept, weights, cols, xs, ys, row);
+      if (fast) return fast;
     }
     // D = (Re(x)-X) Im(y) - (Re(y)-Y) Im(x), a CM31 value.
     // Batch-invert the M31 norms, including when only verifying sparse rows.

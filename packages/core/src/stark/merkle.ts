@@ -1,3 +1,4 @@
+import { usingKernels } from './accelerator';
 import { poseidonLevel, poseidonNode } from './poseidon';
 import { hashLevel } from './hash';
 import { blake2s } from '@noble/hashes/blake2.js';
@@ -54,19 +55,20 @@ function walk(
   log: number,
   positions: Positions,
   missing: (l: number, i: number) => void,
-  visit?: (l: number, i: number) => void,
+  visit?: (l: number, indices: number[]) => void,
 ) {
   let prev = new Set<number>();
   for (let l = log; l >= 0; l--) {
     const indices = new Set([...prev].map((i) => i >>> 1));
     for (const i of positions.get(l) ?? []) indices.add(i);
-    for (const i of [...indices].sort((a, b) => a - b)) {
+    const ordered = [...indices].sort((a, b) => a - b);
+    for (const i of ordered) {
       if (l < log) {
         if (!prev.has(2 * i)) missing(l + 1, 2 * i);
         if (!prev.has(2 * i + 1)) missing(l + 1, 2 * i + 1);
       }
-      visit?.(l, i);
     }
+    visit?.(l, ordered);
     prev = indices;
   }
 }
@@ -88,16 +90,38 @@ export function verifyTree(
       check(k < witness.length, 'missing Merkle sibling');
       levels[l]!.set(i, witness[k++]!);
     },
-    (l, i) => {
-      const children = levels[l + 1];
-      levels[l]!.set(
-        i,
-        (kind === 'poseidon252' ? poseidonNode : node)(
-          children?.get(2 * i),
-          children?.get(2 * i + 1),
-          rows.get(l)?.(i),
-        ),
-      );
+    (l, indices) => {
+      const children = levels[l + 1],
+        read = rows.get(l),
+        level = levels[l]!;
+      if (kind !== 'poseidon252' && usingKernels() && indices.length >= 4) {
+        // Pack sparse siblings into independent SIMD lanes. Ignore the
+        // padded tail and retain the original tree indices for the next level.
+        const count = Math.ceil(indices.length / 4) * 4;
+        const packed = children ? new Uint8Array(count * 64) : undefined;
+        if (children && packed)
+          for (let j = 0; j < indices.length; j++) {
+            const i = 2 * indices[j]!;
+            packed.set(children.get(i)!, 64 * j);
+            packed.set(children.get(i + 1)!, 64 * j + 32);
+          }
+        const digests = hashLevel(
+          count,
+          packed,
+          read ? (j) => read(indices[j] ?? indices[0]!) : undefined,
+        );
+        indices.forEach((i, j) => level.set(i, digests.subarray(j * 32, j * 32 + 32)));
+        return;
+      }
+      for (const i of indices)
+        level.set(
+          i,
+          (kind === 'poseidon252' ? poseidonNode : node)(
+            children?.get(2 * i),
+            children?.get(2 * i + 1),
+            read?.(i),
+          ),
+        );
     },
   );
   const hash = levels[0]!.get(0);

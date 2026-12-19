@@ -192,6 +192,9 @@ fn main() {
 }
 
 fn suite() {
+    mixed();
+    state();
+    gkr();
     run::<Blake2sMerkleChannel, _>(
         "fixed",
         Fixed,
@@ -253,4 +256,183 @@ fn suite() {
             fri_config: FriConfig::new(3, 2, 18),
         },
     );
+}
+
+// Only the inner StarkProof has an upstream bincode encoding. Keep the outer
+// application claims separate and bind the public endpoints in both verifiers.
+fn exchange(name: &str, bytes: Vec<u8>) -> Vec<u8> {
+    if let Some(dir) = env::args().nth(1) {
+        let ts = fs::read(Path::new(&dir).join(name)).unwrap();
+        assert_eq!(ts, bytes, "wire mismatch for {name}");
+        ts
+    } else {
+        fs::write(Path::new("vectors").join(name), &bytes).unwrap();
+        bytes
+    }
+}
+fn state() {
+    use stwo_prover::examples::state_machine::{prove_state_machine, verify_state_machine};
+    let config = PcsConfig {
+        pow_bits: 5,
+        fri_config: FriConfig::new(1, 2, 12),
+    };
+    let (components, mut p, _) = prove_state_machine(
+        7,
+        [M31::from(17), M31::from(12)],
+        config,
+        &mut Default::default(),
+        false,
+    );
+    let bytes = exchange("state.bin", bincode::serialize(&p.stark_proof).unwrap());
+    let claims = exchange(
+        "state.claims",
+        bincode::serialize(&[p.stmt1.x_axis_claimed_sum, p.stmt1.y_axis_claimed_sum]).unwrap(),
+    );
+    [p.stmt1.x_axis_claimed_sum, p.stmt1.y_axis_claimed_sum] =
+        bincode::deserialize(&claims).unwrap();
+    p.stark_proof = bincode::deserialize(&bytes).unwrap();
+    verify_state_machine(&mut Default::default(), components, p).unwrap();
+    eprintln!("verified mixed LogUp state machine");
+}
+fn mixed() {
+    use stwo_prover::core::{air::ComponentProver, channel::Blake2sChannel};
+    let config = PcsConfig {
+        pow_bits: 4,
+        fri_config: FriConfig::new(1, 2, 15),
+    };
+    let tw = SimdBackend::precompute_twiddles(CanonicCoset::new(11).circle_domain().half_coset);
+    let mut ch = Blake2sChannel::default();
+    let mut pcs = CommitmentSchemeProver::<SimdBackend, Blake2sMerkleChannel>::new(config, &tw);
+    pcs.tree_builder().commit(&mut ch);
+    let mut a = TraceLocationAllocator::default();
+    let mut builder = pcs.tree_builder();
+    let mut comps = vec![];
+    let mut logs = vec![];
+    for l in [5, 8, 6, 5] {
+        let mut cols = vec![BaseColumn::zeros(1 << l); 4];
+        for r in 0..(1 << l) {
+            let (mut a, mut b) = (1, r);
+            for col in &mut cols {
+                col.set(r, M31::from(a));
+                (a, b) = (b, (a * a + b * b) % 2147483647);
+            }
+        }
+        logs.extend([l; 4]);
+        builder.extend_evals(
+            cols.into_iter()
+                .map(|col| CircleEvaluation::new(CanonicCoset::new(l).circle_domain(), col)),
+        );
+        comps.push(FrameworkComponent::new(
+            &mut a,
+            WideFibonacciEval::<4> { log_n_rows: l },
+            QM31::zero(),
+        ));
+    }
+    builder.commit(&mut ch);
+    let proof = prove(
+        &comps
+            .iter()
+            .map(|c| c as &dyn ComponentProver<SimdBackend>)
+            .collect::<Vec<_>>(),
+        &mut ch,
+        pcs,
+    )
+    .unwrap();
+    let bytes = exchange("mixed.bin", bincode::serialize(&proof).unwrap());
+    let mut ch = Blake2sChannel::default();
+    let mut v = CommitmentSchemeVerifier::<Blake2sMerkleChannel>::new(config);
+    v.commit(proof.commitments[0], &[], &mut ch);
+    v.commit(proof.commitments[1], &logs, &mut ch);
+    verify(
+        &comps
+            .iter()
+            .map(|c| c as &dyn Component)
+            .collect::<Vec<_>>(),
+        &mut ch,
+        &mut v,
+        bincode::deserialize(&bytes).unwrap(),
+    )
+    .unwrap();
+    eprintln!("verified mixed Fibonacci");
+}
+
+fn gkr() {
+    use stwo_prover::core::{
+        backend::CpuBackend,
+        channel::Blake2sChannel,
+        lookups::{
+            gkr_prover::{prove_batch, Layer},
+            gkr_verifier::{partially_verify_batch, Gate, GkrBatchProof, GkrMask},
+            mle::Mle,
+            sumcheck::SumcheckProof,
+            utils::UnivariatePoly,
+        },
+    };
+    let values = |n: usize, seed: usize| {
+        Mle::<CpuBackend, QM31>::new(
+            (0..n)
+                .map(|i| QM31::from_u32_unchecked((seed + i) as u32, (i + 2) as u32, 5, 9))
+                .collect(),
+        )
+    };
+    let layers = vec![
+        Layer::GrandProduct(values(32, 2)),
+        Layer::LogUpGeneric {
+            numerators: values(8, 8),
+            denominators: values(8, 91),
+        },
+        Layer::LogUpSingles {
+            denominators: values(16, 21),
+        },
+        Layer::LogUpMultiplicities {
+            numerators: Mle::new((0..16).map(M31::from).collect()),
+            denominators: values(16, 48),
+        },
+    ];
+    let (p, artifact) = prove_batch(&mut Blake2sChannel::default(), layers);
+    // GkrBatchProof does not derive Serialize upstream. Use the public fields in
+    // declaration order and fixed pairs for masks, via a local bincode projection.
+    type Wire = (
+        Vec<Vec<Vec<QM31>>>,
+        Vec<Vec<Vec<[QM31; 2]>>>,
+        Vec<Vec<QM31>>,
+    );
+    let wire: Wire = (
+        p.sumcheck_proofs
+            .iter()
+            .map(|s| s.round_polys.iter().map(|p| p.to_vec()).collect())
+            .collect(),
+        p.layer_masks_by_instance
+            .iter()
+            .map(|v| v.iter().map(|m| m.columns().to_vec()).collect())
+            .collect(),
+        p.output_claims_by_instance,
+    );
+    let bytes = exchange("gkr.bin", bincode::serialize(&wire).unwrap());
+    let (rounds, masks, outputs): Wire = bincode::deserialize(&bytes).unwrap();
+    let proof = GkrBatchProof {
+        sumcheck_proofs: rounds
+            .into_iter()
+            .map(|rs| SumcheckProof {
+                round_polys: rs.into_iter().map(UnivariatePoly::new).collect(),
+            })
+            .collect(),
+        layer_masks_by_instance: masks
+            .into_iter()
+            .map(|ms| ms.into_iter().map(GkrMask::new).collect())
+            .collect(),
+        output_claims_by_instance: outputs,
+    };
+    let verified = partially_verify_batch(
+        vec![Gate::GrandProduct, Gate::LogUp, Gate::LogUp, Gate::LogUp],
+        &proof,
+        &mut Blake2sChannel::default(),
+    )
+    .unwrap();
+    assert_eq!(verified.ood_point, artifact.ood_point);
+    assert_eq!(
+        verified.claims_to_verify_by_instance,
+        artifact.claims_to_verify_by_instance
+    );
+    eprintln!("verified GKR batch");
 }

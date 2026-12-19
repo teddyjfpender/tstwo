@@ -1,3 +1,4 @@
+import { fastLevel } from './accelerator';
 // BLAKE2s-256 over the word-aligned messages used by the prover.
 // Verification uses noble separately for the authentication paths.
 import { IV, SIGMA } from '../vcs/blake2s_ref';
@@ -153,6 +154,8 @@ export function hashLevel(
   children: Uint8Array | undefined,
   row?: (i: number) => ArrayLike<number>,
 ) {
+  const fast = fastLevel(n, row?.(0).length ?? 0, children, row);
+  if (fast) return fast;
   const out = new Uint8Array(n * 32);
   const block = new Block(),
     dst = new DataView(out.buffer);

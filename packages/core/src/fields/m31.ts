@@ -7,13 +7,14 @@ export const P: number = 2147483647; // 2^31 - 1
 
 /** Unboxed arithmetic for canonical operands in [0, P). */
 export function addM31(a: number, b: number): number {
-  const sum = a + b;
-  return sum >= P ? sum - P : sum;
+  // After subtracting P the result is a signed 32-bit integer.
+  const d = (a + b - P) | 0;
+  return (d + ((d >> 31) & P)) | 0;
 }
 
 export function subM31(a: number, b: number): number {
-  const diff = a - b;
-  return diff < 0 ? diff + P : diff;
+  const diff = (a - b) | 0;
+  return (diff + ((diff >> 31) & P)) | 0;
 }
 
 export function mulM31(a: number, b: number): number {
