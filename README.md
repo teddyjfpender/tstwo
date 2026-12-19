@@ -97,8 +97,9 @@ bun run cairo:build
 bun run cairo:standalone packages/cairo/test-params.json compiled.json proof.bin
 ```
 
-The Node command uses four workers by default for public columns. Set
-`CAIRO_WORKERS=1` for serial preprocessing. Append additional input/output
+Node uses four workers by default for public columns. Both CLIs distribute
+large Merkle levels across three hashing workers and a coordinator by default.
+Set `CAIRO_WORKERS=1` to disable both forms of parallelism. Append additional input/output
 pairs to reuse preprocessing within a single process. A `.bin` suffix selects
 full Rust bincode, other suffixes select CairoProof JSON. Output files are
 created exclusively.

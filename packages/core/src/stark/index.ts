@@ -10,7 +10,7 @@ import {
   tableCoefficients,
 } from './logup';
 import type { Rows, Positions } from './merkle';
-import { fastComposition, fastTable } from './accelerator';
+import { blockSampler, fastComposition, fastTable } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { P, mulM31, addM31 } from '../fields/m31';
 import { Blake2sChannel } from '../channel/blake2';
@@ -465,8 +465,11 @@ export function proveLayout(
             x = doubleX(x);
           }
           let v = zero;
-          for (let i = 0; i < high.length; i++)
-            v = plus(v, times(high[i]!, sample(poly.subarray(i * 16384, (i + 1) * 16384), low)));
+          const fast = col.log >= 17 ? blockSampler(low) : undefined;
+          for (let i = 0; i < high.length; i++) {
+            const block = poly.subarray(i * 16384, (i + 1) * 16384);
+            v = plus(v, times(high[i]!, fast ? fast(block) : sample(block, low)));
+          }
           select(samples, col).push(v);
         }
       }

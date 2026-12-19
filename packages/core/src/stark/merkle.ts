@@ -65,7 +65,7 @@ export class Tree {
     const witness: Hash[] = [];
     walk(this.log, positions, (l, i) =>
       witness.push(
-        this.levels[l]!.length === 32 ? this.levels[l]! : this.levels[l]!.subarray(32 * i, 32 * i + 32),
+        this.levels[l]!.length === 32 ? this.levels[l]! : this.levels[l]!.slice(32 * i, 32 * i + 32),
       ),
     );
     return witness;

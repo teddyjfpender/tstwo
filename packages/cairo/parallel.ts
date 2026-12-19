@@ -1,13 +1,20 @@
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { Domain } from '../core/src/stark/math';
-import { enableProverKernels } from '../core/src/stark/accelerator';
+import { hashPacked, setHashBatch, enableProverKernels } from '../core/src/stark/accelerator';
 import { hashLevel } from '../core/src/stark/hash';
 import { Tree } from '../core/src/stark/merkle';
 import { publicColumns, reader, type Preprocessing } from './public';
 
 type Task =
   | { op: 'fft'; indices: number[] }
-  | { op: 'hash'; from: number; n: number; out: Uint8Array; children?: Uint8Array; cols: Uint32Array[] };
+  | {
+      op: 'hash';
+      from: number;
+      n: number;
+      out: Uint8Array;
+      children?: Uint8Array;
+      cols: Uint32Array[];
+    };
 const columns = publicColumns();
 type Result = [number, Uint32Array, Uint32Array][];
 function run(task: Task): Result {
@@ -125,4 +132,65 @@ export async function parallelPreprocess(wasm: Uint8Array, count: number): Promi
   } finally {
     await Promise.all(workers.map((w) => w.terminate()));
   }
+}
+
+// Stream large levels through fixed shared buffers. The coordinator can fill
+// the next slot while workers hash the previous ones, even with mapped trees.
+const rowsPerTask = 65536;
+const makeSlot = () => ({
+  state: new Int32Array(new SharedArrayBuffer(4)),
+  input: new Uint8Array(new SharedArrayBuffer(rowsPerTask * 20 * 4)),
+  output: new Uint8Array(new SharedArrayBuffer(rowsPerTask * 32)),
+});
+if (parentPort && workerData?.cairoHash) {
+  const { state, input, output } = workerData.slot as ReturnType<typeof makeSlot>;
+  enableProverKernels(workerData.cairoHash);
+  parentPort.on('message', ([size, width]: number[]) => {
+    try {
+      hashPacked(size!, width!, input, output);
+      Atomics.store(state, 0, 0);
+    } catch {
+      Atomics.store(state, 0, -1);
+    }
+    Atomics.notify(state, 0);
+  });
+}
+
+export async function parallelHashing(wasm: Uint8Array, count: number) {
+  const pool = Array.from({ length: count - 1 }, () => {
+    const slot = makeSlot();
+    const worker = new Worker(new URL(import.meta.url), { workerData: { cairoHash: wasm, slot } });
+    return { ...slot, worker, start: 0, length: 0 };
+  });
+  const stop = async () => {
+    setHashBatch();
+    await Promise.all(pool.map((v) => v.worker.terminate()));
+  };
+  if (!pool.length) return stop;
+  setHashBatch((n, width, pack) => {
+    const out = new Uint8Array(n * 32);
+    const collect = (slot: (typeof pool)[number]) => {
+      if (!slot.length) return;
+      // Bound waiting if the worker exits before publishing a result.
+      if (
+        Atomics.wait(slot.state, 0, 1, 30000) === 'timed-out' ||
+        Atomics.load(slot.state, 0) !== 0
+      )
+        throw Error('Cairo Merkle worker failed');
+      out.set(slot.output.subarray(0, slot.length * 32), slot.start * 32);
+      slot.length = 0;
+    };
+    for (let i = 0; i < n; i += rowsPerTask) {
+      const slot = pool[(i / rowsPerTask) % pool.length]!;
+      collect(slot);
+      slot.start = i;
+      slot.length = Math.min(n - i, rowsPerTask);
+      pack(i, slot.length, slot.input);
+      Atomics.store(slot.state, 0, 1);
+      slot.worker.postMessage([slot.length, width]);
+    }
+    pool.forEach(collect);
+    return out;
+  });
+  return stop;
 }

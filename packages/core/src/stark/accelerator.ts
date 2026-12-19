@@ -4,10 +4,26 @@ import type { Q } from './math';
 // code from a proof. The default prover does not require WebAssembly.
 type HashKernel = (src: number, dst: number, n: number) => void;
 interface Exports {
+  sampleBlock: (poly: number, terms: number, n: number, out: number) => void;
   appendGroup: (n: number, prev: number, out: number, power: number) => void;
-  tableAir: (n: number, fixed: number, count: number, step: number, buf: number, scale: number) => void;
+  tableAir: (
+    n: number,
+    fixed: number,
+    count: number,
+    step: number,
+    buf: number,
+    scale: number,
+  ) => void;
   column: (op: number, dest: number, a: number, b: number, n: number) => void;
-  accumulate: (out: number, src: number, n: number, a: number, b: number, c: number, d: number) => void;
+  accumulate: (
+    out: number,
+    src: number,
+    n: number,
+    a: number,
+    b: number,
+    c: number,
+    d: number,
+  ) => void;
   normalize: (out: number, n: number, offset: number, count: number, scalar: number) => void;
   foldLayer: (
     n: number,
@@ -78,6 +94,49 @@ function scratch(n: number) {
   if (delta > 0) mem.grow(Math.ceil(delta / 65536));
   return mem.buffer;
 }
+// One shared slot per worker. The caller owns each slot until it submits
+// a batch, then waits for the digest bytes before reusing the slot.
+type HashBatch = (
+  n: number,
+  width: number,
+  pack: (offset: number, size: number, dst: Uint8Array) => void,
+) => Uint8Array;
+let hashBatch: HashBatch | undefined;
+export function setHashBatch(batch?: HashBatch) {
+  hashBatch = batch;
+}
+export function hashPacked(n: number, w: number, input: Uint8Array, output: Uint8Array) {
+  const len = 4 * n * w;
+  const buf = scratch(len + n * 32);
+  new Uint8Array(buf, base, len).set(input.subarray(0, len));
+  active![('hash' + w) as 'hash4'](base, base + len, n);
+  output.set(new Uint8Array(buf, base + len, n * 32));
+}
+function packRows(
+  n: number,
+  w: number,
+  width: number,
+  input: Uint8Array,
+  children?: Uint8Array,
+  row?: (i: number) => ArrayLike<number>,
+) {
+  if (children && width) {
+    const data = new Uint32Array(input.buffer, input.byteOffset, n * w);
+    const src = new DataView(children.buffer, children.byteOffset, children.byteLength);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < 16; j++) data[i * w + j] = src.getUint32(i * 64 + 4 * j, true);
+      const r = row!(i);
+      for (let j = 0; j < width; j++) data[i * w + 16 + j] = r[j]!;
+    }
+  } else if (children) input.set(children);
+  else {
+    const words = new Uint32Array(input.buffer, input.byteOffset, n * w);
+    for (let i = 0; i < n; i++) {
+      const r = row!(i);
+      for (let j = 0; j < w; j++) words[i * w + j] = r[j]!;
+    }
+  }
+}
 export function fastLevel(
   n: number,
   width: number,
@@ -90,6 +149,18 @@ export function fastLevel(
   if (![1, 4, 8, 10, 16, 17, 20, 32, 73].includes(w)) return;
   const kernel = active[('hash' + w) as 'hash4'];
   if (!kernel) return;
+  if (hashBatch && w <= 20 && n >= 262144) {
+    return hashBatch(n, w, (i, m, dst) =>
+      packRows(
+        m,
+        w,
+        width,
+        dst,
+        children?.subarray(i * 64, (i + m) * 64),
+        row ? (j) => row(i + j) : undefined,
+      ),
+    );
+  }
   if (n > 262144) {
     const out = new Uint8Array(32 * n);
     for (let i = 0; i < n; i += 262144) {
@@ -107,22 +178,7 @@ export function fastLevel(
   const len = n * w * 4;
   if (len + 32 * n > maxBytes) return;
   const buf = scratch(len + 32 * n);
-  if (children && width) {
-    const data = new Uint32Array(buf, base, n * w);
-    const src = new DataView(children.buffer, children.byteOffset, children.byteLength);
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < 16; j++) data[i * w + j] = src.getUint32(i * 64 + 4 * j, true);
-      const r = row!(i);
-      for (let j = 0; j < width; j++) data[i * w + 16 + j] = r[j]!;
-    }
-  } else if (children) new Uint8Array(buf, base, len).set(children);
-  else {
-    const words = new Uint32Array(buf, base, n * w);
-    for (let i = 0; i < n; i++) {
-      const r = row!(i);
-      for (let j = 0; j < w; j++) words[i * w + j] = r[j]!;
-    }
-  }
+  packRows(n, w, width, new Uint8Array(buf, base, len), children, row);
   kernel(base, base + len, n);
   const view = new Uint8Array(buf, base + len, 32 * n);
   if (target) {
@@ -187,7 +243,12 @@ export function fastFold(
     if (line instanceof Uint32Array) a.set(line, l);
     else for (let i = 0; i < line.length; i++) put(a, l + 4 * i, line[i]!);
   }
-  if (y && circle) {
+  // A present, zero circle still multiplies the incoming line by alpha^2.
+  // Use zero scratch limbs for the circle and y reciprocals in that case.
+  if (circle && !circle.length) {
+    a.fill(0, c, px);
+    a.fill(0, py, out);
+  } else if (y && circle) {
     a.set(y, py);
     if (circle instanceof Uint32Array) a.set(circle, c);
     else for (let i = 0; i < circle.length; i++) put(a, c + 4 * i, circle[i]!);
@@ -196,7 +257,7 @@ export function fastFold(
     n,
     base,
     x ? base + 4 * l : 0,
-    y ? base + 4 * c : 0,
+    circle ? base + 4 * c : 0,
     base + 4 * px,
     base + 4 * py,
     base + 4 * out,
@@ -398,4 +459,21 @@ export function fastTable(
     for (let h = 0; h < 4; h++) out[h]!.set(buf.subarray(a + (4 + h) * n, a + (5 + h) * n), i);
   }
   return true;
+}
+
+// Keep the common low basis in kernel scratch across all 16K blocks of a
+// single polynomial. Consume the closure before any other kernel is run.
+export function blockSampler(low: Q[]) {
+  const wasm = active;
+  if (!wasm?.sampleBlock || low.length !== 16384) return;
+  const n = low.length;
+  const a = new Uint32Array(scratch(20 * n + 16), base, 5 * n + 4);
+  for (let i = 0; i < n; i++) put(a, n + 4 * i, low[i]!);
+  const offset = 5 * n;
+  return (poly: Uint32Array): Q => {
+    if (poly.length !== n) throw Error('invalid polynomial block');
+    a.set(poly);
+    wasm.sampleBlock(base, base + 4 * n, n, base + 4 * offset);
+    return [a[offset]!, a[offset + 1]!, a[offset + 2]!, a[offset + 3]!];
+  };
 }

@@ -3,7 +3,7 @@ import { resolve, join } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 import { enableProverKernels } from '../core/src/stark/accelerator';
 import { check } from '../core/src/stark/math';
-import { parallelPreprocess } from './parallel';
+import { parallelPreprocess, parallelHashing } from './parallel';
 import { preprocess } from './public';
 import { proveCairoStandalone } from './prove';
 
@@ -48,11 +48,14 @@ async function main() {
     if (data.byteLength >= 2 ** 25) Bun.gc(true);
     return mappedFile;
   };
+  let stop: (() => Promise<void>) | undefined;
   try {
+    if (mapped || pedersen) stop = await parallelHashing(wasm, workers);
     const preprocessed =
       mapped || pedersen || workers === 1
         ? preprocess({ pedersen, store })
         : await parallelPreprocess(wasm, workers);
+    stop ??= await parallelHashing(wasm, workers);
     progress('prepared');
     for (let i = 0; i < args.length; i += 2) {
       const output = args[i + 1]!;
@@ -63,7 +66,14 @@ async function main() {
         powBits,
         queries: f.n_queries,
         progress,
-        storeLayer: mapped ? (l, v) => (l < 23 ? v : store('layer' + i + '-' + next++, v)) : undefined,
+        storeLayer: mapped
+          ? (log, data) => {
+              if (log >= 23) return store('layer' + i + '-' + next++, data);
+              // Release temporary buffers between large folds on memory-limited hosts.
+              if (log >= 17) Bun.gc(true);
+              return data;
+            }
+          : undefined,
       });
       writeFileSync(output, output.endsWith('.bin') ? p.bincode : p.json, { flag: 'wx' });
       if (dir) {
@@ -80,6 +90,7 @@ async function main() {
       );
     }
   } finally {
+    await stop?.();
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }

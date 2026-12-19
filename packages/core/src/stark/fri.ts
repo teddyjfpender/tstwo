@@ -180,17 +180,14 @@ export function commitFri(
         v instanceof Uint32Array
           ? v.subarray(8 * offset, 8 * (offset + count))
           : v.slice(2 * offset, 2 * (offset + count));
-      const fast =
-        circle && !circle.length
-          ? undefined
-          : fastFold(
-              part(line),
-              circle ? part(circle) : undefined,
-              xt?.subarray(offset, offset + count),
-              yt?.subarray(offset, offset + count),
-              alpha,
-              alpha2,
-            );
+      const fast = fastFold(
+        part(line),
+        circle ? part(circle) : undefined,
+        xt?.subarray(offset, offset + count),
+        yt?.subarray(offset, offset + count),
+        alpha,
+        alpha2,
+      );
       if (fast && next instanceof Uint32Array) {
         next.set(fast, 4 * offset);
         continue;
