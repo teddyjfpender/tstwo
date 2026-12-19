@@ -28,7 +28,12 @@ export const minus = (x: Q, y: Q): Q => [
   sub(x[2], y[2]),
   sub(x[3], y[3]),
 ];
-export const scale = (x: Q, y: number): Q => [mul(x[0], y), mul(x[1], y), mul(x[2], y), mul(x[3], y)];
+export const scale = (x: Q, y: number): Q => [
+  mul(x[0], y),
+  mul(x[1], y),
+  mul(x[2], y),
+  mul(x[3], y),
+];
 export const conjugate = (x: Q): Q => [x[0], x[1], neg(x[2]), neg(x[3])];
 export const equal = (x: Q, y: Q) => x.every((v, i) => v === y[i]);
 export const inverse = (v: Q): Q => unbox(box(v).inverse());
@@ -105,21 +110,33 @@ export class Domain {
   readonly x: Uint32Array;
   readonly y: Uint32Array;
   readonly forward: Uint32Array[] = [];
-  readonly backward: Uint32Array[] = [];
+  private inverses?: Uint32Array[];
+  get backward() {
+    // Extension domains need no inverse twiddles until interpolation or FRI.
+    return (this.inverses ??= this.forward.map(batchInverse));
+  }
   constructor(readonly log: number) {
     const n = 2 ** log;
     this.x = new Uint32Array(n);
     this.y = new Uint32Array(n);
-    let [x, y] = generators[log + 1]!;
-    const [a, b] = generators[Math.max(0, log - 1)] ?? [1, 0];
-    for (let i = 0; i < n / 2; i++) {
-      const j = reverse(i, log - 1) * 2;
-      this.x[j] = this.x[j + 1] = x;
-      this.y[j] = y;
-      this.y[j + 1] = neg(y);
-      const nx = sub(mul(x, a), mul(y, b));
-      y = add(mul(x, b), mul(y, a));
-      x = nx;
+    // Populate each contiguous half from its predecessor in bit-reversed
+    // order. Bit k adds generators[k], and bit zero conjugates the point.
+    const [x0, y0] = generators[log + 1]!;
+    this.x[0] = this.x[1] = x0;
+    this.y[0] = y0;
+    this.y[1] = neg(y0);
+    for (let k = 1; k < log; k++) {
+      const half = 2 ** k;
+      const [a, b] = generators[k]!;
+      for (let i = 0; i < half; i += 2) {
+        const x = this.x[i]!,
+          y = this.y[i]!,
+          j = half + i;
+        this.x[j] = this.x[j + 1] = sub(mul(x, a), mul(y, b));
+        const v = add(mul(x, b), mul(y, a));
+        this.y[j] = v;
+        this.y[j + 1] = neg(v);
+      }
     }
     for (let s = 0; s < log; s++) {
       const t = new Uint32Array(n >>> (s + 1));
@@ -131,7 +148,6 @@ export class Domain {
               ? this.x[j * 4]!
               : doubleBaseX(this.forward[s - 1]![2 * j]!);
       this.forward.push(t);
-      this.backward.push(batchInverse(t));
     }
   }
 
@@ -215,5 +231,8 @@ export function shiftedIndex(i: number, log: number, traceLog: number, offset: n
 export function shiftedPoint(p: Point, log: number, offset: number): Point {
   let r: Pair = [1, 0];
   for (let i = 0; i < log; i++) if (offset & (1 << i)) r = rotate(r, generators[log - i]!);
-  return { x: minus(scale(p.x, r[0]), scale(p.y, r[1])), y: plus(scale(p.y, r[0]), scale(p.x, r[1])) };
+  return {
+    x: minus(scale(p.x, r[0]), scale(p.y, r[1])),
+    y: plus(scale(p.y, r[0]), scale(p.x, r[1])),
+  };
 }

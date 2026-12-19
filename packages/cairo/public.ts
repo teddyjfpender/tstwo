@@ -44,7 +44,11 @@ export function publicColumns(pedersen = false, points?: Uint32Array[]) {
         });
       });
   for (let k = 0; k < 30; k++)
-    cols.push({ name: 'poseidon_round_keys_' + k, log: 6, value: (i) => keys[i < 35 ? i : 0]![k]! });
+    cols.push({
+      name: 'poseidon_round_keys_' + k,
+      log: 6,
+      value: (i) => keys[i < 35 ? i : 0]![k]!,
+    });
   for (let k = 0; k < 16; k++)
     cols.push({ name: 'blake_sigma_' + k, log: 4, value: (i) => SIGMA[i < 10 ? i : 0]![k]! });
   if (pedersen)
@@ -59,24 +63,37 @@ export function reader(cols: Uint32Array[]) {
     return r;
   };
 }
+export type PointColumns = { raw: Uint32Array[]; polys: Uint32Array[]; ext: Uint32Array[] };
 export interface Preparation {
+  pointColumns?: PointColumns;
   pedersen?: boolean;
   store?: (name: string, data: Uint8Array) => Uint8Array;
 }
-export function preprocess({ pedersen = false, store = (_, v) => v }: Preparation = {}) {
+export function preprocess({
+  pedersen = false,
+  pointColumns,
+  store = (_, v) => v,
+}: Preparation = {}) {
   const save = (name: string, v: Uint32Array) => {
     const b = store(name, new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
     return new Uint32Array(b.buffer, b.byteOffset, v.length);
   };
   const points = pedersen
-    ? Array.from({ length: 56 }, (_, i) => save('b' + i, new Uint32Array(2 ** 23)))
+    ? (pointColumns?.raw ??
+      Array.from({ length: 56 }, (_, i) => save('b' + i, new Uint32Array(2 ** 23))))
     : [];
-  if (pedersen) fillPedersen(points);
+  if (pedersen && !pointColumns) fillPedersen(points);
   const info = publicColumns(pedersen, points),
     polys: Uint32Array[] = [],
     ext: Uint32Array[] = [];
   let d: Domain | undefined, e: Domain | undefined;
   for (const [i, { name, log, value }] of info.entries()) {
+    if (pointColumns && name.startsWith('pedersen_points_')) {
+      const j = Number(name.slice(16));
+      polys.push(pointColumns.polys[j]!);
+      ext.push(pointColumns.ext[j]!);
+      continue;
+    }
     if (d?.log !== log) {
       e = d?.log === log + 1 ? d : new Domain(log + 1);
       d = new Domain(log);

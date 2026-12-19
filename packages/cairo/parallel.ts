@@ -1,3 +1,6 @@
+import { writeFileSync, truncateSync } from 'node:fs';
+import { join } from 'node:path';
+import { fillPedersen } from './pedersen';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { Domain } from '../core/src/stark/math';
 import { hashPacked, setHashBatch, enableProverKernels } from '../core/src/stark/accelerator';
@@ -7,6 +10,8 @@ import { publicColumns, reader, type Preprocessing } from './public';
 
 type Task =
   | { op: 'fft'; indices: number[] }
+  | { op: 'fill'; dir: string; lane: number; lanes: number }
+  | { op: 'extend'; dir: string; lane: number; lanes: number }
   | {
       op: 'hash';
       from: number;
@@ -17,7 +22,30 @@ type Task =
     };
 const columns = publicColumns();
 type Result = [number, Uint32Array, Uint32Array][];
+// Each worker writes disjoint windows. After a barrier it transforms
+// whole columns, so no array needs to cross a worker boundary.
+function mappedPoints(dir: string, name: string) {
+  const bytes = Bun.mmap(join(dir, name), { shared: true });
+  return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+}
 function run(task: Task): Result {
+  if (task.op === 'fill') {
+    const raw = Array.from({ length: 56 }, (_, i) => mappedPoints(task.dir, 'b' + i));
+    fillPedersen(raw, task.lane, task.lanes, () => Bun.gc(true));
+    return [];
+  }
+  if (task.op === 'extend') {
+    const d = new Domain(23),
+      e = new Domain(24);
+    for (let j = task.lane; j < 56; j += task.lanes) {
+      const a = d.transform(mappedPoints(task.dir, 'b' + j), true);
+      const i = pointIndex(j);
+      writeFileSync(join(task.dir, 'p' + i), a, { flag: 'wx' });
+      writeFileSync(join(task.dir, 'x' + i), e.transform(a, false), { flag: 'wx' });
+      Bun.gc(true);
+    }
+    return [];
+  }
   if (task.op === 'hash') {
     const { n, from, children, out, cols } = task;
     const read = reader(cols);
@@ -180,11 +208,14 @@ export async function parallelHashing(wasm: Uint8Array, count: number) {
       out.set(slot.output.subarray(0, slot.length * 32), slot.start * 32);
       slot.length = 0;
     };
-    for (let i = 0; i < n; i += rowsPerTask) {
-      const slot = pool[(i / rowsPerTask) % pool.length]!;
+    // Wide public levels include up to 73 words per row. Keep them
+    // in the same fixed-size slots as the narrower proof levels.
+    const batch = width <= 20 ? rowsPerTask : rowsPerTask / 4;
+    for (let i = 0; i < n; i += batch) {
+      const slot = pool[(i / batch) % pool.length]!;
       collect(slot);
       slot.start = i;
-      slot.length = Math.min(n - i, rowsPerTask);
+      slot.length = Math.min(n - i, batch);
       pack(i, slot.length, slot.input);
       Atomics.store(slot.state, 0, 1);
       slot.worker.postMessage([slot.length, width]);
@@ -193,4 +224,32 @@ export async function parallelHashing(wasm: Uint8Array, count: number) {
     return out;
   });
   return stop;
+}
+
+function pointIndex(j: number) {
+  return publicColumns(true, []).findIndex((c) => c.name === 'pedersen_points_' + j);
+}
+export async function prepareMappedPoints(dir: string, wasm: Uint8Array, count: number) {
+  // Bound concurrent domain tables and kernel memory on this low-memory path.
+  const lanes = Math.min(count, 4);
+  for (let j = 0; j < 56; j++) {
+    const path = join(dir, 'b' + j);
+    writeFileSync(path, '', { flag: 'wx' });
+    truncateSync(path, 4 * 2 ** 23);
+  }
+  const workers = Array.from(
+    { length: lanes },
+    () => new Worker(new URL(import.meta.url), { workerData: { cairoPublic: wasm } }),
+  );
+  try {
+    for (const op of ['fill', 'extend'] as const)
+      await Promise.all(workers.map((w, lane) => dispatch(w, { op, dir, lane, lanes })));
+  } finally {
+    await Promise.all(workers.map((w) => w.terminate()));
+  }
+  const load = (prefix: string) =>
+    Array.from({ length: 56 }, (_, j) =>
+      mappedPoints(dir, prefix + (prefix === 'b' ? j : pointIndex(j))),
+    );
+  return { raw: load('b'), polys: load('p'), ext: load('x') };
 }

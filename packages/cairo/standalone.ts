@@ -3,7 +3,7 @@ import { resolve, join } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 import { enableProverKernels } from '../core/src/stark/accelerator';
 import { check } from '../core/src/stark/math';
-import { parallelPreprocess, parallelHashing } from './parallel';
+import { parallelPreprocess, parallelHashing, prepareMappedPoints } from './parallel';
 import { preprocess } from './public';
 import { proveCairoStandalone } from './prove';
 
@@ -50,11 +50,15 @@ async function main() {
   };
   let stop: (() => Promise<void>) | undefined;
   try {
+    const pointColumns =
+      dir && pedersen && workers > 1 ? await prepareMappedPoints(dir, wasm, workers) : undefined;
     if (mapped || pedersen) stop = await parallelHashing(wasm, workers);
     const preprocessed =
       mapped || pedersen || workers === 1
-        ? preprocess({ pedersen, store })
+        ? preprocess({ pedersen, store, pointColumns })
         : await parallelPreprocess(wasm, workers);
+    // The ordered preprocessing arrays now own the column references.
+    if (pointColumns) pointColumns.polys.length = 0;
     stop ??= await parallelHashing(wasm, workers);
     progress('prepared');
     for (let i = 0; i < args.length; i += 2) {

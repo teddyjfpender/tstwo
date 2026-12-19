@@ -92,21 +92,25 @@ test.skipIf(!usingKernels())(
     const n = 262144 + 12;
     const children = Uint8Array.from({ length: 64 * n }, (_, i) => (i >>> 10) ^ i);
     const row = (i: number) => [i, i + 1, 7, i >>> 8];
-    const expected = [
+    const publicRow = new Uint32Array(57);
+    const wide = (i: number) => {
+      publicRow[0] = i;
+      publicRow[56] = i * 17;
+      return publicRow;
+    };
+    const levels = () => [
       hashLevel(n, undefined, row),
       hashLevel(n, children),
       hashLevel(n, children, row),
+      hashLevel(n, children, wide),
     ];
+    const expected = levels();
     const stop = await parallelHashing(
       readFileSync(new URL('../../kernels/target/stwo.wasm', import.meta.url)),
       4,
     );
     try {
-      expect(
-        [hashLevel(n, undefined, row), hashLevel(n, children), hashLevel(n, children, row)].every(
-          (v, i) => Buffer.from(v.buffer).equals(expected[i]!),
-        ),
-      ).toBe(true);
+      expect(levels().every((v, i) => Buffer.from(v.buffer).equals(expected[i]!))).toBe(true);
     } finally {
       await stop();
     }

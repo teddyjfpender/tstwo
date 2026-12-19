@@ -149,7 +149,7 @@ export function fastLevel(
   if (![1, 4, 8, 10, 16, 17, 20, 32, 73].includes(w)) return;
   const kernel = active[('hash' + w) as 'hash4'];
   if (!kernel) return;
-  if (hashBatch && w <= 20 && n >= 262144) {
+  if (hashBatch && w <= 73 && n >= 262144) {
     return hashBatch(n, w, (i, m, dst) =>
       packRows(
         m,

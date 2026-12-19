@@ -57,7 +57,11 @@ export function pedersenLookup() {
     }
     throw Error('Pedersen table index out of bounds');
   }
-  function step([chain, round, [offset, digits, [x, y]]]: [number, number, [number, number[], Point]]) {
+  function step([chain, round, [offset, digits, [x, y]]]: [
+    number,
+    number,
+    [number, number[], Point],
+  ]) {
     check(round < 14 && digits[0]! < windowSize, 'invalid Pedersen round');
     const [a, b] = get(offset + round * windowSize + digits[0]!);
     const slope = mod((b - y) * inv(mod(a - x)));
@@ -70,7 +74,7 @@ export function pedersenLookup() {
 
 // Fill one window by doubling its populated prefix, then advance whole
 // batches by a constant stride. Each batch needs only one field inversion.
-export function fillPedersen(columns: Uint32Array[]) {
+export function fillPedersen(columns: Uint32Array[], lane = 0, lanes = 1, collect?: () => void) {
   const { x: x0, y: y0 } = first.toAffine(),
     batch = 4096;
   const xs: bigint[] = [x0],
@@ -87,7 +91,11 @@ export function fillPedersen(columns: Uint32Array[]) {
       v >>= 36n;
     }
   }
-  for (const { point, size } of blocks) {
+  for (const [index, { point, size }] of blocks.entries()) {
+    if (index % lanes !== lane) {
+      offset += size;
+      continue;
+    }
     xs[0] = x0;
     ys[0] = y0;
     let stride = point;
@@ -113,6 +121,7 @@ export function fillPedersen(columns: Uint32Array[]) {
       }
       if (start < n) stride = stride.double();
       start += len;
+      if (start % 32768 === 0) collect?.();
       if (start >= n)
         for (let j = 0; j < n; j++) {
           write(0, offset, xs[j]!);
@@ -120,5 +129,6 @@ export function fillPedersen(columns: Uint32Array[]) {
         }
     }
   }
-  for (const col of columns) col.fill(col[0]!, offset);
+  // Lane zero owns the first row and the padding that repeats it.
+  if (lane === 0) for (const col of columns) col.fill(col[0]!, offset);
 }
