@@ -120,27 +120,74 @@ queries and are unsuitable for production. This code has not been audited.
 
 ### Standalone proof measurements
 
-Cold wall time includes a fresh process, VM execution, witness expansion,
-public preprocessing, both grinding stages, composition, FRI, self-checks
-and serialization. These single runs were made on the same 9.7 GiB Linux
-host. Node 24.24 used four preprocessing workers and locally built
-AssemblyScript SIMD kernels. The rest of its prover ran on the main thread.
-The Rust release binary used four Rayon threads and the driver's Linux disk
-scratch allocator. An attempt to run Rust bitwise without scratch was killed
-by the host. The table compares the configurations that completed here.
-It does not establish which implementation wins with more RAM.
+All nine full proofs were byte-identical to Rust and passed Rust verification.
+Each program starts from the upstream compiled JSON. The nine proof-mode
+executions, public claims and base trace columns match the Rust vectors.
+The [proof digests](packages/cairo/vectors/proofs.json) record the byte
+length and SHA-256 of each complete proof. The live comparison runs `cmp`
+on the entire bincode and feeds the TypeScript output to Rust's verifier.
+A digest check is also available on a machine with no Rust installation.
 
-| Program | Node cold wall | Node public preparation | Node after preparation | Rust with scratch | Full proof |
+```sh
+bun run cairo:build
+bun run cairo:golden bitwise
+# For a fresh pair of provers and independent verification, after cairo:setup
+RAYON_NUM_THREADS=4 TSTWO_DISK_SCRATCH=1 bun run cairo:compare
+```
+
+The [implementation tested here](https://github.com/teddyjfpender/tstwo/tree/65d886a011f4e768db26761024626cb04e4d9c77)
+won all seven non-Pedersen comparisons, totaling 116.35 s against 198.70 s
+in Rust (1.71×). Rust won both canonical comparisons. Summing one cold
+run of each of the nine examples gives 472.18 s for TypeScript against
+399.39 s for Rust. This weights each program once and includes preparation
+in every run.
+
+The table reports single runs on a 9.7 GiB Linux host. The cold times
+include public preprocessing, VM execution, witness expansion,
+grinding, commitments, composition, FRI, self-checks and serialization. Each
+cold measurement used a new process. The OS page cache was not flushed.
+TypeScript times include process startup, input loading and shutdown. The Rust
+driver starts its timer after reading the input and includes verification.
+The additional byte comparison and independent verification were untimed.
+Node 24.24 used four public preprocessing workers. Bun used four workers for
+the Pedersen windows and transforms. Both JavaScript runtimes
+used locally built AssemblyScript SIMD kernels, with a coordinator feeding
+three workers for large Merkle levels. Rust used the pinned release driver
+with four Rayon threads and Linux disk scratch. A Rust bitwise run without
+scratch exceeded available memory. Storage strategy and disk traffic affect
+the result, especially for the two cases that include the Pedersen tables.
+These runs do not measure how the provers compare on a high-memory host.
+
+| Program | TypeScript cold | Public preparation | After preparation | Rust with scratch | Proof bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bitwise | 18.70 s | 11.50 s | 6.74 s | 28.2 s | 261,798 bytes |
-| Range check 128 | 17.32 s | 10.56 s | 6.52 s | 32.7 s | 254,746 bytes |
+| Bitwise | 12.57 s | 7.01 s | 5.34 s | 28.17 s | 261,798 |
+| Range check 128 | 11.80 s | 6.61 s | 4.97 s | 32.71 s | 254,746 |
+| Range check 96 | 12.72 s | 6.63 s | 5.87 s | 24.32 s | 252,314 |
+| Add mod | 14.52 s | 7.45 s | 6.85 s | 27.93 s | 294,370 |
+| Mul mod | 17.86 s | 6.39 s | 11.25 s | 30.77 s | 320,790 |
+| Poseidon | 21.84 s | 8.43 s | 13.18 s | 24.90 s | 350,262 |
+| All opcodes | 25.04 s | 7.12 s | 17.65 s | 29.90 s | 452,350 |
+| All builtins | 180.91 s | 55.18 s | 125.41 s | 99.11 s | 640,838 |
+| Pedersen | 174.93 s | 54.75 s | 119.98 s | 101.58 s | 395,282 |
 
-The two Node phase timings exclude process startup and shutdown. The
-comparison used the same compiled JSON, BLAKE2s transcript, proof parameters
-and public trace as Rust. Each complete binary passed both byte comparison
-and independent verification by the Rust driver. Use
-`TSTWO_DISK_SCRATCH=1 bun run cairo:compare bitwise range_check_bits_128`
-after setup and building the standalone bundle to repeat the comparison.
+Public preparation and subsequent proving exclude process startup and
+shutdown. The seven Node cases use the profile without Pedersen. All builtins and
+Pedersen use the canonical commitment, including all 56 Pedersen
+columns. Their TypeScript runs use Bun with mapped working storage.
+
+The all-builtins CLI spent 55.18 s preparing its public tables. After
+preparation it spent 125.41 s proving. The largest remaining costs include
+evaluating the Pedersen table, committing the composition, computing the
+quotients and folding FRI. The latter two stages took about 18 s and 30 s.
+
+Earlier all-builtins profiling runs used the same TypeScript-generated public
+polynomials, extended columns and Merkle tree on disk. They retained only
+the raw Pedersen rows with nonzero multiplicity. With this setup, parallel
+Merkle hashing and packed polynomial evaluation reduced post-preparation
+time from 185.41 s to 141.60 s. Sampling fell from 13.38 s to 3.75 s.
+Both proofs matched Rust. The table above reports fresh runs of the final
+CLI, which generates all raw rows, builds circle domains in contiguous order,
+computes inverse tables on demand and parallelizes point preprocessing.
 
 ## Native reference and hybrid Cairo proof path
 
