@@ -118,8 +118,8 @@ export function proveBatch<O extends MultivariatePolyOracle>(
 
   // Update the claims for the sum over `h`'s hypercube.
   for (let i = 0; i < mutableClaims.length; i++) {
-    const nUnusedVariables = nVariables - mutablePolys[i].nVariables();
-    mutableClaims[i] = mutableClaims[i].mulM31(M31.from(1 << nUnusedVariables));
+    const nUnusedVariables = nVariables - mutablePolys[i]!.nVariables();
+    mutableClaims[i] = mutableClaims[i]!.mulM31(M31.from(1 << nUnusedVariables));
   }
 
   // Prove sum-check rounds
@@ -127,7 +127,7 @@ export function proveBatch<O extends MultivariatePolyOracle>(
     const nRemainingRounds = nVariables - round;
 
     const thisRoundPolys = mutablePolys.map((multivariatePolyM, i) => {
-      const claim = mutableClaims[i];
+      const claim = mutableClaims[i]!;
       
       const roundPoly = nRemainingRounds === multivariatePolyM.nVariables()
         ? multivariatePolyM.sumAsPolyInFirstVariable(claim)
@@ -153,7 +153,7 @@ export function proveBatch<O extends MultivariatePolyOracle>(
     const challenge = channel.draw_felt();
 
     for (let i = 0; i < mutableClaims.length; i++) {
-      mutableClaims[i] = thisRoundPolys[i].evalAtPoint(challenge);
+      mutableClaims[i] = thisRoundPolys[i]!.evalAtPoint(challenge);
     }
 
     mutablePolys = mutablePolys.map(multivariatePolyM => {
@@ -204,7 +204,7 @@ export function partiallyVerify(
   const assignment: SecureField[] = [];
 
   for (let round = 0; round < proof.roundPolys.length; round++) {
-    const roundPoly = proof.roundPolys[round];
+    const roundPoly = proof.roundPolys[round]!;
 
     if (roundPoly.degree() > MAX_DEGREE) {
       throw SumcheckError.degreeInvalid(round);

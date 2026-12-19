@@ -20,7 +20,7 @@ export class MerkleProver<Hash> {
 
     const cols = [...columns].sort((a, b) => b.length - a.length);
     const layers: Hash[][] = [];
-    const maxLog = Math.log2(cols[0].length);
+    const maxLog = Math.log2(cols[0]!.length);
     for (let log = maxLog; log >= 0; log--) {
       const layerCols = cols.filter(c => Math.log2(c.length) === log);
       layers.push(ops.commitOnLayer(log, layers[layers.length - 1], layerCols));
@@ -46,8 +46,8 @@ export class MerkleProver<Hash> {
     // So, `layer` index corresponds to `logSize`.
     for (let currentLayerLogSize = this.layers.length - 1; currentLayerLogSize >= 0; currentLayerLogSize--) {
       const currentLayerActualCols: Array<readonly BaseField[]> = [];
-      while (colProcessingIndex < sortedColumns.length && Math.log2(sortedColumns[colProcessingIndex].length) === currentLayerLogSize) {
-        currentLayerActualCols.push(sortedColumns[colProcessingIndex++]);
+      while (colProcessingIndex < sortedColumns.length && Math.log2(sortedColumns[colProcessingIndex]!.length) === currentLayerLogSize) {
+        currentLayerActualCols.push(sortedColumns[colProcessingIndex++]!);
       }
 
       // Hashes of the child layer (layer with logSize = currentLayerLogSize + 1)
@@ -71,7 +71,7 @@ export class MerkleProver<Hash> {
                 if (childLayerHashes[2 * nodeIndex] === undefined) {
                     throw new Error(`MerkleProver.decommit: childLayerHashes[${2 * nodeIndex}] is undefined. Layer logSize: ${currentLayerLogSize}, nodeIndex: ${nodeIndex}`);
                 }
-                decommitment.hashWitness.push(childLayerHashes[2 * nodeIndex]);
+                decommitment.hashWitness.push(childLayerHashes[2 * nodeIndex]!);
             }
 
             // Determine if right child (2 * nodeIndex + 1) was a result of a query from the parent perspective
@@ -82,13 +82,13 @@ export class MerkleProver<Hash> {
                 if (childLayerHashes[2 * nodeIndex + 1] === undefined) {
                     throw new Error(`MerkleProver.decommit: childLayerHashes[${2 * nodeIndex + 1}] is undefined. Layer logSize: ${currentLayerLogSize}, nodeIndex: ${nodeIndex}`);
                 }
-                decommitment.hashWitness.push(childLayerHashes[2 * nodeIndex + 1]);
+                decommitment.hashWitness.push(childLayerHashes[2 * nodeIndex + 1]!);
             }
         }
 
         // Process Column Values for the current nodeIndex
         // currentLayerActualCols are the columns relevant to the current layer (currentLayerLogSize)
-        const nodeValues = currentLayerActualCols.map(c => c[nodeIndex]);
+        const nodeValues = currentLayerActualCols.map(c => c[nodeIndex!]!);
         if (nodeValues.some(val => val === undefined)) {
              throw new Error(`MerkleProver.decommit: Column value at nodeIndex ${nodeIndex} is undefined for one of the currentLayerActualCols. Layer logSize: ${currentLayerLogSize}`);
         }
@@ -109,6 +109,6 @@ export class MerkleProver<Hash> {
   }
 
   root(): Hash {
-    return this.layers[0][0];
+    return this.layers[0]![0]!;
   }
 }

@@ -15,7 +15,7 @@ import type { Backend, ColumnOps } from '../backend';
 import { SecureColumnByCoords } from '../fields/secure_columns';
 import { CanonicCoset } from '../poly/circle/canonic';
 import { CircleEvaluation, BitReversedOrder } from '../poly/circle/evaluation';
-import { CirclePoly, SecureCirclePoly } from '../poly/circle';
+import { CirclePoly, SecureCirclePoly, SecureEvaluation } from '../poly/circle';
 
 /**
  * Accumulates N evaluations of u_i(P0) at a single point.
@@ -219,9 +219,7 @@ export class DomainEvaluationAccumulator<B extends ColumnOps<BaseField>> {
 
       // Interpolate to get polynomial
       const domain = CanonicCoset.new(currentLogSize).circleDomain();
-      const valuesArray = currentValues.to_vec(); // Convert column to array
-      const evaluation = new CircleEvaluation(domain, valuesArray);
-      // TODO: Add proper twiddles support when TwiddleTree is available
+      const evaluation = new SecureEvaluation<B, BitReversedOrder>(domain, currentValues);
       curPoly = evaluation.interpolateWithTwiddles(null as any);
     }
 
@@ -230,7 +228,7 @@ export class DomainEvaluationAccumulator<B extends ColumnOps<BaseField>> {
       const zeroCoeffs = new Array(1 << logSize).fill(null).map(() => {
         return M31.zero();
       });
-      const zeroPoly = new CirclePoly(zeroCoeffs);
+      const zeroPoly = new CirclePoly<B>(zeroCoeffs);
       return new SecureCirclePoly([zeroPoly, zeroPoly, zeroPoly, zeroPoly]);
     }
 

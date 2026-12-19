@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'bun:test';
 import { SecureColumnByCoords } from '../../packages/core/src/fields/secure_columns';
 import { QM31 } from '../../packages/core/src/fields/qm31';
-import testVectors from '../../test-vectors/securecolumn-test-vectors.json';
+import fixture from '../../test-vectors/securecolumn-test-vectors.json';
+
+const testVectors = fixture.test_vectors;
 
 describe('SecureColumn Test Vector Validation', () => {
   describe('Column Operations', () => {

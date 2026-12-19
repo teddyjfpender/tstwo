@@ -58,7 +58,7 @@ function numbersToLEUint8Array(nums: number[]): Uint8Array {
     const bytes = new Uint8Array(nums.length * 4);
     const view = new DataView(bytes.buffer);
     for (let i = 0; i < nums.length; i++) {
-        view.setUint32(i * 4, nums[i], true); // true for little-endian
+        view.setUint32(i * 4, nums[i]!, true); // true for little-endian
     }
     return bytes;
 }
@@ -108,15 +108,15 @@ export function commitOnLayer(
 
     if (prevLayer) {
       // Internal node: hash of two children
-      if (prevLayer[2 * i].length !== 32 || prevLayer[2 * i + 1].length !== 32) {
+      if (prevLayer[2 * i]!.length !== 32 || prevLayer[2 * i + 1]!.length !== 32) {
         throw new Error("Child hashes must be 32 bytes long.");
       }
-      message = concatUint8Arrays([prevLayer[2 * i], prevLayer[2 * i + 1]]);
+      message = concatUint8Arrays([prevLayer[2 * i]!, prevLayer[2 * i + 1]!]);
     } else {
       // Leaf node: hash of column data
       const leafNumbers: number[] = [];
       for (const column of columns) {
-        leafNumbers.push(column[i] >>> 0); // Ensure it's a u32
+        leafNumbers.push(column[i]! >>> 0); // Ensure it's a u32
       }
       message = numbersToLEUint8Array(leafNumbers);
     }

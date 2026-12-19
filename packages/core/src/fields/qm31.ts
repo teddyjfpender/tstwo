@@ -431,7 +431,7 @@ export class QM31 implements Field<QM31>, ExtensionOf<CM31, QM31> {
    * Returns the complex conjugate of this element
    */
   complexConjugate(): QM31 {
-    return new QM31(this.c0.complexConjugate(), this.c1.complexConjugate());
+    return new QM31(this.c0, this.c1.neg());
   }
 
   /**

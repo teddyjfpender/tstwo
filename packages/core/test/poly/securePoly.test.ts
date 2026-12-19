@@ -1,3 +1,4 @@
+import { QM31 } from "../../src/fields/qm31";
 import { describe, it, expect } from "vitest";
 import { SecureCirclePoly, SecureEvaluation } from "../../src/poly/circle/secure_poly";
 import { CircleEvaluation } from "../../src/poly/circle/evaluation";
@@ -6,7 +7,7 @@ import { TwiddleTree } from "../../src/poly/twiddles";
 describe("SecureCirclePoly and Evaluation", () => {
   class DummyPoly {
     constructor(public v: number) {}
-    evalAtPoint(p: number) { return this.v + p; }
+    evalAtPoint(p: number) { return QM31.from_u32_unchecked(this.v+p,0,0,0); }
     logSize() { return 1; }
     evaluateWithTwiddles(_: any, __: any) { return { values: [this.v] }; }
   }
@@ -15,8 +16,8 @@ describe("SecureCirclePoly and Evaluation", () => {
     const sp = new SecureCirclePoly([
       new DummyPoly(1), new DummyPoly(2), new DummyPoly(3), new DummyPoly(4),
     ] as any);
-    expect(sp.evalAtPoint(1)).toBe(2);
-    expect(sp.evalColumnsAtPoint(1)).toEqual([2,3,4,5]);
+    expect(sp.evalAtPoint(1)).toEqual(QM31.from_u32_unchecked(2,3,4,5));
+    expect(sp.evalColumnsAtPoint(1)).toEqual([2,3,4,5].map(v => QM31.from_u32_unchecked(v,0,0,0)));
     expect(sp.logSize()).toBe(1);
     expect(sp.intoCoordinatePolys().length).toBe(4);
   });
@@ -49,7 +50,7 @@ describe("SecureCirclePoly and Evaluation", () => {
     const sp = new SecureCirclePoly(polys as any);
     const orig = DummyPoly.prototype.evaluateWithTwiddles;
     const seen:any[] = [];
-    DummyPoly.prototype.evaluateWithTwiddles = function(d,t){ seen.push(this.v); return { values:[this.v] }; };
+    DummyPoly.prototype.evaluateWithTwiddles = function(d,t){ seen.push(this.v); return { values:[this.v,this.v] }; };
     const result = sp.evaluateWithTwiddles(domain, tw);
     expect(result).toBeInstanceOf(SecureEvaluation);
     expect(result.values.len()).toBe(2); // Should match domain size

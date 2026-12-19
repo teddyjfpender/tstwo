@@ -173,7 +173,7 @@ export class Poseidon252Channel implements Channel {
   }
 
   /** Updates the digest and increments the challenge counter */
-  private updateDigest(newDigest: FieldElement252): void {
+  updateDigest(newDigest: FieldElement252): void {
     this._digest = newDigest;
     this._channelTime.inc_challenges();
   }
@@ -215,16 +215,9 @@ export class Poseidon252Channel implements Channel {
   }
 
   trailing_zeros(): number {
-    const bytes = this._digest.toBytesBe();
-    // Take first 16 bytes for u128 calculation
-    const data = bytes.slice(0, 16);
-    
-    // Convert bytes to little-endian u128 for trailing zeros calculation
-    let val = 0n;
-    for (let i = 0; i < 16; i++) {
-      val = val | (BigInt(data[i] ?? 0) << BigInt(i * 8));
-    }
-    
+    // Rust takes the least significant 128 bits of the field element.
+    let val = BigInt.asUintN(128, this._digest.toBigInt());
+
     // Count trailing zeros efficiently
     if (val === 0n) return 128;
     

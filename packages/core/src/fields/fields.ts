@@ -74,18 +74,18 @@ export function batchInverseClassic<T extends FieldExpOps<T>>(column: T[], dst: 
   }
 
   // First pass
-  dst[0] = column[0].clone();
+  dst[0] = column[0]!.clone();
   for (let i = 1; i < n; i++) {
-    dst[i] = dst[i - 1].mul(column[i]);
+    dst[i] = dst[i - 1]!.mul(column[i]!);
   }
 
   // Inverse cumulative product
-  let currInverse = dst[n - 1].inverse();
+  let currInverse = dst[n - 1]!.inverse();
 
   // Second pass
   for (let i = n - 1; i > 0; i--) {
-    dst[i] = dst[i - 1].mul(currInverse);
-    currInverse = currInverse.mul(column[i]);
+    dst[i] = dst[i - 1]!.mul(currInverse);
+    currInverse = currInverse.mul(column[i]!);
   }
   dst[0] = currInverse;
 }
@@ -112,7 +112,7 @@ export function batchInverseInPlace<T extends FieldExpOps<T>>(column: T[], dst: 
   }
 
   // Get an example element to create our ONE value
-  const example = column[0];
+  const example = column[0]!;
   const one = createOne(example);
 
   // First pass. Compute 'WIDTH' cumulative products in an interleaving fashion
@@ -123,13 +123,13 @@ export function batchInverseInPlace<T extends FieldExpOps<T>>(column: T[], dst: 
   
   // Copy cumProd to the first WIDTH elements of dst
   for (let i = 0; i < WIDTH; i++) {
-    dst[i] = cumProd[i].clone();
+    dst[i] = cumProd[i]!.clone();
   }
   
   // Compute cumulative products
   for (let i = 0; i < n; i++) {
-    cumProd[i % WIDTH] = cumProd[i % WIDTH].mul(column[i]);
-    dst[i] = cumProd[i % WIDTH].clone();
+    cumProd[i % WIDTH] = cumProd[i % WIDTH]!.mul(column[i]!);
+    dst[i] = cumProd[i % WIDTH]!.clone();
   }
 
   // Inverse cumulative products
@@ -142,20 +142,20 @@ export function batchInverseInPlace<T extends FieldExpOps<T>>(column: T[], dst: 
   // Create a temporary array for batch inverse classic
   const tempDst: T[] = Array(WIDTH);
   for (let i = 0; i < WIDTH; i++) {
-    tempDst[i] = dst[n - WIDTH + i].clone();
+    tempDst[i] = dst[n - WIDTH + i]!.clone();
   }
   
   batchInverseClassic(tempDst, tailInverses);
 
   // Second pass
   for (let i = n - 1; i >= WIDTH; i--) {
-    dst[i] = dst[i - WIDTH].mul(tailInverses[i % WIDTH]);
-    tailInverses[i % WIDTH] = tailInverses[i % WIDTH].mul(column[i]);
+    dst[i] = dst[i - WIDTH]!.mul(tailInverses[i % WIDTH]!);
+    tailInverses[i % WIDTH] = tailInverses[i % WIDTH]!.mul(column[i]!);
   }
   
   // Copy tailInverses to the first WIDTH elements of dst
   for (let i = 0; i < WIDTH; i++) {
-    dst[i] = tailInverses[i].clone();
+    dst[i] = tailInverses[i]!.clone();
   }
 }
 
@@ -172,7 +172,7 @@ export function batchInverse<T extends FieldExpOps<T>>(column: T[]): T[] {
   
   // Initialize dst array with clones of the first element
   for (let i = 0; i < dst.length; i++) {
-    dst[i] = column[0].clone();
+    dst[i] = column[0]!.clone();
   }
   
   batchInverseInPlace(column, dst);
@@ -191,6 +191,7 @@ export function batchInverseChunked<T extends FieldExpOps<T>>(
     throw new Error('Destination array is too small');
   }
 
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw new RangeError('Invalid chunk size');
   // Process each chunk
   for (let i = 0; i < column.length; i += chunkSize) {
     const end = Math.min(i + chunkSize, column.length);
@@ -201,7 +202,7 @@ export function batchInverseChunked<T extends FieldExpOps<T>>(
     
     // Copy results back to dst
     for (let j = 0; j < columnChunk.length; j++) {
-      dst[i + j] = dstChunk[j];
+      dst[i + j] = dstChunk[j]!;
     }
   }
 }
@@ -223,7 +224,7 @@ export const FieldUtils = {
   typedArrayToArray<T>(typedArray: Uint8Array | Uint32Array, converter: (val: number) => T): T[] {
     const result: T[] = [];
     for (let i = 0; i < typedArray.length; i++) {
-      result.push(converter(typedArray[i]));
+      result.push(converter(typedArray[i]!));
     }
     return result;
   }
@@ -244,7 +245,7 @@ export const TestUtils = {
     }
     
     for (let i = 0; i < expected.length; i++) {
-      if (!expected[i].equals(actual[i])) {
+      if (!expected[i]!.equals(actual[i]!)) {
         return false;
       }
     }
@@ -272,7 +273,7 @@ export const TestUtils = {
     }
     
     for (let i = 0; i < expected.length; i++) {
-      if (!expected[i].equals(result[i])) {
+      if (!expected[i]!.equals(result[i]!)) {
         return false;
       }
     }

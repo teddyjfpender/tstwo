@@ -99,18 +99,17 @@ describe("Committing to the Trace Polynomials Rust-TypeScript Equivalence", () =
   });
 
   describe("Commitment Scheme Operations", () => {
-    it("should simulate commitment process correctly", () => {
+    it("should commit both trees", () => {
       const result = committingToTheTracePolynomials();
       
       // Verify commitment scheme structure
       expect(result.commitmentScheme.config).toBe(result.config);
       expect(result.commitmentScheme.commitments.length).toBe(2); // Preprocessed + trace
-      expect(result.commitmentScheme.trees).toEqual([]);
-      
-      // Verify commitment identifiers are reasonable
-      expect(result.commitmentScheme.commitments[0]).toContain('preprocessed_commitment_');
-      expect(result.commitmentScheme.commitments[1]).toContain('trace_commitment_');
-      expect(result.commitmentScheme.commitments[1]).toContain('2_16'); // 2 polynomials, 16 domain size
+      expect(result.commitmentScheme.commitments).toEqual([
+        "69217a3079908094e11121d042354a7c1f55b6482ca1a51e1b250dfd1ed0eef9",
+        "9354b0a38afe82a3cf7d36a651f8c44be1f2ec8e8f46af740cdcefa4cdd4c6c0"
+      ]);
+      expect(result.channel.digest().toString()).toBe("7862037847d9f68292a7b8acbd4676604c848378172daa02180bc23b4c3394d0");
     });
 
     it("should mix log_num_rows into channel as in Rust", () => {
@@ -131,7 +130,7 @@ describe("Committing to the Trace Polynomials Rust-TypeScript Equivalence", () =
       // Rust code: tree_builder.extend_evals(vec![]);
       // TypeScript equivalent should handle empty preprocessed trace
       expect(result.commitmentScheme.commitments.length).toBeGreaterThan(0);
-      expect(result.commitmentScheme.commitments[0]).toContain('preprocessed');
+      expect(result.commitmentScheme.commitments[0]).toBe("69217a3079908094e11121d042354a7c1f55b6482ca1a51e1b250dfd1ed0eef9");
     });
   });
 
@@ -259,7 +258,7 @@ describe("Committing to the Trace Polynomials Rust-TypeScript Equivalence", () =
       const endTime = performance.now();
       
       // Should complete efficiently
-      expect(endTime - startTime).toBeLessThan(50); // Allow for commitment simulation overhead
+      expect(endTime - startTime).toBeLessThan(50);
     });
 
     it("should use memory efficiently", () => {
@@ -277,7 +276,7 @@ describe("Committing to the Trace Polynomials Rust-TypeScript Equivalence", () =
       
       // Verify commitment scheme doesn't store unnecessary data
       expect(result.commitmentScheme.commitments.length).toBe(2);
-      expect(result.commitmentScheme.trees.length).toBe(0); // Simplified implementation
+      expect(result.traceRoot.byteLength).toBe(32);
     });
   });
 

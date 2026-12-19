@@ -1,4 +1,4 @@
-import { poseidonHashMany } from '@scure/starknet';
+import { poseidonHash, poseidonHashMany } from '@scure/starknet';
 import type { MerkleHasher } from './ops';
 import type { HashLike } from './hash';
 import { FieldElement252, Poseidon252Channel } from '../channel/poseidon';
@@ -81,53 +81,7 @@ function constructFelt252FromM31s(word: readonly BaseField[]): bigint {
     throw new Error(`Expected exactly 8 M31 elements, got ${word.length}`);
   }
 
-  // Helper function to append an M31 limb to the felt
-  const appendM31 = (felt: [bigint, bigint], limb: BaseField): [bigint, bigint] => {
-    const limbValue = BigInt(limb.value);
-    return [
-      (felt[0] << 31n) | limbValue,
-      (felt[0] >> (128n - 31n)) | (felt[1] << 31n)
-    ];
-  };
-
-  let feltAsU256: [bigint, bigint] = [0n, 0n];
-  for (const limb of word) {
-    feltAsU256 = appendM31(feltAsU256, limb);
-  }
-
-  // Convert to bytes in big-endian format
-  const felt1Bytes = new Uint8Array(16);
-  const felt0Bytes = new Uint8Array(16);
-  
-  // Convert feltAsU256[1] to big-endian bytes
-  let val1 = feltAsU256[1];
-  for (let i = 15; i >= 0; i--) {
-    felt1Bytes[i] = Number(val1 & 0xffn);
-    val1 = val1 >> 8n;
-  }
-  
-  // Convert feltAsU256[0] to big-endian bytes
-  let val0 = feltAsU256[0];
-  for (let i = 15; i >= 0; i--) {
-    felt0Bytes[i] = Number(val0 & 0xffn);
-    val0 = val0 >> 8n;
-  }
-
-  // Combine into 32-byte array
-  const feltBytes = new Uint8Array(32);
-  feltBytes.set(felt1Bytes, 0);
-  feltBytes.set(felt0Bytes, 16);
-
-  // Convert bytes to bigint
-  let result = 0n;
-  for (let i = 0; i < 32; i++) {
-    const byte = feltBytes[i];
-    if (byte !== undefined) {
-      result = (result << 8n) | BigInt(byte);
-    }
-  }
-
-  return result;
+  return word.reduce((acc, limb) => (acc << 31n) + BigInt(limb.value), 0n);
 }
 
 // Make FieldElement252 implement HashLike
@@ -161,9 +115,9 @@ export class Poseidon252MerkleChannel implements MerkleChannel<FieldElement252> 
     
     // Update the channel's digest by hashing current digest with the root
     const newDigest = FieldElement252.from(
-      poseidonHashMany([channel.digest().toBigInt(), root.toBigInt()])
+      poseidonHash(channel.digest().toBigInt(), root.toBigInt())
     );
-    (channel as any).updateDigest(newDigest);
+    channel.updateDigest(newDigest);
   }
 
   /**

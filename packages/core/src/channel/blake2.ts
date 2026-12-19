@@ -29,8 +29,7 @@ export class Blake2sChannel implements Channel {
   private constructor(
     key: symbol,
     private _digest: Blake2sHash,
-    private readonly _channelTime: MutableChannelTime,
-    private readonly _baseQueue: M31[] = []
+    private readonly _channelTime: MutableChannelTime
   ) {
     if (key !== Blake2sChannel._constructorKey) {
       throw new Error('Blake2sChannel constructor is private. Use factory methods.');
@@ -42,22 +41,19 @@ export class Blake2sChannel implements Channel {
     return new Blake2sChannel(
       Blake2sChannel._constructorKey,
       new Blake2sHash(), // Default to all zeros
-      new MutableChannelTime(),
-      []
+      new MutableChannelTime()
     );
   }
 
   /** Factory method for creating Blake2sChannel from existing state (for cloning) */
   static fromState(
     digest: Blake2sHash,
-    channelTime: ChannelTime,
-    baseQueue: readonly M31[] = []
+    channelTime: ChannelTime
   ): Blake2sChannel {
     return new Blake2sChannel(
       Blake2sChannel._constructorKey,
       new Blake2sHash(new Uint8Array(digest.bytes)),
-      channelTime.toMutable(),
-      [...baseQueue]
+      channelTime.toMutable()
     );
   }
 
@@ -72,7 +68,7 @@ export class Blake2sChannel implements Channel {
   }
 
   /** Updates the digest and increments the challenge counter */
-  private updateDigest(newDigest: Blake2sHash): void {
+  updateDigest(newDigest: Blake2sHash): void {
     // Replace the digest with the new one
     this._digest = newDigest;
     this._channelTime.inc_challenges();
@@ -82,8 +78,7 @@ export class Blake2sChannel implements Channel {
   clone(): Blake2sChannel {
     return Blake2sChannel.fromState(
       this.digest(),
-      this.getChannelTime(),
-      this._baseQueue
+      this.getChannelTime()
     );
   }
 
@@ -175,14 +170,10 @@ export class Blake2sChannel implements Channel {
   }
 
   draw_felt(): SecureField {
-    // Ensure we have enough base felts in the queue
-    while (this._baseQueue.length < SECURE_EXTENSION_DEGREE) {
-      this._baseQueue.push(...this.drawBaseFelts());
-    }
-    
-    // Extract exactly 4 base felts for a SecureField
-    const arr = this._baseQueue.splice(0, SECURE_EXTENSION_DEGREE) as [M31, M31, M31, M31];
-    return SecureField.from_m31_array(arr);
+    // Only draw_felts packs two challenges into a digest. A scalar draw
+    // consumes a whole block, including across intervening mixes.
+    const f = this.drawBaseFelts();
+    return SecureField.from_m31(f[0]!, f[1]!, f[2]!, f[3]!);
   }
 
   draw_felts(n_felts: number): SecureField[] {

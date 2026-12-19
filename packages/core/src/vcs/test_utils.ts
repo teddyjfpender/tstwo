@@ -1,5 +1,5 @@
 import type { MerkleOps, MerkleHasher } from './ops'; // Assuming MerkleHasher is Hash-generic
-import type { MerkleDecommitment } from './prover'; // Assuming this type exists
+import type { MerkleDecommitment } from './verifier';
 import { MerkleProver } from './prover'; // Assuming this class exists
 import { MerkleVerifier } from './verifier'; // Corrected: MerkleVerifier is the class
 import { M31 as BaseField } from '../fields/m31'; // Adjusted path
@@ -24,7 +24,7 @@ class CpuMerkleOps<H extends HashLike> implements MerkleOps<H> {
 
     for (let i = 0; i < layerSize; i++) {
       const childrenHashes: [H, H] | undefined = prevLayer
-        ? [prevLayer[2 * i], prevLayer[2 * i + 1]]
+        ? [prevLayer[2 * i]!, prevLayer[2 * i + 1]!]
         : undefined;
       
       const columnValues: BaseField[] = [];
@@ -35,7 +35,7 @@ class CpuMerkleOps<H extends HashLike> implements MerkleOps<H> {
         // The original Rust code: `layer_columns.iter().map(|c| c.at(node_index))`
         // `layer_columns` are those where `column.len().ilog2() == log_size`.
         // So, all columns in `layer_columns` have length `layerSize`.
-        columnValues.push(col[i]);
+        columnValues.push(col[i]!);
       }
       newLayer.push(this.hasher.hashNode(childrenHashes, columnValues));
     }

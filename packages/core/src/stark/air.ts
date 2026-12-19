@@ -1,0 +1,148 @@
+import { P, addM31, subM31, mulM31 } from '../fields/m31';
+import { check, plus, minus, times, type Q } from './math';
+
+type Op = 'input' | 'const' | 'add' | 'sub' | 'mul';
+type Instruction = [Op, number, number];
+
+/** Algebraic expressions are recorded once, then evaluated over M31 and QM31. */
+export class Expr {
+  constructor(
+    private readonly ops: Instruction[],
+    readonly id: number,
+    readonly degree: number,
+  ) {}
+  clone() {
+    return this;
+  }
+  private binary(op: 'add' | 'sub' | 'mul', rhs: Expr): Expr {
+    check(this.ops === rhs.ops, 'unrelated AIR expressions');
+    const degree = op === 'mul' ? this.degree + rhs.degree : Math.max(this.degree, rhs.degree);
+    return new Expr(this.ops, this.ops.push([op, this.id, rhs.id]) - 1, degree);
+  }
+  add(rhs: Expr) {
+    return this.binary('add', rhs);
+  }
+  sub(rhs: Expr) {
+    return this.binary('sub', rhs);
+  }
+  mul(rhs: Expr) {
+    return this.binary('mul', rhs);
+  }
+  square() {
+    return this.mul(this);
+  }
+}
+
+export interface Row {
+  /** Consume a new column, at the current row. */
+  nextTraceMask(): Expr;
+  /** Consume a new column, sampled at these cyclic trace offsets. */
+  nextMask(offsets: readonly number[]): Expr[];
+  /** A public column, in first-use order. Repeated IDs reuse the same column. */
+  preprocessed(id: string): Expr;
+  constant(value: number): Expr;
+  addConstraint(value: Expr): void;
+}
+export interface Air {
+  logSize(): number;
+  maxConstraintLogDegreeBound(): number;
+  evaluate(row: Row): unknown;
+}
+
+export function compile(air: Air) {
+  const log = air.logSize(),
+    comp = air.maxConstraintLogDegreeBound();
+  check(
+    Number.isInteger(log) && log >= 2 && log < 30 && Number.isInteger(comp) && comp > log && comp <= 30,
+    'invalid AIR size',
+  );
+  const offsets: number[][] = [],
+    ops: Instruction[] = [],
+    constraints: number[] = [];
+  const fixedIds: string[] = [];
+  const row: Row = {
+    preprocessed(id) {
+      let i = fixedIds.indexOf(id);
+      if (i === -1) i = fixedIds.push(id) - 1;
+      return new Expr(ops, ops.push(['input', -1 - i, 0]) - 1, 1);
+    },
+    nextTraceMask() {
+      return this.nextMask([0])[0]!;
+    },
+    nextMask(mask) {
+      check(mask.length > 0, 'empty mask');
+      const column = offsets.length;
+      offsets.push(
+        mask.map((m) => {
+          check(Number.isSafeInteger(m), 'invalid offset');
+          return ((m % 2 ** log) + 2 ** log) % 2 ** log;
+        }),
+      );
+      return mask.map((_, j) => new Expr(ops, ops.push(['input', column, j]) - 1, 1));
+    },
+    constant(n) {
+      check(Number.isInteger(n) && n >= 0 && n < P, 'noncanonical constant');
+      return new Expr(ops, ops.push(['const', n, 0]) - 1, 0);
+    },
+    addConstraint(expr) {
+      check(expr.degree <= 2 ** (comp - log), 'constraint exceeds declared degree');
+      constraints.push(expr.id);
+    },
+  };
+  air.evaluate(row);
+  check(constraints.length && offsets.length, 'empty AIR');
+  const fixed = fixedIds.length;
+  if (fixed) {
+    offsets.unshift(...fixedIds.map(() => [0]));
+    for (const op of ops) if (op[0] === 'input') op[1] = op[1] < 0 ? -op[1] - 1 : op[1] + fixed;
+  }
+  const regs = new Uint32Array(ops.length);
+  function base(get: (col: number, mask: number) => number) {
+    for (let i = 0; i < ops.length; i++) {
+      const [op, a, b] = ops[i]!;
+      switch (op) {
+        case 'input':
+          regs[i] = get(a, b);
+          break;
+        case 'const':
+          regs[i] = a;
+          break;
+        case 'add':
+          regs[i] = addM31(regs[a]!, regs[b]!);
+          break;
+        case 'sub':
+          regs[i] = subM31(regs[a]!, regs[b]!);
+          break;
+        case 'mul':
+          regs[i] = mulM31(regs[a]!, regs[b]!);
+          break;
+      }
+    }
+    return regs;
+  }
+  function secure(samples: Q[][]) {
+    const values: Q[] = [];
+    for (const [op, a, b] of ops) {
+      switch (op) {
+        case 'input':
+          values.push(samples[a]![b]!);
+          break;
+        case 'const':
+          values.push([a, 0, 0, 0]);
+          break;
+        case 'add':
+          values.push(plus(values[a]!, values[b]!));
+          break;
+        case 'sub':
+          values.push(minus(values[a]!, values[b]!));
+          break;
+        case 'mul':
+          values.push(times(values[a]!, values[b]!));
+          break;
+      }
+    }
+    return constraints.map((i) => values[i]!);
+  }
+  return { log, comp, fixed, offsets, constraints, base, secure };
+}
+export type Program = ReturnType<typeof compile>;

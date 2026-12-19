@@ -17,3 +17,7 @@ export * from "./backend/cpu/lookups";
 // Export new constraint framework and examples
 export * from './constraint_framework';
 export * from './examples/fibonacci';
+
+export { CanonicCoset, CircleDomain } from './poly/circle';
+export { prove, verify, verifyOrThrow, traceCommitment } from './stark';
+export type { Air, Row, Expr, Options as StarkOptions } from './stark';

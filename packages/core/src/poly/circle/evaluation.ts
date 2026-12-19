@@ -1,7 +1,9 @@
 // Core circle polynomial structures.
 import type { CircleDomain } from "./domain";
-import type { CirclePoly } from "./poly";
+import { Domain, check } from "../../stark/math";
+import { CirclePoly } from "./poly";
 import type { PolyOps } from "./ops";
+export type { ColumnOps } from "../../backend";
 import type { ColumnOps, Column } from "../../backend";
 import { TwiddleTree } from "../twiddles";
 import { M31 } from "../../fields"; // Import M31 type
@@ -144,11 +146,7 @@ export class CircleEvaluation<B extends ColumnOps<F>, F, EvalOrder = NaturalOrde
       return BClass.interpolate(this, twiddles);
     }
     
-    // Fallback behavior
-    return { 
-      coeffs: this.values, 
-      logSize: () => Math.log2(this.values.length) 
-    };
+    return this.interpolateCanonical();
   }
 
   interpolateWithTwiddles(this: CircleEvaluation<any, any, BitReversedOrder>, twiddles: any): any {
@@ -158,11 +156,17 @@ export class CircleEvaluation<B extends ColumnOps<F>, F, EvalOrder = NaturalOrde
       return BClass.interpolate(this, twiddles);
     }
     
-    // Fallback behavior
-    return { 
-      coeffs: this.values, 
-      logSize: () => Math.log2(this.values.length) 
-    };
+    return this.interpolateCanonical();
+  }
+
+  private interpolateCanonical() {
+    check(this.domain.isCanonic(), "expected a canonical circle domain");
+    const values = Uint32Array.from(this.values, value => {
+      check(value instanceof M31, "expected M31 evaluations");
+      return value.value;
+    });
+    const coeffs = new Domain(this.domain.logSize()).transform(values, true);
+    return new CirclePoly<B>(Array.from(coeffs, M31.from_u32_unchecked));
   }
 
   toCpu(this: CircleEvaluation<any, F, EvalOrder>): CircleEvaluation<any, F, EvalOrder> {

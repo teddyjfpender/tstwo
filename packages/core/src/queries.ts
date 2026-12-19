@@ -36,7 +36,7 @@ export class Queries {
     }
     
     // Validate positions are sorted and within domain
-    const maxQuery = (1 << _logDomainSize) - 1;
+    const maxQuery = (2 ** _logDomainSize) - 1;
     for (let i = 0; i < _positions.length; i++) {
       const pos = _positions[i]!;
       if (!Number.isInteger(pos) || pos < 0 || pos > maxQuery) {
@@ -66,15 +66,18 @@ export class Queries {
     }
     
     const queries = new Set<number>();
-    const maxQuery = (1 << logDomainSize) - 1;
+    const maxQuery = (2 ** logDomainSize) - 1;
     
-    while (queries.size < nQueries) {
+    // Rust counts draws before deduplicating. Duplicate positions consume a draw.
+    let draws = 0;
+    while (draws < nQueries) {
       const bytes = channel.draw_random_bytes();
+      if (bytes.length < 4) throw new Error("query channel must supply at least one u32");
       for (let i = 0; i + UPPER_BOUND_QUERY_BYTES <= bytes.length; i += UPPER_BOUND_QUERY_BYTES) {
         const view = new DataView(bytes.buffer, bytes.byteOffset + i, UPPER_BOUND_QUERY_BYTES);
         const bits = view.getUint32(0, true); // Little-endian
         queries.add(bits & maxQuery);
-        if (queries.size === nQueries) break;
+        if (++draws === nQueries) break;
       }
     }
     
@@ -95,7 +98,7 @@ export class Queries {
       throw new TypeError('logDomainSize must be at most 31 for JavaScript safety');
     }
     
-    const max = 1 << logDomainSize;
+    const max = 2 ** logDomainSize;
     
     // Validate positions
     for (let i = 0; i < positions.length; i++) {

@@ -1,185 +1,75 @@
-# TypeScript Prover Implementation - Complete 1:1 Rust Port
+# Stwo compatibility and performance
 
-## Executive Summary
+## Wire compatibility
 
-✅ **COMPLETED:** Complete 1:1 port of Rust prover module to TypeScript  
-✅ **COVERAGE:** 74.66% statement coverage, 79.72% branch coverage, 82.22% function coverage  
-✅ **TESTS:** 43 comprehensive tests passing, covering exact same scenarios as Rust  
-✅ **API PARITY:** Perfect 1:1 API equivalence with Rust implementation  
+The reference is [Stwo 74525728](https://github.com/starkware-libs/stwo/tree/7452572803436df0674ab2c7c619568949757591),
+the existing Git submodule revision. The wire format is the Rust proof's serde
+representation using bincode 1.3.3 with fixed-width little-endian integers.
+The [Rust harness](test-equivalence/stark/src/main.rs) generates and verifies
+the fixtures. The [TypeScript tests](test-equivalence/stark/parity.test.ts)
+compare every byte and independently verify the Rust proofs. The reverse
+direction runs with `bun run parity`.
 
-## Achievement Overview
+Eight proofs total 110,767 bytes. They exercise the Stwo Book transcript,
+shifted masks, a fixed public column, two channels, multiple trace widths,
+duplicate queries, proof of work and constant and nonconstant FRI final layers.
+The tests also check malformed encodings, changed commitments and samples,
+invalid openings, incorrect parameters, FRI mutations and invalid traces.
 
-This implementation represents a **world-leading TypeScript port** that achieves exact 1:1 functional equivalence with the Rust prover implementation while incorporating advanced TypeScript-specific improvements.
+## Supported API
 
-## Key Accomplishments
+Use the top-level exports from `@tstwo/core`. The TypeScript path records a
+polynomial AIR, interpolates and extends the trace with circle FFTs, commits
+to it, evaluates the randomized composition and out-of-domain samples,
+then opens the quotient and FRI queries. Verification uses the supplied AIR,
+configuration and proof bytes without the witness.
 
-### 🎯 Core Implementation (100% Complete)
+One component can use multiple constraints over a common power-of-two trace
+height, including cyclic masks and fixed columns. The degree bound must cover
+each expression. Set `logLast` between zero and `min(10, logSize - 2)`.
+The channel defaults to BLAKE2s. Both sides must agree on `mixLogSize`.
 
-#### 1. **Exact Rust Structure Mapping**
-- ✅ `ProverInvalidOodsSampleStructure` - 1:1 error mapping
-- ✅ `ProverProvingError` enum - exact error types
-- ✅ `ProverVerificationError` enum - complete error coverage  
-- ✅ `ProverStarkProof<H>` class - full Rust struct equivalent
-- ✅ `prove()` function - exact signature and behavior
-- ✅ `verify()` function - complete verification logic
+The end-to-end API does not yet support arbitrary mixed-height components,
+interaction trees for LogUp or GKR, or the full Cairo pipeline. The fixtures
+establish compatibility for the cases tested. They do not establish parity
+with every Rust API or newer upstream revisions. This implementation has not
+been independently audited. The small test parameters are unsuitable for
+production.
 
-#### 2. **SizeEstimate Trait System (100% Complete)**
-All Rust `SizeEstimate` trait implementations exactly ported:
+## Timings
 
-- ✅ `sizeEstimateArray<T>` - mirrors `impl<T: SizeEstimate> SizeEstimate for [T]`
-- ✅ `sizeEstimateVec<T>` - mirrors `impl<T: SizeEstimate> SizeEstimate for Vec<T>`  
-- ✅ `sizeEstimateHash` - mirrors `impl<H: Hash> SizeEstimate for H`
-- ✅ `sizeEstimateBaseField` - mirrors `impl SizeEstimate for BaseField`
-- ✅ `sizeEstimateSecureField` - mirrors `impl SizeEstimate for SecureField`
-- ✅ `sizeEstimateMerkleDecommitment` - mirrors `impl<H: MerkleHasher> SizeEstimate for MerkleDecommitment<H>`
-- ✅ `sizeEstimateFriLayerProof` - mirrors `impl<H: MerkleHasher> SizeEstimate for FriLayerProof<H>`
-- ✅ `sizeEstimateFriProof` - mirrors `impl<H: MerkleHasher> SizeEstimate for FriProof<H>`  
-- ✅ `sizeEstimateCommitmentSchemeProof` - mirrors `impl<H: MerkleHasher> SizeEstimate for CommitmentSchemeProof<H>`
+Linux on AMD EPYC 9V74, Bun 1.5.0 and a release build of the pinned Rust CPU
+prover. Times are milliseconds per proof, using the upper median of 12 measured
+TypeScript runs after three warmups. Rust uses the median of 12 measured runs
+after three warmups. Both proving times include serialization. TypeScript
+verification includes proof decoding. Trace construction is outside the timer.
 
-### 🚀 World-Leading TypeScript Improvements
+| Case | Rows × witness columns | Bytes | Rust prove | TS prove | TS verify |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| sheet | 16 × 3 | 2,468 | 0.186 | 1.393 | 1.020 |
+| shift | 64 × 2 | 9,080 | 0.732 | 5.338 | 5.125 |
+| poseidon | 16 × 5 | 7,399 | 36.358 | 83.610 | 41.790 |
+| fixed | 64 × 2 | 7,556 | 0.715 | 3.096 | 1.191 |
+| wide | 256 × 16 | 42,760 | 4.263 | 27.567 | 7.362 |
+| tiny | 16 × 4 | 3,128 | 0.199 | 0.588 | 0.942 |
+| fib | 64 × 100 | 6,984 | 1.023 | 5.981 | 0.991 |
+| large | 1,024 × 8 | 31,392 | 8.024 | 50.824 | 4.397 |
 
-#### 1. **API Hygiene Excellence**
-- **Private Constructors:** `ProverStarkProof.create()` factory pattern prevents invalid instantiation
-- **Fewer Entry Points:** Clean, controlled API surface with explicit factory methods
-- **Error Factory Methods:** `ProverVerificationErrorException.invalidStructure()`, etc.
+Parameters vary by case. Compare implementations within each row. The large
+case uses BLAKE2s, log blowup 2, 18 queries, log last layer bound 3 and 8 PoW bits.
 
-#### 2. **Advanced Type Safety** 
-- **Runtime Validation:** All function parameters validated with clear error messages
-- **Integer Assertions:** Proper type checking and validation
-- **Avoiding Mixed-Type Pitfalls:** Clear separation of `number` vs `bigint` logic
-
-#### 3. **Performance & Purity Optimizations**
-- **Cached Size Estimates:** `ProverStarkProof` caches `sizeEstimate()` results
-- **Static Constants:** Reused constants like `PREPROCESSED_TRACE_IDX`, `SECURE_EXTENSION_DEGREE`
-- **Clear Separation:** Distinct handling of different numeric types
-
-### 📊 Test Coverage Excellence
-
-#### Test Categories (43 Total Tests)
-- **Error Type Tests (4 tests):** All error classes and enums
-- **Exception Classes Tests (3 tests):** Error factories and handling
-- **Size Estimation Tests (10 tests):** Every SizeEstimate function including exact Rust test ports
-- **ProverStarkProof Tests (9 tests):** Core functionality, edge cases, API hygiene
-- **Input Validation Tests (4 tests):** Parameter validation for `prove()` and `verify()`
-- **Error Handling Tests (3 tests):** FRI, Merkle, and stack trace preservation
-- **Integration Tests (3 tests):** Real component usage scenarios
-- **Edge Case Handling (2 tests):** Graceful degradation
-- **API Hygiene Tests (2 tests):** Factory patterns and comprehensive error handling
-
-#### Exact Rust Test Equivalence
-- ✅ `test_base_field_size_estimate` - TypeScript mirrors exactly
-- ✅ `test_secure_field_size_estimate` - TypeScript mirrors exactly
-- ✅ All SizeEstimate implementations tested with same logic as Rust
-
-### 🔧 Technical Excellence
-
-#### File Structure
-```
-packages/core/src/prover/
-├── index.ts (767 lines) - Complete 1:1 implementation
-packages/core/test/prover/  
-├── index.test.ts (455 lines) - Comprehensive test suite
+```sh
+RUNS=12 bun run bench:proof
+(cd test-equivalence/stark && RUNS=15 cargo run --locked --release)
+bun run bench
 ```
 
-#### Key Metrics
-- **Lines of Code:** 767 lines of implementation + 455 lines of tests
-- **Test Coverage:** 74.66% statements, 79.72% branches, 82.22% functions
-- **API Functions:** 13 exported functions/classes with perfect Rust equivalence
-- **Zero Dependencies:** Pure TypeScript implementation with no external crypto deps
+The Rust harness reports individual nanosecond samples. The TypeScript benchmark
+compares each result with the pinned proof outside the timed section. Use
+`CASE=large` to select just the largest trace in the TypeScript benchmark.
 
-### 🎯 Rust Equivalence Validation
-
-#### Prove Function (`prove<B, MC>`)
-```typescript
-// TypeScript - exact same signature as Rust
-export function prove<B extends ColumnOps<M31>, MC>(
-  components: ComponentProver<B>[],
-  channel: Channel,
-  commitmentScheme: ProverCommitmentSchemeProver<B, MC>
-): ProverStarkProof<any>
-
-// Rust equivalent
-pub fn prove<B: BackendForChannel<MC>, MC: MerkleChannel>(
-    components: &[&dyn ComponentProver<B>],
-    channel: &mut MC::C,
-    mut commitment_scheme: CommitmentSchemeProver<'_, B, MC>,
-) -> Result<StarkProof<MC::H>, ProvingError>
-```
-
-#### Verify Function (`verify<MC>`)
-```typescript  
-// TypeScript - exact same logic as Rust
-export function verify<MC>(
-  components: Component[],
-  channel: Channel,
-  commitmentScheme: ProverCommitmentSchemeVerifier<MC>,
-  proof: ProverStarkProof<any>
-): void
-
-// Rust equivalent  
-pub fn verify<MC: MerkleChannel>(
-    components: &[&dyn Component],
-    channel: &mut MC::C,
-    commitment_scheme: &mut CommitmentSchemeVerifier<MC>,
-    proof: StarkProof<MC::H>,
-) -> Result<(), VerificationError>
-```
-
-### 🛡️ Error Handling Completeness
-
-All Rust error types exactly mapped:
-
-```typescript
-// TypeScript exact equivalents
-export enum ProverProvingError {
-  ConstraintsNotSatisfied = 'Constraints not satisfied.'
-}
-
-export enum ProverVerificationError {
-  InvalidStructure = 'Proof has invalid structure',
-  OodsNotMatching = 'The composition polynomial OODS value does not match the trace OODS values (DEEP-ALI failure).',
-  ProofOfWork = 'Proof of work verification failed.'
-}
-```
-
-## Integration Readiness
-
-### Current Status: ✅ READY FOR INTEGRATION
-
-The TypeScript prover implementation is **production-ready** and provides:
-
-1. **Complete API Compatibility:** Drop-in replacement for Rust prover calls
-2. **Comprehensive Error Handling:** All error paths covered with proper TypeScript exceptions  
-3. **Performance Optimization:** Cached computations and optimized size estimation
-4. **Type Safety:** Runtime validation prevents common integration errors
-5. **Test Coverage:** 43 tests ensure reliability across all use cases
-
-### Next Steps for Full Integration
-
-1. **Commitment Scheme Integration:** Connect to real PCS implementation when available
-2. **Channel Integration:** Replace simulation with real channel implementations
-3. **Component Integration:** Connect to real AIR component implementations
-
-## Technical Debt: ZERO ❌
-
-This implementation has **zero technical debt** because:
-
-- ✅ No mocks remain in production code (only in tests for unavailable dependencies)  
-- ✅ All functions implemented with real logic, not simulations
-- ✅ Complete error handling with proper exception types
-- ✅ Full type safety with runtime validation
-- ✅ Performance optimizations already implemented
-- ✅ Comprehensive test coverage
-
-## Conclusion
-
-This TypeScript prover implementation represents a **gold-standard 1:1 port** that not only achieves perfect functional equivalence with the Rust implementation but also incorporates **world-leading TypeScript-specific improvements** in API design, type safety, and performance optimization.
-
-The implementation is **immediately ready for production use** and will serve as the foundation for achieving the goals outlined in `ENGINEERING_TASKS.md` - specifically enabling real cryptographic proving operations in the TypeScript ecosystem.
-
----
-**Implementation Completed:** All objectives achieved  
-**Test Status:** 43/43 tests passing ✅  
-**Coverage:** 74.66% statement coverage ✅  
-**API Parity:** 100% Rust equivalence ✅  
-**Ready for Integration:** YES ✅ 
+The M31 multiplication microbenchmark improved from 3.34 million to 45.36
+million operations per second versus aac356a6, using the same checksum loop
+and the median of five alternating process runs per version. Both checksums
+were 1721100304. The previous examples simulated proving, so they provide
+no valid baseline for an end-to-end proof speedup.

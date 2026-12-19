@@ -121,14 +121,14 @@ import type { ColumnOps } from "../backend";
 import type { CpuBackend } from "../backend/cpu";
 
 /** Column-major representation of secure field coordinates. */
-export class SecureColumnByCoords<B extends ColumnOps<M31>> {
+export class SecureColumnByCoords<B extends ColumnOps<M31> = CpuBackend> {
   columns: M31[][];
 
   constructor(columns: M31[][]) {
     if (columns.length !== SECURE_EXTENSION_DEGREE) {
       throw new Error(`expected ${SECURE_EXTENSION_DEGREE} coordinate columns`);
     }
-    const len = columns[0].length;
+    const len = columns[0]!.length;
     if (!columns.every((c) => c.length === len)) {
       throw new Error("coordinate column length mismatch");
     }
@@ -148,7 +148,7 @@ export class SecureColumnByCoords<B extends ColumnOps<M31>> {
   }
 
   len(): number {
-    return this.columns[0].length;
+    return this.columns[0]!.length;
   }
 
   is_empty(): boolean {
@@ -181,7 +181,7 @@ export class SecureColumnByCoords<B extends ColumnOps<M31>> {
     }
     const vals = value.toM31Array();
     for (let i = 0; i < SECURE_EXTENSION_DEGREE; i++) {
-      this.columns[i][index] = vals[i];
+      this.columns[i]![index] = vals[i]!;
     }
   }
 

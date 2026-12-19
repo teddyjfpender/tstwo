@@ -4,17 +4,16 @@ import { CirclePoly } from "./poly";
 import type { PolyOps } from "./ops";
 import type { ColumnOps } from "../../backend";
 import { TwiddleTree } from "../twiddles";
-import type { SecureField } from "../../fields/qm31";
+import { QM31 } from "../../fields/qm31";
+import { SecureColumnByCoords } from "../../fields/secure_columns";
 
-export const SECURE_EXTENSION_DEGREE = 4; // placeholder constant
+export const SECURE_EXTENSION_DEGREE = 4;
 
 export class SecureCirclePoly<B extends ColumnOps<any>> {
   constructor(public polys: [CirclePoly<B>, CirclePoly<B>, CirclePoly<B>, CirclePoly<B>]) {}
 
   evalAtPoint(point: any): any {
-    // Combine coordinate evaluations - for now just return the first coordinate
-    // In a full implementation, this would combine all 4 coordinates into a SecureField
-    return this.polys[0].evalAtPoint(point);
+    return QM31.from_partial_evals(this.evalColumnsAtPoint(point) as [QM31, QM31, QM31, QM31]);
   }
 
   evalColumnsAtPoint(point: any): any[] {
@@ -29,13 +28,7 @@ export class SecureCirclePoly<B extends ColumnOps<any>> {
     const evaluations = this.polys.map((p) => p.evaluateWithTwiddles(domain, twiddles));
     const columns = evaluations.map(evaluation => evaluation.values);
     
-    // Create a mock SecureColumnByCoords-like object
-    const values = {
-      len: () => domain.size(),
-      columns: columns
-    };
-    
-    return new SecureEvaluation(domain, values);
+    return new SecureEvaluation(domain, new SecureColumnByCoords<B>(columns));
   }
 
   intoCoordinatePolys(): [CirclePoly<B>, CirclePoly<B>, CirclePoly<B>, CirclePoly<B>] {
