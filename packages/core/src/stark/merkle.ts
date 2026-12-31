@@ -37,6 +37,38 @@ export class Tree {
       levels,
     });
   }
+  // Dense BLAKE2s trees can discard the lowest levels when their rows
+  // are immutable and cheap to reread. Each worker fills disjoint roots.
+  static fillFrontier(log: number, keep: number, rows: Rows, roots: Uint8Array,
+    start = 0, end = 2 ** keep) {
+    check(keep >= 0 && keep <= log && roots.length === 32 * 2 ** keep, 'bad frontier');
+    const batch = 2 ** Math.max(0, 19 - (log - keep));
+    for (let i = start; i < end; i += batch) {
+      let children: Uint8Array | undefined;
+      for (let l = log; l >= keep; l--) {
+        const stride = 2 ** (l - keep), read = rows.get(l);
+        children = hashLevel(Math.min(batch, end - i) * stride, children,
+          read ? j => read(i * stride + j) : undefined);
+      }
+      roots.set(children!, i * 32);
+    }
+  }
+  static fromFrontier(log: number, keep: number, rows: Rows, roots: Uint8Array): Tree {
+    check(roots.length === 32 * 2 ** keep && keep <= log, 'bad frontier');
+    const levels: Uint8Array[] = [];
+    levels[keep] = roots;
+    for (let l = keep - 1; l >= 0; l--)
+      levels[l] = hashLevel(2 ** l, levels[l + 1], rows.get(l));
+    return Object.assign(Tree.fromLevels(levels), { log, source: rows });
+  }
+  private source?: Rows;
+  private digest(l: number, i: number): Hash {
+    const level = this.levels[l];
+    if (level) return level.length === 32 ? level : level.slice(32 * i, 32 * i + 32);
+    const left = l < this.log ? this.digest(l + 1, i * 2) : undefined;
+    const right = l < this.log ? this.digest(l + 1, i * 2 + 1) : undefined;
+    return node(left, right, this.source!.get(l)?.(i));
+  }
   readonly root: Hash;
   constructor(
     readonly log: number,
@@ -63,11 +95,7 @@ export class Tree {
   }
   open(positions: Positions): Hash[] {
     const witness: Hash[] = [];
-    walk(this.log, positions, (l, i) =>
-      witness.push(
-        this.levels[l]!.length === 32 ? this.levels[l]! : this.levels[l]!.slice(32 * i, 32 * i + 32),
-      ),
-    );
+    walk(this.log, positions, (l, i) => witness.push(this.digest(l, i)));
     return witness;
   }
 }

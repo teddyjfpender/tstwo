@@ -63,6 +63,14 @@ export function reader(cols: Uint32Array[]) {
     return r;
   };
 }
+// Retain 64 MiB of digest levels instead of the full 2 GiB public tree.
+export const keep = 20;
+export function publicRows(ext: Uint32Array[], pedersen = false) {
+  const info = publicColumns(pedersen, []), rows: Rows = new Map();
+  for (const l of new Set(info.map(v => v.log)))
+    rows.set(l + 1, reader(ext.filter((_, i) => info[i]!.log === l)));
+  return rows;
+}
 export type PointColumns = { raw: Uint32Array[]; polys: Uint32Array[]; ext: Uint32Array[] };
 export interface Preparation {
   pointColumns?: PointColumns;
@@ -105,10 +113,10 @@ export function preprocess({
     polys.push(save('p' + i, a));
     ext.push(save('x' + i, e!.transform(a, false)));
   }
-  const rows: Rows = new Map();
-  for (const l of new Set(info.map((v) => v.log)))
-    rows.set(l + 1, reader(ext.filter((_, i) => info[i]!.log === l)));
-  const tree = new Tree(25, rows, 'blake2s', 25, (l, v) => store('t' + l, v));
+  const rows = publicRows(ext, pedersen);
+  const roots = new Uint8Array(32 * 2 ** keep);
+  Tree.fillFrontier(25, keep, rows, roots);
+  const tree = Tree.fromFrontier(25, keep, rows, roots);
   return { tree, polys, ext, pedersen, points };
 }
 export type Preprocessing = ReturnType<typeof preprocess>;

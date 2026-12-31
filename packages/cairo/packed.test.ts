@@ -126,3 +126,20 @@ test.skipIf(!usingKernels())('packed low basis evaluation handles maximum M31 pr
     expect(run(poly)).toEqual(sample(poly, low));
   }
 });
+
+test('bounded public tree reproduces every dense opening across partition boundaries', async () => {
+  const { Tree } = await import('../core/src/stark/merkle');
+  const rows = new Map<number, (i: number) => number[]>([
+    [9, i => [i]], [8, i => [i, 1, 2, 3]], [5, i => [i]], [2, i => [2*i]],
+  ]);
+  const full = new Tree(9, rows);
+  const queries = new Map([[9, [0,1,17,31,112,256,511]], [6, [1,4,7,24]], [3,[0,5]]]);
+  for (const keep of [0, 1, 4, 6, 9]) {
+    const n = 2 ** keep, roots = new Uint8Array(n * 32);
+    for (let i = 0; i < n; i += 3) Tree.fillFrontier(9, keep, rows, roots, i, Math.min(i+3, n));
+    const small = Tree.fromFrontier(9, keep, rows, roots);
+    expect(small.root).toEqual(full.root);
+    expect(small.open(queries)).toEqual(full.open(queries));
+    expect(small.levels.length).toBe(keep + 1);
+  }
+});
