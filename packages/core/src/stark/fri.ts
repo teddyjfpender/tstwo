@@ -1,3 +1,4 @@
+import { commitTree, run, type Plan } from './plan';
 import { fastGrind, fastFold } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { Poseidon252MerkleChannel } from '../vcs/poseidon252_merkle';
@@ -111,12 +112,12 @@ function read(v: FriColumn, i: number): Q {
   return [v[4 * i]!, v[4 * i + 1]!, v[4 * i + 2]!, v[4 * i + 3]!];
 }
 type FullLayer = { tree: Tree; columns: ReadonlyMap<number, FriColumn> };
-function commit(
+function* commit(
   ch: Transcript,
   log: number,
   columns: ReadonlyMap<number, FriColumn>,
   store?: LayerStore,
-): FullLayer {
+): Plan<FullLayer> {
   const rows: Rows = new Map();
   let dense = -1;
   for (const [l, v] of columns) {
@@ -129,7 +130,7 @@ function commit(
       });
     } else rows.set(l, (i) => read(v, i));
   }
-  const tree = new Tree(
+  const tree = yield* commitTree(
     log,
     rows,
     ch instanceof Poseidon252Channel ? 'poseidon252' : 'blake2s',
@@ -154,7 +155,10 @@ function open({ tree, columns }: FullLayer, qs: number[]): Layer {
 // The first tree commits to one circle quotient per distinct degree.
 // Each smaller column joins the line accumulator at its own folded size.
 export type LayerStore = (log: number, data: Uint8Array) => Uint8Array;
-export function commitFri(
+export function commitFri(...args: Parameters<typeof commitFriPlan>) {
+  return run(commitFriPlan(...args));
+}
+export function* commitFriPlan(
   ch: Transcript,
   c: Config,
   columns: ReadonlyMap<number, FriColumn>,
@@ -162,10 +166,10 @@ export function commitFri(
   store?: LayerStore,
 ) {
   const max = Math.max(...columns.keys());
-  const trees = [commit(ch, max, columns, store)];
+  const trees = [yield* commit(ch, max, columns, store)];
   let line: FriColumn = [];
   for (let l = max; l > c.logBlowup + c.logLast; l--) {
-    if (l < max) trees.push(commit(ch, l, new Map([[l, line]]), store));
+    if (l < max) trees.push(yield* commit(ch, l, new Map([[l, line]]), store));
     const alpha = draw(ch),
       alpha2 = times(alpha, alpha),
       circle = columns.get(l);
@@ -221,14 +225,17 @@ export function commitFri(
   return { trees, last, max };
 }
 
-export function proveFri(
+export function proveFri(...args: Parameters<typeof proveFriPlan>) {
+  return run(proveFriPlan(...args));
+}
+export function* proveFriPlan(
   ch: Transcript,
   c: Config,
   columns: ReadonlyMap<number, FriColumn>,
   domain: (l: number) => Pick<Domain, 'backward'>,
   store?: LayerStore,
 ) {
-  const { trees, last, max } = commitFri(ch, c, columns, domain, store);
+  const { trees, last, max } = yield* commitFriPlan(ch, c, columns, domain, store);
   const nonce = grind(ch, c.powBits);
   const qs = queries(ch, c, max, nonce);
   return { layers: openFri(trees, qs), last, nonce, qs };

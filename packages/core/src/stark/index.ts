@@ -1,3 +1,4 @@
+import { commitTree, run, type Plan, type Extended } from './plan';
 import {
   type PublicTerm,
   batches,
@@ -16,7 +17,7 @@ import { P, mulM31, addM31 } from '../fields/m31';
 import { Blake2sChannel } from '../channel/blake2';
 import { type Air, type Program, compile } from './air';
 import { type Proof, type Config, encode, decode } from './codec';
-import { type FriColumn, type LayerStore, type Transcript, draw, mix, proveFri, verifyFri } from './fri';
+import { type FriColumn, type LayerStore, type Transcript, draw, mix, proveFriPlan, verifyFri } from './fri';
 import {
   type Q,
   type Point,
@@ -333,14 +334,17 @@ function rowsBySize(cols: Col[], values: Uint32Array[], blowup: number) {
 }
 
 /** Columns follow component order. Shared public IDs occur once in first-use order. */
-export function proveBatch(
+export function proveBatch(...args: Parameters<typeof batchPlan>) {
+  return run(batchPlan(...args));
+}
+export function* batchPlan(
   airs: readonly Air[],
   trace: readonly Uint32Array[],
   c: Options,
   preprocessed: readonly Uint32Array[] = [],
-): BatchProof {
+): Plan<BatchProof> {
   const layout = setup(airs, c);
-  const proof = proveLayout(layout, trace, preprocessed, {
+  const proof = yield* layoutPlan(layout, trace, preprocessed, {
     draw: () => drawRelations(layout.ch, layout.programs),
     bind: (el, sums) => bindClaims(layout.ch, el, sums, c.publicLookups ?? []),
   });
@@ -349,7 +353,10 @@ export function proveBatch(
 
 // The Cairo transcript mixes a statement and interaction PoW around
 // the trace commitment, and fixes the order of the public columns.
-export function proveLayout(
+export function proveLayout(...args: Parameters<typeof layoutPlan>) {
+  return run(layoutPlan(...args));
+}
+export function* layoutPlan(
   layout: Layout,
   trace: readonly Uint32Array[],
   preprocessed: readonly Uint32Array[],
@@ -371,26 +378,33 @@ export function proveLayout(
     extended: Uint32Array[][] = [],
     commitments: (Tree | undefined)[] = [],
     roots: Hash[] = [];
-  function commit(values: readonly Uint32Array[], isPoly = false) {
+  function* commit(values: readonly Uint32Array[], isPoly = false): Plan<void> {
     const t = roots.length,
       cols = trees[t]!;
     check(cols.length === values.length, 'trace width mismatch');
-    const coefficients = values.map((v, i) => {
+    const coefficients: Uint32Array[] = [], evals: Uint32Array[] = [];
+    for (let i = 0; i < values.length;) {
       const l = cols[i]!.log;
-      if (isPoly) return v;
-      validate(v, l);
-      return get(l).transform(v, true);
-    });
-    const evals = coefficients.map((v, i) => {
-      if (protocol.store && v.length >= 2 ** 23) protocol.progress?.('extend ' + t + '/' + i);
-      return get(cols[i]!.log + c.logBlowup).transform(v, false);
-    });
+      let j = i;
+      while (j < values.length && cols[j]!.log === l) {
+        if (!isPoly) validate(values[j]!, l);
+        j++;
+      }
+      const part = (yield {
+        columns: values.slice(i, j), from: isPoly ? undefined : get(l), to: get(l + c.logBlowup),
+      }) as Extended;
+      for (let k = 0; k < j - i; k++) {
+        coefficients.push(part.coefficients[k]!);
+        evals.push(part.evals[k]!);
+      }
+      i = j;
+    }
     polys.push(coefficients);
     extended.push(evals);
     if (protocol.store) protocol.progress?.('extended ' + t);
     const rows = rowsBySize(cols, evals, c.logBlowup);
     const tree = cols.length
-      ? new Tree(Math.max(...rows.keys()), rows, c.hash, Math.max(...rows.keys()), protocol.store)
+      ? yield* commitTree(Math.max(...rows.keys()), rows, c.hash, Math.max(...rows.keys()), protocol.store)
       : undefined;
     commitments.push(tree);
     const digest = tree?.root ?? emptyRoot(c.hash);
@@ -405,8 +419,8 @@ export function proveLayout(
     extended.push(ext);
     commitments.push(tree);
     roots.push(tree.root);
-  } else commit(preprocessed);
-  commit(trace);
+  } else yield* commit(preprocessed);
+  yield* commit(trace);
   const el = protocol.draw();
   const claimedSums: Q[] = [];
   if (hasLookup) {
@@ -422,12 +436,12 @@ export function proveLayout(
         claimedSums.push(generated.claim);
       }
     protocol.bind(el, claimedSums);
-    commit(cols);
+    yield* commit(cols);
     cols.length = 0;
   }
   protocol.progress?.('interaction');
   const alpha = draw(ch);
-  commit(
+  yield* commit(
     composition(
       layout,
       el,
@@ -525,7 +539,7 @@ export function proveLayout(
     last: final,
     nonce,
     qs,
-  } = proveFri(ch, c, columns, (l) => foldTables.get(l) ?? get(l), protocol.store);
+  } = yield* proveFriPlan(ch, c, columns, (l) => foldTables.get(l) ?? get(l), protocol.store);
   const pos = positions(layout, qs);
   const values = trees.map((t, i) => {
     const out: number[] = [];

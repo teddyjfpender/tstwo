@@ -15,7 +15,7 @@ test('Hades constants, permutation, sponge and Pedersen agree with independent i
   for (const [i, x] of values.entries()) {
     const y = values[values.length - 1 - i]!;
     expect(pedersen(x, y)).toBe(BigInt(reference.pedersen(x, y)));
-    expect(poseidonSmall([x,y,x])).toEqual(reference.poseidonSmall([x,y,x]));
+    expect([...poseidonSmall([x,y,x])]).toEqual(reference.poseidonSmall([x,y,x]));
     expect(poseidonHashMany(values.slice(i))).toBe(reference.poseidonHashMany(values.slice(i)));
   }
   expect(() => pedersen(prime, 0n)).toThrow();
