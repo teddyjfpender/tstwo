@@ -160,10 +160,12 @@ function packRows(
 // The wide leaves of a Cairo trace are already column-major. Copy one
 // contiguous span per column and let SIMD load adjacent rows directly.
 export function columnLeaves(n: number, cols: Uint32Array[]) {
-  const width = cols.length, batch = Math.min(n, 262144);
-  if (!pool || !active || n < 16384 || n % batch || n % (4 * pool.count) || (width !== 16 && width !== 32) ||
-      cols.some(c => c.length !== n)) return;
-  const op = width === 16 ? 'hashCols16' : 'hashCols32';
+  // FRI already stores four adjacent limbs per row.
+  const packed = cols.length === 1 && cols[0]!.length === 4 * n;
+  const width = packed ? 4 : cols.length, batch = Math.min(n, 262144);
+  if (!pool || !active || n < 16384 || n % batch || n % (4 * pool.count) ||
+      (!packed && ((width !== 16 && width !== 32) || cols.some(c => c.length !== n)))) return;
+  const op = packed ? 'hash4' : width === 16 ? 'hashCols16' : 'hashCols32';
   if (!(op in active)) return;
   const size = batch * width;
   const memory = scratch(4 * size + 32 * batch);
@@ -171,8 +173,9 @@ export function columnLeaves(n: number, cols: Uint32Array[]) {
   const output = new Uint8Array(memory, base + 4 * size, 32 * batch);
   const result = new Uint8Array(32 * n);
   for (let i = 0; i < n; i += batch) {
-    for (let j = 0; j < width; j++) input.set(cols[j]!.subarray(i, i + batch), j * batch);
-    pool.dispatch(op, batch, base, base + 4 * size, 1, batch * 4);
+    if (packed) input.set(cols[0]!.subarray(4 * i, 4 * (i + batch)));
+    else for (let j = 0; j < width; j++) input.set(cols[j]!.subarray(i, i + batch), j * batch);
+    pool.dispatch(op, batch, base, base + 4 * size, packed ? 4 : 1, batch * 4);
     result.set(output, i * 32);
   }
   return result;
