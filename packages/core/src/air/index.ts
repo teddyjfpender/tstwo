@@ -1,7 +1,5 @@
 // Re-export all air components
-export { Components, ComponentProvers } from './components';
 export { PointEvaluationAccumulator, DomainEvaluationAccumulator, ColumnAccumulator } from './accumulator';
-export { fixedMaskPoints, shiftedMaskPoints } from './mask';
 
 // Core imports for air functionality
 import type { Backend, ColumnOps } from '../backend';

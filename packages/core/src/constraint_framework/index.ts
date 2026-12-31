@@ -1,4 +1,4 @@
-import { compile } from '../stark/air';
+import { compile, type Row } from '../stark/air';
 import { Domain, box, doubleX, doubleBaseX, inv, scale, unbox } from '../stark/math';
 import { QM31 } from '../fields/qm31';
 import type { BaseField } from '../fields/m31';
@@ -10,32 +10,8 @@ import type { Component, ComponentProver, Trace } from '../air';
 import type { ColumnOps } from '../backend';
 import type { PointEvaluationAccumulator, DomainEvaluationAccumulator } from '../air/accumulator';
 
-/**
- * Core trait for evaluating constraints at a single row.
- * This is a 1:1 port of the Rust EvalAtRow trait.
- */
-export interface EvalAtRow {
-  /** The field type holding values of columns for the component */
-  F?: any; // Will be bound to specific field types
+export type EvalAtRow = Pick<Row, 'nextTraceMask' | 'addConstraint'>;
 
-  /** Extension field type for security */
-  EF?: any; // Will be bound to specific extension field types
-
-  /**
-   * Returns the next mask value for the first interaction at offset 0.
-   */
-  nextTraceMask(): any; // Returns F type
-
-  /**
-   * Adds a constraint to the evaluation.
-   */
-  addConstraint(constraint: any): void; // Takes EF type
-}
-
-/**
- * Framework evaluation trait for components.
- * This is a 1:1 port of the Rust FrameworkEval trait.
- */
 export interface FrameworkEval {
   logSize(): number;
   maxConstraintLogDegreeBound(): number;
@@ -46,11 +22,11 @@ export interface FrameworkEval {
  * A component defined solely in terms of the constraints framework.
  * This provides implementations for Component and ComponentProver traits.
  */
-export class FrameworkComponent<E extends FrameworkEval> implements Component, ComponentProver<any> {
+export class FrameworkComponent<E extends FrameworkEval> implements Component, ComponentProver<ColumnOps<BaseField>> {
   private constructor(
     private evaluator: E,
     private claimedSum: SecureField,
-    private traceLocations?: TreeVec<any>,
+    private traceLocations?: TreeVec<unknown>,
     private preprocessedIndices?: number[],
   ) {}
 
@@ -61,7 +37,7 @@ export class FrameworkComponent<E extends FrameworkEval> implements Component, C
   static create<E extends FrameworkEval>(
     evaluator: E,
     claimedSum: SecureField,
-    traceLocations?: TreeVec<any>,
+    traceLocations?: TreeVec<unknown>,
     preprocessedIndices?: number[],
   ): FrameworkComponent<E> {
     if (!evaluator) {
@@ -81,8 +57,6 @@ export class FrameworkComponent<E extends FrameworkEval> implements Component, C
 
   // Component interface implementation
   private program() {
-    // Legacy FrameworkEval exposes F and EF as type markers. Its arithmetic
-    // runs on the same expression recorder as the byte-oriented prover.
     return compile(this.evaluator);
   }
 
@@ -122,8 +96,8 @@ export class FrameworkComponent<E extends FrameworkEval> implements Component, C
 
   // ComponentProver interface implementation
   evaluateConstraintQuotientsOnDomain(
-    trace: Trace<any>,
-    evaluationAccumulator: DomainEvaluationAccumulator<any>,
+    trace: Trace<ColumnOps<BaseField>>,
+    evaluationAccumulator: DomainEvaluationAccumulator<ColumnOps<BaseField>>,
   ): void {
     const program = this.program();
     const { comp, log, constraints } = program;

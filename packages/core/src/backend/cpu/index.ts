@@ -2,7 +2,7 @@
 This is the Rust code from backend/cpu/mod.rs that needs to be ported to Typescript in this backend/cpu/index.ts file:
 */
 import { bitReverseIndex } from "../../utils";
-import type { Backend, Column, PolyOps, QuotientOps, FriOps, AccumulationOps, GkrOps } from "../index";
+import type { Backend, Column } from "../index";
 import type { BaseField } from "../../fields/m31";
 import type { SecureField } from "../../fields/qm31";
 import { Coset } from "../../circle";

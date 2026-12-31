@@ -45,24 +45,7 @@ export interface ComplexConjugate<T> {
   complexConjugate(): T;
 }
 
-/**
- * Some field implementations to make a 'one' element
- */
-function createOne<T extends FieldExpOps<T>>(example: T): T {
-  if ('one' in example.constructor) {
-    // @ts-ignore - we're checking at runtime
-    return example.constructor.one();
-  }
-  
-  // Fallback: try to create one by dividing an element by itself (x/x = 1)
-  // This assumes the element is non-zero and inverse operation is correct
-  return example.mul(example.inverse());
-}
-
-/**
- * Inverts a batch of elements in a non-optimized way
- * Assumes dst is initialized and of the same length as column.
- */
+/** Prefix products and one inversion. Preserve inputs when the arrays alias. */
 export function batchInverseClassic<T extends FieldExpOps<T>>(column: T[], dst: T[]): void {
   const n = column.length;
   if (dst.length < n) {
@@ -74,6 +57,7 @@ export function batchInverseClassic<T extends FieldExpOps<T>>(column: T[], dst: 
   }
 
   // First pass
+  if (column === dst) column = column.slice();
   dst[0] = column[0]!.clone();
   for (let i = 1; i < n; i++) {
     dst[i] = dst[i - 1]!.mul(column[i]!);
@@ -90,98 +74,14 @@ export function batchInverseClassic<T extends FieldExpOps<T>>(column: T[], dst: 
   dst[0] = currInverse;
 }
 
-/**
- * Inverts a batch of elements using Montgomery's trick.
- */
-export function batchInverseInPlace<T extends FieldExpOps<T>>(column: T[], dst: T[]): void {
-  const WIDTH = 4;
-  const n = column.length;
-  
-  if (dst.length < n) {
-    throw new Error('Destination array is too small');
-  }
+export const batchInverseInPlace = batchInverseClassic;
 
-  if (n <= WIDTH || n % WIDTH !== 0) {
-    batchInverseClassic(column, dst);
-    return;
-  }
-
-  // We need at least one element to create ONE
-  if (column.length === 0) {
-    return;
-  }
-
-  // Get an example element to create our ONE value
-  const example = column[0]!;
-  const one = createOne(example);
-
-  // First pass. Compute 'WIDTH' cumulative products in an interleaving fashion
-  const cumProd: T[] = Array(WIDTH);
-  for (let i = 0; i < WIDTH; i++) {
-    cumProd[i] = one.clone();
-  }
-  
-  // Copy cumProd to the first WIDTH elements of dst
-  for (let i = 0; i < WIDTH; i++) {
-    dst[i] = cumProd[i]!.clone();
-  }
-  
-  // Compute cumulative products
-  for (let i = 0; i < n; i++) {
-    cumProd[i % WIDTH] = cumProd[i % WIDTH]!.mul(column[i]!);
-    dst[i] = cumProd[i % WIDTH]!.clone();
-  }
-
-  // Inverse cumulative products
-  // Use classic batch inversion
-  const tailInverses: T[] = Array(WIDTH);
-  for (let i = 0; i < WIDTH; i++) {
-    tailInverses[i] = one.clone();
-  }
-  
-  // Create a temporary array for batch inverse classic
-  const tempDst: T[] = Array(WIDTH);
-  for (let i = 0; i < WIDTH; i++) {
-    tempDst[i] = dst[n - WIDTH + i]!.clone();
-  }
-  
-  batchInverseClassic(tempDst, tailInverses);
-
-  // Second pass
-  for (let i = n - 1; i >= WIDTH; i--) {
-    dst[i] = dst[i - WIDTH]!.mul(tailInverses[i % WIDTH]!);
-    tailInverses[i % WIDTH] = tailInverses[i % WIDTH]!.mul(column[i]!);
-  }
-  
-  // Copy tailInverses to the first WIDTH elements of dst
-  for (let i = 0; i < WIDTH; i++) {
-    dst[i] = tailInverses[i]!.clone();
-  }
-}
-
-/**
- * Inverts a batch of elements and returns them as a new array
- */
 export function batchInverse<T extends FieldExpOps<T>>(column: T[]): T[] {
-  if (column.length === 0) {
-    return [];
-  }
-  
-  // Create a destination array of the same size as column
-  const dst: T[] = Array(column.length);
-  
-  // Initialize dst array with clones of the first element
-  for (let i = 0; i < dst.length; i++) {
-    dst[i] = column[0]!.clone();
-  }
-  
-  batchInverseInPlace(column, dst);
+  const dst = new Array<T>(column.length);
+  batchInverseClassic(column, dst);
   return dst;
 }
 
-/**
- * Inverts a batch of elements in chunks
- */
 export function batchInverseChunked<T extends FieldExpOps<T>>(
   column: T[], 
   dst: T[], 

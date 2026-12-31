@@ -2,55 +2,12 @@ import { describe, it, expect } from "vitest";
 import { CanonicCoset } from "../../../src/poly/circle/canonic";
 import { CircleDomain } from "../../../src/poly/circle/domain";
 import { CircleEvaluation } from "../../../src/poly/circle/evaluation";
-import { CpuCircleEvaluation } from "../../../src/backend/cpu/circle";
 import { M31 } from "../../../src/fields/m31";
 import { Coset } from "../../../src/circle";
 import { bitReverseIndex } from "../../../src/utils";
 
-// Mock CPU backend for testing - this would normally come from the backend implementation
-class MockCpuCircleEvaluation {
-  constructor(public domain: CircleDomain, public values: M31[]) {
-    if (domain.size() !== values.length) {
-      throw new Error("Domain size must match values length");
-    }
-  }
-
-  clone(): MockCpuCircleEvaluation {
-    return new MockCpuCircleEvaluation(this.domain, [...this.values]);
-  }
-
-  interpolate(): MockCirclePoly {
-    // Mock interpolation - in real implementation this would use FFT
-    return new MockCirclePoly(this.values);
-  }
-}
-
-class MockCirclePoly {
-  constructor(public coeffs: M31[]) {}
-
-  evaluate(domain: CircleDomain): MockCpuCircleEvaluation {
-    // Mock evaluation - in real implementation this would use FFT
-    return new MockCpuCircleEvaluation(domain, this.coeffs);
-  }
-}
-
 describe("Circle Module Integration Tests", () => {
   describe("test_interpolate_and_eval", () => {
-    it("should interpolate and evaluate correctly", () => {
-      const domain = CanonicCoset.new(3).circleDomain();
-      expect(domain.logSize()).toBe(3);
-      
-      const values = Array.from({ length: 8 }, (_, i) => M31.from_u32_unchecked(i));
-      const evaluation = new MockCpuCircleEvaluation(domain, values);
-      
-      const poly = evaluation.clone().interpolate();
-      const evaluation2 = poly.evaluate(domain);
-      
-      expect(evaluation.values).toEqual(evaluation2.values);
-    });
-  });
-
-  describe("is_canonic_valid_domain", () => {
     it("should correctly identify canonic domains", () => {
       const canonicDomain = CanonicCoset.new(4).circleDomain();
       expect(canonicDomain.isCanonic()).toBe(true);
