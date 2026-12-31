@@ -152,6 +152,49 @@ Use an independent verifier with verifier-owned statement data.
   historical baseline with the same SIMD kernel and fixtures. Use a checkout
   containing the base commit. `node bench/size.mjs` reports physical line counts.
 
+## Cairo readback measurements after #70
+
+The [raw results](bench/measurements/cairo-residency.json) use the
+`all_opcode_components` execution in Chromium 137.0.7151.0 with eight lanes.
+Every proof passed the execution check and matched the pinned 452,350-byte
+Rust proof by length and SHA-256. The baseline uses the merged implementation
+with counters at `45b7b54`. Both builds used the same threaded WASM binary.
+The timed interval starts after module, kernel and device setup. It includes
+cold public preparation on the first call and excludes verification.
+
+| Backend | Cold seconds | Repeat seconds | GPU readback per proof | GPU pool |
+|---|---:|---:|---:|---:|
+| Merge baseline, SwiftShader | 158.85 | — | 1,087.33 MiB | 350.01 MiB |
+| Resident path, SwiftShader | 151.37 | — | 13.67 MiB | 231.25 MiB |
+| Parallel WASM SIMD | 50.92 | 28.67 | 0 | 0 |
+
+The new path reads 14,337,424 bytes versus 1,140,150,272 bytes at baseline,
+a 98.74% reduction. The largest remaining reads are tree frontiers (6 MiB),
+transforms (4.21 MiB), fold frontiers (2 MiB) and opening blocks (1.39 MiB).
+No scan or AIR result was mapped back. The pool shrank, but separate resident
+columns peaked at 771.38 MiB and the instrumented device copies totalled
+2,275.12 MiB. This run does not establish a reduction in total memory.
+
+These are single observations on a shared Linux runner. The baseline overlapped
+other tests. No physical GPU was available and these timings cannot establish
+a hardware speedup. Use SIMD on this software adapter.
+
+After `STWO_THREADS=1 bun run build:kernels` and `bun run build:browser`, run
+
+```sh
+export CASE=all_opcode_components LANES=8
+RUNS=2 node bench/cairo-browser.mjs
+GPU=1 SOFTWARE=1 RUNS=1 node bench/cairo-browser.mjs
+GPU=1 HARDWARE=1 RUNS=5 node bench/cairo-browser.mjs
+```
+
+The last command requires a device explicitly reporting a non-fallback adapter.
+Set `BROWSER_PATH` to select a Chromium executable. For an older build, set
+`BROWSER_BUILD` to its browser output directory. This keeps the shared WASM
+and proof checks, and skips the new transfer budget for the baseline.
+The full coverage workflow requires all five accelerated stage counters,
+no scan or AIR readback and at most 16 MiB of readback per opcode proof.
+
 ## Initial measurements
 
 [Raw samples](bench/measurements/compact.json) came from a shared AMD EPYC 9V74
