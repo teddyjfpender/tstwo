@@ -1,6 +1,7 @@
 import { createLanes } from './lanes';
 import type { Program } from './air';
-import type { Q } from './math';
+import { inv, type Q } from './math';
+import type { Transform } from './plan';
 // Only trusted, locally built kernels belong here. The verifier never loads
 // code from a proof. The default prover does not require WebAssembly.
 type HashKernel = (src: number, dst: number, n: number) => void;
@@ -244,24 +245,60 @@ export function fastTransform(
   const data = new Uint32Array(buf, base, n);
   data.set(input);
   if (!input.length || input.length & (input.length - 1)) return;
-  const tw = new Uint32Array(buf, base + 4 * n, n);
+  const tw = base + 4 * n;
+  copyTables(new Uint32Array(buf, tw, n), tables);
+  transform(data, input.length, tw, inverse, normalizer);
+  return data.slice();
+}
+function copyTables(tw: Uint32Array, tables: Uint32Array[]) {
   let i = 0;
   for (const t of tables) {
     tw.set(t, i);
     i += t.length;
   }
-  if (pool && n >= 65536 && input.length >= n / pool.count) {
+}
+function transform(data: Uint32Array, used: number, tw: number, inverse: boolean, normalizer: number) {
+  const n = data.length;
+  const args = [base, tw, n, Number(inverse), normalizer] as const;
+  if (pool && n >= 65536 && used >= n / pool.count) {
     const split = n / pool.count;
-    const args = [base, base + 4 * n, n, Number(inverse), normalizer] as const;
-    const top = () => active!.transformRange(0, n, ...args, split, input.length);
+    const top = () => active!.transformRange(0, n, ...args, split, used);
     if (!inverse) {
-      for (let j = input.length; j < n; j *= 2) data.copyWithin(j, 0, j);
+      for (let j = used; j < n; j *= 2) data.copyWithin(j, 0, j);
       top();
     }
     pool.dispatch('transformRange', n, ...args, 1, split);
     if (inverse) top();
-  } else active.transform(base, base + 4 * n, n, Number(inverse), normalizer, input.length);
-  return data.slice();
+  } else active!.transform(...args, used);
+}
+// Reuse both twiddle tables across one extension job. Each forward
+// transform consumes the inverse output still resident in scratch.
+export function extendColumns({ columns, from, to }: Transform) {
+  const m = from?.x.length, n = to.x.length;
+  if (!active || !m || m < 65536 || n !== 2 * m || columns.length < 4 ||
+      4 * (2 * n + m) > maxBytes || columns.some(v => v.length !== m)) return;
+  const buf = scratch(4 * (2 * n + m));
+  const data = new Uint32Array(buf, base, n), half = data.subarray(0, m);
+  const backward = base + 4 * n, forward = backward + 4 * m;
+  copyTables(new Uint32Array(buf, backward, m), from.backward);
+  copyTables(new Uint32Array(buf, forward, n), to.forward);
+  const coefficients: Uint32Array[] = [], evals: Uint32Array[] = [];
+  const normalizer = inv(m);
+  for (const v of columns) {
+    let i = 0;
+    while (i < m && v[i] === 0) i++;
+    if (i === m) {
+      coefficients.push(new Uint32Array(m));
+      evals.push(new Uint32Array(n));
+      continue;
+    }
+    half.set(v);
+    transform(half, m, backward, true, normalizer);
+    coefficients.push(half.slice());
+    transform(data, m, forward, false, 1);
+    evals.push(data.slice());
+  }
+  return { coefficients, evals };
 }
 function put(a: Uint32Array, i: number, q: Q) {
   a[i] = q[0];
