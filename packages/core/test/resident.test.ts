@@ -1,3 +1,4 @@
+import { rejects } from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import { createLanes } from '../src/stark/lanes';
 import { compute } from '../src/stark/tiles';
@@ -8,7 +9,7 @@ import { blake2s } from '../src/vcs/digests';
 
 test('reject invalid pools before worker startup', async () => {
   for (const n of [0, 1, 3, 9])
-    await expect(createLanes(new Uint8Array(), 'unused', n)).rejects.toThrow('lanes');
+    await rejects(createLanes(new Uint8Array(), 'unused', n), /lanes/);
 });
 
 test('fold tiles keep the same tree and line across tile boundaries', async () => {

@@ -71,3 +71,20 @@ jobs:
       - name: Compare low-memory WebGPU proofs and claims with Rust fixtures
         if: matrix.engine == 'chromium'
         run: SOFTWARE=1 LOW_MEMORY=1 node bench/browser.mjs
+
+  models:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o "$RUNNER_TEMP/lean.zst"
+          echo "6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe  $RUNNER_TEMP/lean.zst" | sha256sum --check
+          tar --zstd -xf "$RUNNER_TEMP/lean.zst" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/lean-4.19.0-linux/bin/lean" assurance/Arithmetic.lean
+      - run: npx --yes @informalsystems/quint@0.35.1 run assurance/Pool.qnt --backend=typescript --invariant=safe --max-samples=1000 --max-steps=30 --seed=69
