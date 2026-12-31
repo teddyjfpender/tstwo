@@ -238,10 +238,14 @@ test('public index reads exclude concurrent proofs and recover after failure', a
 
 test.skipIf(!usingKernels())('fused extension matches separate transforms across zero and dense columns', () => {
   const from = new Domain(16), to = new Domain(17);
-  const columns = [from.x, new Uint32Array(65536), from.y, Uint32Array.from(from.x, x => x % 3)];
+  const sparse = new Uint32Array(65536);
+  for (const i of [0, 1023, 1024, 32767, 65535]) sparse[i] = i + 1;
+  const columns = [from.x, new Uint32Array(65536), from.y, sparse];
   const coefficients = columns.map(col => from.transform(col, true));
   const evals = coefficients.map(col => to.transform(col, false));
   expect(extendColumns({ columns, from, to })).toEqual({ coefficients, evals });
+  // An independent forward pass exercises every subtree of the reconstruction.
+  expect(from.transform(coefficients[3]!, false)).toEqual(sparse);
 });
 
 test.skipIf(!usingKernels())('packed folds agree with scalar QM31 at carry boundaries', () => {
