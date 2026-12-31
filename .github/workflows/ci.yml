@@ -86,7 +86,9 @@ jobs:
           STWO_THREADS=1 bun run build:kernels
           bun run build:browser
           bun run build:public
-          LANES=4 RUNS=1 PUBLIC_ARCHIVE=kernels/target/public.bin bun run bench:cairo:scaling all_opcode_components
+          for runs in 2 1 1; do
+            LANES=4 RUNS=$runs PUBLIC_ARCHIVE=kernels/target/public.bin bun run bench:cairo:scaling all_opcode_components
+          done
 
   models:
     runs-on: ubuntu-24.04

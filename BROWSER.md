@@ -197,7 +197,7 @@ add another 33,554,432 interaction cells. By comparison, the 53,271-step
 bitwise loop has under four million trace cells in total. To compare scaling,
 group by component mix and padded height before using steps as a predictor.
 
-CI runs one four-lane cold all-opcode proof and checks the Rust digest.
+CI checks the Rust digest for three cold four-lane all-opcode proofs and one warm repeat.
 The scheduled prover workflow saves the full four-lane sweep on Linux and
 macOS in `results/cairo-scaling.jsonl`. Timings are diagnostic and the checks
 enforce correctness without a speed threshold on shared runners.

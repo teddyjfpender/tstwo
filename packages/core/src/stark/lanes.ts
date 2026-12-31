@@ -22,6 +22,7 @@ const ops = [
   'hash26',
   'hashCols16',
   'hashCols32',
+  'hashPrefix',
 ] as const;
 type Op = (typeof ops)[number];
 type Functions = Record<Op, (...args: number[]) => number>;

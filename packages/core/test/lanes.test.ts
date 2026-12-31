@@ -84,6 +84,13 @@ test.skipIf(!existsSync(wasm))(
             expect(leaves.slice(i * 32, (i + 1) * 32)).toEqual(blake2s(new Uint8Array(row.buffer)));
           }
         }
+        const child = Uint8Array.from({length: 32}, (_, j) => 7 * j);
+        const packed = Uint32Array.from({ length: 65536 }, (_, i) => i * 31);
+        const parents = columnLeaves(16384, [packed], child)!;
+        for (const i of [0, 8191, 8192, 16383]) {
+          const limbs = new Uint8Array(packed.buffer, i * 16, 16);
+          expect(parents.slice(i * 32, (i + 1) * 32)).toEqual(blake2s(Uint8Array.of(...child, ...child, ...limbs)));
+        }
         const hashes = fastLevel(16384, 1, undefined, i => [input[i]!])!;
         for (const i of [0, 8191, 8192, 16383])
           expect(hashes.slice(32 * i, 32 * i + 32)).toEqual(blake2s(new Uint8Array(input.slice(i, i + 1).buffer)));
