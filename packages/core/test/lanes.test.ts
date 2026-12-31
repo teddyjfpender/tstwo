@@ -1,5 +1,5 @@
 import { Domain } from '../src/stark/math';
-import { enableParallelKernels, disableProverKernels, fastLevel } from '../src/stark/accelerator';
+import { enableParallelKernels, disableProverKernels, fastLevel, columnLeaves } from '../src/stark/accelerator';
 import { existsSync, readFileSync } from 'node:fs';
 import { rejects } from 'node:assert/strict';
 import { test, expect } from 'bun:test';
@@ -72,6 +72,18 @@ test.skipIf(!existsSync(wasm))(
         const padded = new Uint32Array(65536);
         padded.set(input);
         expect(domain.transform(actual, true)).toEqual(padded);
+        // Distinct affine columns expose swapped lane, row and block offsets.
+        for (const width of [16, 18, 26, 32]) {
+          const cols = Array.from({ length: width }, (_, j) =>
+            Uint32Array.from({ length: 16384 }, (_, i) => i + j * 16384));
+          const leaves = width === 16 || width === 32
+            ? columnLeaves(16384, cols)!
+            : fastLevel(16384, width, undefined, i => cols.map(c => c[i]!))!;
+          for (const i of [0, 8191, 8192, 16383]) {
+            const row = Uint32Array.from(cols.map(col => col[i]!));
+            expect(leaves.slice(i * 32, (i + 1) * 32)).toEqual(blake2s(new Uint8Array(row.buffer)));
+          }
+        }
         const hashes = fastLevel(16384, 1, undefined, i => [input[i]!])!;
         for (const i of [0, 8191, 8192, 16383])
           expect(hashes.slice(32 * i, 32 * i + 32)).toEqual(blake2s(new Uint8Array(input.slice(i, i + 1).buffer)));

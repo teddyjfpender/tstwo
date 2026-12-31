@@ -54,16 +54,16 @@ for (const n of [7, 12])
   emit(
     `@inline function rot${n}(v:v128):v128 {return v128.or(i32x4.shr_u(v,${n}),i32x4.shl(v,${32 - n}));}`,
   );
-for (const size of [1, 4, 8, 10, 16, 17, 20, 21, 24, 32, 48, 73, -10]) {
+for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -16, -32]) {
   const width = Math.abs(size);
-  const grind = size < 0;
+  const grind = size === -10, columns = size < -10;
   if (grind)
     emit(`export function grindRange(first:u32,last:u32,src:usize,hi:u32,lo:u32,mask:u32):u32 {
     const slot=src+32+4*(first/(last-first));
     store<u32>(slot,0xffffffff);
     for(let row:u32=first;row<last;row+=4){`);
   else
-    emit(`export function hash${width}(src:usize,dst:usize,n:u32):void {
+    emit(`export function hash${columns ? 'Cols' : ''}${width}(src:usize,dst:usize,n:u32${columns ? ',stride:usize' : ''}):void {
    for(let row:u32=0;row<n;row+=4){`);
   const init = IV.map((x, i) => (x ^ (i === 0 ? 0x1010020 : 0)) | 0);
   init.forEach((v, i) => emit(`let h${i}=i32x4.splat(${v});`));
@@ -74,6 +74,8 @@ for (const size of [1, 4, 8, 10, 16, 17, 20, 21, 24, 32, 48, 73, -10]) {
     if (grind) {
       for (let j = 0; j < 8; j++) emit(`let m${j}=i32x4.splat(load<u32>(src+${4 * j}));`);
       emit('let m8=i32x4.add(i32x4.splat(lo+row),i32x4(0,1,2,3)); let m9=i32x4.splat(hi);');
+    } else if (columns) {
+      for (let j = 0; j < count; j++) emit(`let m${j}=v128.load(src+${block+j}*stride);`);
     } else {
       for (let j = 0; j + 4 <= count; j += 4) transpose('src+' + 4 * block, j, width);
       for (let j = count - (count % 4); j < count; j++) {
@@ -118,7 +120,7 @@ for (const size of [1, 4, 8, 10, 16, 17, 20, 21, 24, 32, 48, 73, -10]) {
     );
     for (let i = 0; i < 4; i++) emit(`v128.store(dst+${i * 32 + 4 * j},r${i + j});`);
   }
-  emit(`src+=${16 * width};dst+=128;}}`);
+  emit(`src+=${columns ? 16 : 16 * width};dst+=128;}}`);
 }
 mkdirSync('kernels/target', { recursive: true });
 writeFileSync('kernels/target/assembly.ts', code);

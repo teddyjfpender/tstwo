@@ -1,4 +1,4 @@
-import { usingKernels } from './accelerator';
+import { columnLeaves, usingKernels } from './accelerator';
 import { poseidonLevel, poseidonNode } from './poseidon';
 import { hashLevel } from './hash';
 import { blake2s } from '../vcs/digests';
@@ -114,7 +114,9 @@ export class Tree {
         for (let i = 32; i < repeated.length; i *= 2) repeated.copyWithin(i, 0, i);
         children = repeated;
       }
-      const level = (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
+      const columns = !children && kind !== 'poseidon252' ? rows.columns?.get(l) : undefined;
+      const level = (columns && columnLeaves(n, columns)) ??
+        (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
       this.levels[l] = typeof store === 'function' ? store(l, level) : level;
     }
     this.root = this.levels[0]!;

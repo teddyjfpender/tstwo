@@ -18,6 +18,10 @@ const ops = [
   'hash21',
   'hash24',
   'hash48',
+  'hash18',
+  'hash26',
+  'hashCols16',
+  'hashCols32',
 ] as const;
 type Op = (typeof ops)[number];
 type Functions = Record<Op, (...args: number[]) => number>;
@@ -35,7 +39,7 @@ function runLane(f: Functions, c: Int32Array, id: number) {
     end = start + n / lanes;
   const a = c.subarray(6, 6 + c[5]!);
   if (op.startsWith('hash')) {
-    f[op](a[0]! + start * a[2]! * 4, a[1]! + start * 32, end - start);
+    f[op](a[0]! + start * a[2]! * 4, a[1]! + start * 32, end - start, a[3] ?? 0);
   } else if (!f[op](start, end, ...a)) throw Error('invalid kernel result');
 }
 
