@@ -1,6 +1,6 @@
 // Exercise the shipped modules inside a real dedicated worker with no Node globals.
 import { chromium } from 'playwright-core';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { brotliDecompressSync } from 'node:zlib';
 
 const fixtures = 'packages/cairo/vectors/';
@@ -22,9 +22,9 @@ onmessage = async ({ data }) => {
       checkCairoExecution(program, json, { powBits: 8, queries: 18, pedersen: false });
       const digest = await crypto.subtle.digest('SHA-256', bincode);
       const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
-      postMessage({ ms, sha256, bytes: bincode.length, stats: prover.stats });
+      if (i + 1 === data.runs) prover.close();
+      postMessage({ ms, sha256, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
     }
-    prover.close();
   } catch (e) { postMessage({ error: String(e) + ' ' + e.stack }); }
 };`;
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
@@ -34,7 +34,7 @@ try {
   page.on("pageerror", console.error);
   const routes = {
     '/worker.js': ['text/javascript', worker],
-    '/browser.js': ['text/javascript', readFileSync('kernels/target/browser/cairo/browser.js')],
+    '/browser.js': ['text/javascript', readFileSync(process.env.COVERAGE_FILE ? 'coverage/cairo.js' : 'kernels/target/browser/cairo/browser.js')],
     '/stwo.wasm': ['application/wasm', readFileSync('kernels/target/stwo.wasm')],
   };
   await page.route('**/*', route => {
@@ -55,6 +55,8 @@ try {
     worker.postMessage(data);
   }), { program, gpu, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs: 2 });
   for (const result of results) {
+    if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
+    delete result.coverage;
     console.log(JSON.stringify(result));
     if (result.bytes !== expected.bytes || result.sha256 !== expected.sha256) throw Error('Rust proof mismatch');
     if (gpu && !result.stats.trees) throw Error('GPU unused');

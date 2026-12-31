@@ -176,19 +176,46 @@ of the correct dimension.
 
 ## Assurance
 
-`bun run lint` checks typed core promise handling, exhaustive switches, unsafe
-operations and type imports. Core implementation and tests prohibit explicit
-`any`. Run `SEED=731 RUNS=512 bun test --timeout 60000 packages/core/test/model.test.ts`
-to replay the extended query state machine and independent BLAKE2s tree checks.
-The default is 32 trials each. Other tests compare FFT with direct point evaluation,
-mixed-domain aggregation with coefficient addition, domain and point constraint
-quotients, in-place inverses with scalar inverses and GKR with direct products.
+Run `bun run coverage:all` after `bun install --frozen-lockfile` and
+`node_modules/.bin/playwright-core install chromium`. The weekly and manual
+Prover measurements workflow runs the same gate on Linux. Use Node 24, Bun,
+and a disk-backed working directory with at least 12 GiB free. Run the full
+suite on its own. The canonical Cairo proof maps several GiB of tables.
 
-Default Bun LCOV on core source files reported 6,126/6,922 lines (88.5%) and
-932/1,046 functions (89.1%). On the same 66 paths before refactoring, coverage
-was 7,126/8,147 lines (87.5%) and 1,056/1,220 functions (86.6%). These
-denominators changed as code was removed. Counts exclude the separate browser
-and kernel runs. CI preserves the SIMD LCOV separately in `coverage/simd`.
+The gate inventories tracked runtime TypeScript before loading any modules.
+It counts the core entry point and source tree, the app entry point and
+Cairo runtime including the native bridge, both CLIs and worker code.
+Istanbul counts executable lines and functions in the TypeScript source.
+The denominator excludes tests, benchmarks, fixture generators, build
+tooling, AssemblyScript, WGSL and Rust. Browser and SIMD differential tests
+exercise those backends through their TypeScript interfaces.
+
+The runner combines the following checks.
+
+- Bun tests and a second run with SIMD enabled for the packed and Stark suites.
+- Chromium WebGPU parity in normal and low-memory mode. SwiftShader is the
+  default. Use `SOFTWARE=0` on a machine with a compatible hardware adapter.
+- Memory-limited worker failure propagation, CLI validation, Node and
+  Chromium bitwise proofs, and the disk-backed canonical Pedersen proof.
+  The native bridge test replays a fixture through a separate process.
+  Run `bun run parity` and `bun run parity:fast` separately for live Rust checks.
+
+The report merges snapshots into `coverage/merged.json`, rejects inconsistent
+source locations, lists missed lines and functions, and fails below 100%
+on either measure. Branch coverage is reported separately. Rerun
+`node bench/assurance/report.mjs --strict` to check a completed run.
+The shorter PR checks still publish independent Bun LCOV files for the
+default and SIMD runs. Their counters use different instrumentation.
+Do not compare instrumented proof times with performance measurements.
+
+`bun run lint` checks promises, exhaustive switches, type imports, redundant
+assertions and unsafe coercions across the typed workspaces. Core source
+also rejects unsafe calls, returns, arguments, assignments and member access.
+The field fixture runner checks all 817 cases, including exact u64 products
+from the JSON token text. Replay the query state machine and independent
+BLAKE2s tree model with
+`SEED=731 RUNS=512 bun test --timeout 60000 packages/core/test/model.test.ts`.
+The default is 32 trials per model.
 
 ## Cairo memory
 

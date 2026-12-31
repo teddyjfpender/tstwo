@@ -28,9 +28,9 @@ try {
     const params = canonical
       ? 'packages/cairo/test-params-all.json'
       : 'packages/cairo/test-params.json';
-    const entry = canonical
-      ? ['--smol', 'packages/cairo/standalone.ts']
-      : ['packages/cairo/target/standalone.mjs'];
+    const source = process.env.COVERAGE_JOB ? 'target/coverage.mjs'
+      : canonical ? 'standalone.ts' : 'target/standalone.mjs';
+    const entry = [...(canonical ? ['--smol'] : []), 'packages/cairo/' + source];
     execFileSync(canonical ? 'bun' : 'node', [...entry, params, compiled, proof], {
       stdio: 'inherit',
     });
