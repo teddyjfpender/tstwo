@@ -1,7 +1,6 @@
 import type { MultivariatePolyOracle } from './sumcheck';
 import { UnivariatePoly, lift, foldMleEvals } from './utils';
 import { QM31 as SecureField } from '../fields/qm31';
-import { M31 } from '../fields/m31';
 import type { Field } from '../fields/fields';
 
 /**
@@ -100,7 +99,7 @@ export class SecureMle extends Mle<SecureField> implements MultivariatePolyOracl
     return UnivariatePoly.interpolateLagrange([x0, x1], [y0, y1]);
   }
 
-  fixFirstVariable(challenge: SecureField): SecureMle {
+  override fixFirstVariable(challenge: SecureField): SecureMle {
     return new SecureMle(super.fixFirstVariable(challenge).intoEvals());
   }
 }

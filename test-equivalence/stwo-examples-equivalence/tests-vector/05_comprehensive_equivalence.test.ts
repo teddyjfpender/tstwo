@@ -24,7 +24,7 @@ describe('Stwo Book proof interoperability', () => {
 });
 
 import vectors from './comprehensive_rust_test_vectors.json';
-import { traceCommitment } from '../../../packages/core';
+import { traceCommitment } from '../../../packages/core/index';
 
 for (const [name, { input, output }] of Object.entries(vectors)) {
   test(name + ' agrees with the Rust trace', () => {

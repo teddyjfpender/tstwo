@@ -30,7 +30,7 @@ export interface Field<T> extends FieldExpOps<T> {
 }
 
 /** Interface for field extension */
-export interface ExtensionOf<F, T extends Field<T>> extends Field<T> {
+export interface ExtensionOf<T extends Field<T>> extends Field<T> {
   readonly EXTENSION_DEGREE: number;
 }
 

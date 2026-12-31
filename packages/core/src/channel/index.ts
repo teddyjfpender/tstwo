@@ -1,5 +1,4 @@
 import type { QM31 as SecureField } from '../fields/qm31';
-import type { MerkleHasher } from '../vcs/ops';
 
 export { Blake2sChannel } from './blake2';
 export { Poseidon252Channel } from './poseidon';
@@ -49,7 +48,7 @@ export class ChannelTime {
   }
 
   /** Setter is private to prevent external mutation */
-  private set n_challenges(value: number) {
+  private set n_challenges(_value: number) {
     throw new Error('n_challenges is read-only');
   }
 
@@ -59,7 +58,7 @@ export class ChannelTime {
   }
 
   /** Setter is private to prevent external mutation */
-  private set n_sent(value: number) {
+  private set n_sent(_value: number) {
     throw new Error('n_sent is read-only');
   }
 

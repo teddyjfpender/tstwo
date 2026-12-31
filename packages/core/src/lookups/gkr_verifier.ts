@@ -1,5 +1,5 @@
 import type { SumcheckProof} from './sumcheck';
-import { SumcheckError, partiallyVerify as sumcheckPartiallyVerify } from './sumcheck';
+import { partiallyVerify as sumcheckPartiallyVerify } from './sumcheck';
 import { randomLinearCombination, eq, foldMleEvals, Fraction } from './utils';
 import type { Channel } from '../channel';
 import { M31 as BaseField } from '../fields/m31';

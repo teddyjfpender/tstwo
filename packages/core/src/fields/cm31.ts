@@ -10,7 +10,7 @@ export const P2: bigint = BigInt('4611686014132420609'); // (2^31 - 1)^2
  * Equivalent to M31[x] over (x^2 + 1) as the irreducible polynomial.
  * Represented as (a, b) of a + bi.
  */
-export class CM31 implements Field<CM31>, ExtensionOf<M31, CM31> {
+export class CM31 implements Field<CM31>, ExtensionOf<CM31> {
   readonly EXTENSION_DEGREE = 2;
   static readonly ZERO: CM31 = new CM31(M31.ZERO, M31.ZERO);
   static readonly ONE: CM31 = new CM31(M31.ONE, M31.ZERO);

@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach } from 'vitest';
+import { describe, test, expect } from 'vitest';
 import { Blake2sChannel } from '../../src/channel/blake2';
 import { Poseidon252Channel, FieldElement252 } from '../../src/channel/poseidon';
 import { LoggingChannel } from '../../src/channel/logging_channel';

@@ -16,7 +16,7 @@
     "bench": "bun run bench/m31.bench.ts",
     "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
     "docs:check": "markdownlint \"docs/**/*.md\"",
-    "typecheck": "tsc -p packages/core/tsconfig.json && tsc -p test-equivalence/stark && tsc -p packages/cairo && tsc -p kernels",
+    "typecheck": "tsc -p tsconfig.lint.json",
     "bench:proof": "bun run bench/proof.bench.ts",
     "parity": "cd test-equivalence/stark && cargo run --locked --release && git diff --exit-code -- vectors && bun run emit.ts && cargo run --locked --release -- target/typescript",
     "build:kernels": "bun kernels/build.ts",

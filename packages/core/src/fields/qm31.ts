@@ -24,7 +24,7 @@ export class FieldError extends Error {
  * This implementation exactly mirrors the Rust QM31 implementation.
  * See: https://github.com/starkware-libs/stwo/blob/main/crates/prover/src/core/fields/qm31.rs
  */
-export class QM31 implements Field<QM31>, ExtensionOf<CM31, QM31> {
+export class QM31 implements Field<QM31>, ExtensionOf<QM31> {
   readonly EXTENSION_DEGREE = 4;
   // Static constants mirroring the Rust API. These help integrate with code
   // that expects `SecureField.ZERO` and `SecureField.ONE` without calling the

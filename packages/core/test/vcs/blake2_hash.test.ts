@@ -5,7 +5,6 @@ import type { HashLike } from '../../src/vcs/hash';
 function hex(hash: Blake2sHash): string { return hash.toString(); }
 const ZEROS_32 = '0000000000000000000000000000000000000000000000000000000000000000';
 const HASH_A_HEX = '4a0d129873403037c2cd9b9048203687f6233fb6738956e0349bd4320fec3e90';
-const HASH_B_HEX = '04449e92c9a7657ef2d677b8ef9da46c088f13575ea887e4818fc455a2bca500'; // Blake2sHasher.hash('b')
 
 describe('Blake2sHash', () => {
   it('constructor with valid 32-byte Uint8Array', () => {
@@ -89,7 +88,7 @@ describe('Blake2sHash', () => {
       bytes: hash1.asBytes(),
       asBytes: () => hash1.asBytes(),
       toString: () => hash1.toString(),
-      equals: (other: unknown) => false, // to satisfy HashLike if needed by type checker
+      equals: (_other: unknown) => false, // to satisfy HashLike if needed by type checker
     };
     expect(hash1.equals(fakeHash as HashLike)).toBe(false);
   });

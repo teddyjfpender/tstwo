@@ -3,7 +3,7 @@ import { QM31 as SecureField } from '../../../fields/qm31';
 import { Mle } from '../../../lookups/mle';
 import type { GkrOps, Layer, EqEvals, GkrMultivariatePolyOracle } from '../../../lookups/gkr_prover';
 import type { UnivariatePoly} from '../../../lookups/utils';
-import { eq, Fraction, Reciprocal } from '../../../lookups/utils';
+import { Fraction, Reciprocal } from '../../../lookups/utils';
 import { correctSumAsPolyInFirstVariable } from '../../../lookups/gkr_prover';
 import type { Field } from '../../../fields/fields';
 

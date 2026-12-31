@@ -416,7 +416,6 @@ describe('lookups/utils', () => {
       // 1/2 + 1/3 + 1/6 = 3/6 + 2/6 + 1/6 = 6/6 = 1
       // Let's verify by checking if result equals 1/1
       // We'll check this by cross multiplication with 1/1
-      const one = BaseField.one();
       expect(result.numerator.equals(result.denominator)).toBe(true); // Should be n/n = 1
     });
 

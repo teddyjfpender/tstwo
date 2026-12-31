@@ -1,4 +1,4 @@
-import { addM31, mulM31, prove, traceCommitment, verifyOrThrow, type Air } from '../../../packages/core';
+import { addM31, mulM31, prove, traceCommitment, verifyOrThrow, type Air } from '../../../packages/core/index';
 const defaults = { col1_val0: 1, col1_val1: 7, col2_val0: 5, col2_val1: 11 };
 const component: Air = {
   logSize: () => 4,

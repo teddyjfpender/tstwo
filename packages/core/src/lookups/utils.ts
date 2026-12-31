@@ -1,4 +1,4 @@
-import type { Field, ExtensionOf } from '../fields/fields';
+import type { Field } from '../fields/fields';
 import { M31 as BaseField } from '../fields/m31';
 import { QM31 as SecureField } from '../fields/qm31';
 
@@ -160,7 +160,7 @@ export class UnivariatePoly<F extends Field<F>> {
   }
 
   // Zero polynomial
-  static zero<F extends Field<F>>(example: F): UnivariatePoly<F> {
+  static zero<F extends Field<F>>(_example: F): UnivariatePoly<F> {
     return new UnivariatePoly<F>([]);
   }
 

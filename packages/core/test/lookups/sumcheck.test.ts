@@ -9,7 +9,6 @@ import {
 import { SecureMle } from '../../src/lookups/mle';
 import { QM31 as SecureField } from '../../src/fields/qm31';
 import { Blake2sChannel } from '../../src/channel/blake2';
-import type { Channel } from '../../src/channel';
 
 /**
  * Test channel factory for consistent random generation.
@@ -79,7 +78,7 @@ describe('Sumcheck Protocol', () => {
       const claims = [claim0, claim1];
       const mles = [mle0, mle1];
       
-      const [proof, assignment, constantOracles, finalClaims] = proveBatch(
+      const [proof, assignment] = proveBatch(
         claims, 
         mles, 
         lambda, 
@@ -127,7 +126,7 @@ describe('Sumcheck Protocol', () => {
       const claims = [claim0, claim1];
       const mles = [mle0, mle1];
       
-      const [proof, assignment, constantOracles, finalClaims] = proveBatch(
+      const [proof, assignment] = proveBatch(
         claims, 
         mles, 
         lambda, 
