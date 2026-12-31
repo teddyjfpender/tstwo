@@ -24,7 +24,7 @@ onmessage = async ({data}) => {
         }
       }
       if (!gpu.stats.trees || !gpu.stats.transforms) throw Error('increase log to exercise GPU');
-      postMessage({ log, times, stats: gpu.stats, bytes: reference.length });
+      postMessage({ log, lowMemory: data.lowMemory, times, stats: gpu.stats, bytes: reference.length });
     } finally { gpu.close(); }
   } catch (e) { postMessage({ error: String(e) }); }
 };

@@ -1,7 +1,6 @@
 import { IV, SIGMA } from '../vcs/blake2s_ref';
 
-// One dispatch per FFT stage or Merkle level. Separate passes in the same
-// command buffer order dependencies without a host round trip.
+// Ordered dispatches in one compute pass avoid host round trips.
 const bindings = `
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
 @group(0) @binding(1) var<storage, read> aux: array<u32>;

@@ -17,6 +17,6 @@ try {
   await page.addScriptTag({ path: 'kernels/target/smoke.js' });
   const required = process.env.CPU_ONLY !== '1';
   if (!required) await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }));
-  const result = await page.evaluate(([v, gpu]) => suite.smoke(v, gpu), [vectors, required]);
+  const result = await page.evaluate(([v, gpu, low]) => suite.smoke(v, gpu, low), [vectors, required, process.env.LOW_MEMORY === '1']);
   console.log(JSON.stringify({ engine, software, ...result }));
 } finally { await browser.close(); }

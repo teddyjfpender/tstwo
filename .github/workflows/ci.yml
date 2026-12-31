@@ -66,3 +66,6 @@ jobs:
           ENGINE: ${{ matrix.engine }}
           SOFTWARE: ${{ matrix.engine == 'chromium' && '1' || '0' }}
           CPU_ONLY: ${{ matrix.engine == 'chromium' && '0' || '1' }}
+      - name: Compare low-memory WebGPU proofs and claims with Rust fixtures
+        if: matrix.engine == 'chromium'
+        run: SOFTWARE=1 LOW_MEMORY=1 node bench/browser.mjs

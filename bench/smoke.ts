@@ -2,8 +2,8 @@ import { createProver, verifyOrThrow, verifyBatchOrThrow } from '../packages/cor
 import { cases } from '../test-equivalence/stark/cases';
 import { mixed, state } from '../test-equivalence/stark/batches';
 
-export async function smoke(vectors: Record<string, string>, required = true) {
-  const gpu = await createProver({ threshold: 1, required });
+export async function smoke(vectors: Record<string, string>, required = true, lowMemory = false) {
+  const gpu = await createProver({ threshold: 1, required, lowMemory });
   const results: Record<string, number> = {};
   function compare(name: string, proof: Uint8Array) {
     const expected = atob(vectors[name]!);
