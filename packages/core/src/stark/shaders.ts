@@ -21,6 +21,14 @@ fn mul(a:u32,b:u32) -> u32 {
   return add(add(reduce((lo&P)+(lo>>31u)),x*y*2u),reduce(((mid&32767u)<<16u)+(mid>>15u)));
 }
 `;
+export const sumShader = field + `
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;
+  if(i>=p.x){return;}
+  if(p.y==0u){data[i]=aux[i];}
+  else{data[i]=add(data[i],aux[p.x+i]);}
+}`;
 export const transformShader = field + `
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id:vec3u) {
@@ -108,6 +116,23 @@ fn prod(a:vec4u,b:vec4u)->vec4u{
 fn q(i:u32)->vec4u{return vec4u(aux[i],aux[i+1u],aux[i+2u],aux[i+3u]);}
 fn writeQ(i:u32,v:vec4u){for(var h=0u;h<4u;h++){data[4u*i+h]=v[h];}}
 `;
+
+// One workgroup per 16K tensor block. The CPU combines only its four sums.
+export const sampleShader = extension + `
+var<workgroup> sums: array<vec4u,128>;
+@compute @workgroup_size(128)
+fn main(@builtin(local_invocation_index) lane:u32,@builtin(workgroup_id) group:vec3u) {
+  var v=vec4u(0u);
+  for(var i=lane;i<p.y;i+=128u) {
+    v=plus(v,scale(q(4u*i),aux[4u*p.y+p.y*group.x+i]));
+  }
+  sums[lane]=v;
+  for(var k=64u;k>0u;k>>=1u) {
+    workgroupBarrier();
+    if(lane<k){sums[lane]=plus(sums[lane],sums[lane+k]);}
+  }
+  if(lane==0u){writeQ(group.x,sums[0]);}
+}`;
 
 export const foldShader = extension + `
 fn fold(pos:u32,tw:u32)->vec4u{

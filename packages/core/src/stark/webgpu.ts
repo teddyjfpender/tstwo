@@ -12,6 +12,8 @@ import {
   foldShader,
   scanShader,
   previousShader,
+  sampleShader,
+  sumShader,
 } from './shaders';
 
 export interface DeviceOptions {
@@ -41,7 +43,8 @@ export async function createProver({
     failures: 0,
     bufferBytes: 0,
     readBytes: 0,
-    readByStage: [0, 0, 0, 0, 0, 0, 0, 0],
+    readByStage: Array<number>(9).fill(0),
+    sample: 0,
     peakResident: 0,
     deviceCopies: 0,
   };
@@ -56,15 +59,24 @@ export async function createProver({
     device = await adapter.requestDevice();
     const d = device;
     pipelines = await Promise.all(
-      [treeShader, transformShader, airShader, quotientShader, foldShader, scanShader, previousShader].map(
-        (code) =>
-          d.createComputePipelineAsync({
-            layout: 'auto',
-            compute: {
-              module: d.createShaderModule({ code }),
-              entryPoint: 'main',
-            },
-          }),
+      [
+        treeShader,
+        transformShader,
+        airShader,
+        quotientShader,
+        foldShader,
+        scanShader,
+        previousShader,
+        sampleShader,
+        sumShader,
+      ].map((code) =>
+        d.createComputePipelineAsync({
+          layout: 'auto',
+          compute: {
+            module: d.createShaderModule({ code }),
+            entryPoint: 'main',
+          },
+        }),
       ),
     );
   } catch (e) {
@@ -97,9 +109,11 @@ export async function createProver({
     for (const v of new Set(cols)) {
       const item = saved.get(v);
       if (!item) continue;
-      const length = open ? 64 * item.stride : v.length;
+      // Six discarded tree levels cover 64 leaves. A shorter FRI column
+      // can request their sibling at the frontier, so fetch the aligned pair.
+      const length = open ? 128 * item.stride : v.length;
       const shift = open ? open.max - Math.log2(v.length / item.stride) : 0;
-      const offsets = open ? new Set(open.qs.map((i) => ((i >>> shift) & ~63) * item.stride)) : [0];
+      const offsets = open ? new Set(open.qs.map((i) => ((i >>> shift) & ~127) * item.stride)) : [0];
       for (const offset of offsets) {
         parts.push([v, offset, length]);
         bytes += length * 4;
@@ -129,6 +143,7 @@ export async function createProver({
       staging.destroy();
     }
   }
+  let queuedBytes = 0;
   async function dispatch(
     kind: number,
     data: Uint32Array,
@@ -165,9 +180,19 @@ export async function createProver({
     const bytes = data.byteLength - skip + (kind === 3 ? 4 : 0);
     const out = alloc(3, Math.max(bytes, 4), GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     stats.bufferBytes = pool.reduce((sum, b) => sum + b.size, 0);
-    record(kind, bytes);
-    if (kind === 1) d.queue.writeBuffer(a, 0, data, 0, aux[0] || data.length);
-    d.queue.writeBuffer(b, 0, aux);
+    if (kind === 7) stats.sample += bytes;
+    record(kind === 7 ? 8 : kind, bytes);
+    // Skip host writes to ranges that will be populated by GPU copies.
+    function upload(buffer: GPUBuffer, src: Uint32Array, length: number, spans: Copy[]) {
+      let pos = 0;
+      for (const [, , offset, n] of spans) {
+        if (pos < offset) d.queue.writeBuffer(buffer, 4 * pos, src, pos, offset - pos);
+        pos = offset + n;
+      }
+      if (pos < length) d.queue.writeBuffer(buffer, 4 * pos, src, pos, length - pos);
+    }
+    if (kind === 1) upload(a, data, aux[0] || data.length, inputs);
+    upload(b, aux, aux.length, kind === 1 ? [] : inputs.concat(previous));
     d.queue.writeBuffer(u, 0, params);
     const encoder = d.createCommandEncoder();
     if (kind === 3) encoder.clearBuffer(a, data.byteLength, 4);
@@ -198,7 +223,12 @@ export async function createProver({
     const pass = encoder.beginComputePass();
 
     for (const [i, [n]] of passes.entries()) {
-      const current = kind === 4 && i > 0 ? pipelines[0]! : pipeline;
+      const current =
+        kind === 4 && i > 0
+          ? pipelines[0]!
+          : kind === 8 && i > 0 && i + 1 < passes.length
+            ? pipelines[1]!
+            : pipeline;
       pass.setPipeline(current);
       pass.setBindGroup(
         0,
@@ -211,7 +241,7 @@ export async function createProver({
           ],
         }),
       );
-      pass.dispatchWorkgroups(Math.ceil(n / (kind === 1 ? 256 : 128)), count);
+      pass.dispatchWorkgroups(Math.ceil(n / (current === pipelines[1] ? 256 : 128)), count);
     }
     pass.end();
     for (const [v, start, offset, len] of copies) {
@@ -220,7 +250,8 @@ export async function createProver({
           size: v.byteLength,
           usage: GPUBufferUsage.COPY_SRC | storage,
         });
-        saved.set(v, { buffer, stride: kind === 1 || kind === 5 ? 1 : 4 });
+        if (kind === 8 && v.length > len) d.queue.writeBuffer(buffer, len * 4, v, len, v.length - len);
+        saved.set(v, { buffer, stride: kind === 3 || kind === 4 ? 4 : 1 });
         live += v.byteLength;
         stats.peakResident = Math.max(stats.peakResident, live);
       }
@@ -229,7 +260,11 @@ export async function createProver({
     const read = kind === 1 ? 0 : kind ? skip : data.byteLength;
     if (bytes) encoder.copyBufferToBuffer(a, read, out, 0, bytes);
     d.queue.submit([encoder.finish()]);
-    if (!bytes) return;
+    // Bound queued uploads even when a long chain produces no host results.
+    queuedBytes += arena + aux.byteLength;
+    if (!bytes && queuedBytes < 128 * 1024 * 1024) return;
+    queuedBytes = 0;
+    if (!bytes) return d.queue.onSubmittedWorkDone();
     await out.mapAsync(GPUMapMode.READ, 0, bytes);
     try {
       const result = new Uint32Array(out.getMappedRange(0, bytes));
@@ -318,12 +353,11 @@ export async function createProver({
     )
       return;
 
-    // One arena, one queue submission and one readback for both transforms.
-    // All subsequent CPU steps need the coefficients as well as the LDE.
+    // One submission produces both the coefficients and evaluations.
     const data = new Uint32Array((n + m) * count);
     const inputs: Copy[] = [];
     columns.forEach((col, i) => {
-      if (saved.has(col)) inputs.push([col, 0, i * m, m]);
+      if (saved.has(col)) inputs.push([col, 0, i * (m || n), col.length]);
       else data.set(col, i * (m || n));
     });
     const aux = new Uint32Array(n + m);
@@ -344,19 +378,12 @@ export async function createProver({
       offset += t.length;
     }
     const evals = columns.map((_, i) => data.subarray(prefix + i * n, prefix + (i + 1) * n));
-    await dispatch(
-      1,
-      data,
-      aux,
-      passes,
-      count,
-      undefined,
-      inputs,
-      n >= 65536 ? evals.map((v, i): Copy => [v, 0, prefix + i * n, n]) : undefined,
-    );
-    for (const [v] of inputs) drop(v);
-    stats.transforms += from ? 2 : 1;
     const coefficients = from ? columns.map((_, i) => data.subarray(i * m, (i + 1) * m)) : [...columns];
+    const saves = evals.map((v, i): Copy => [v, 0, prefix + i * n, n]);
+    if (from && m >= 32768) coefficients.forEach((v, i) => saves.push([v, 0, i * m, m]));
+    await dispatch(1, data, aux, passes, count, undefined, inputs, n >= 65536 ? saves : undefined);
+    if (from) for (const [v] of inputs) drop(v);
+    stats.transforms += from ? 2 : 1;
     return { coefficients, evals };
   }
 
@@ -372,6 +399,56 @@ export async function createProver({
       let step = plan.next();
       while (!step.done) {
         const job = step.value;
+        if (job.kind === 'release') {
+          for (const v of job.cols) if (saved.has(v)) drop(v);
+          step = plan.next(true);
+          continue;
+        }
+        if (job.kind === 'sum') {
+          const { src, dst, domain } = job,
+            n = src.length;
+          const active = saved.has(src) || saved.has(dst);
+          if (active && (3 * n > limit || !fits(n))) {
+            await download([src, dst]);
+            step = plan.next(false);
+            continue;
+          }
+          if (active) {
+            const inputs: Copy[] = [],
+              aux = new Uint32Array((domain ? 3 : 2) * n);
+            for (const [i, v] of [src, dst].entries()) {
+              if (saved.has(v)) inputs.push([v, 0, i * n, n]);
+              else aux.set(v.subarray(0, n), i * n);
+            }
+            const passes: Pass[] = [[n, 0, 0, 0]];
+            let at = 2 * n;
+            if (domain)
+              for (const [s, t] of domain.backward.entries()) {
+                aux.set(t, at);
+                passes.push([n, 2 ** s, at, s === domain.log - 1 ? inv(n) : 1]);
+                at += t.length;
+              }
+            passes.push([n, 1, 0, 0]);
+            await dispatch(8, src, aux, passes, 1, undefined, inputs, [[dst, 0, 0, n]]);
+            if (saved.has(src)) drop(src);
+          }
+          step = plan.next(active);
+          continue;
+        }
+        if (job.kind === 'sample') {
+          const { poly, low, blocks } = job;
+          const active = saved.has(poly);
+          if (active) {
+            const offset = 4 * low.length,
+              aux = new Uint32Array(offset + poly.length);
+            low.forEach((q, i) => aux.set(q, 4 * i));
+            await dispatch(7, blocks, aux, [[blocks.length * 32, low.length, 0, 0]], 1, undefined, [
+              [poly, 0, offset, poly.length],
+            ]);
+          }
+          step = plan.next(active);
+          continue;
+        }
         if (job.kind === 'host' || job.kind === 'open') {
           if (job.kind === 'host') await download(job.cols);
           else await download([...saved.keys()], job);

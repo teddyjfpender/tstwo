@@ -40,8 +40,8 @@ theorem decodeWord (x : Nat) (h : x < 4294967296) :
     x % 256 + x / 256 % 256 * 256 + x / 65536 % 256 * 65536 +
       x / 16777216 % 256 * 16777216 = x := by omega
 
-theorem openingBlock (i n : Nat) (hi : i < 64 * n) :
-    let base := i / 64 * 64
-    base ≤ i ∧ i < base + 64 ∧ base + 64 ≤ 64 * n := by
+theorem openingBlock (i n : Nat) (hi : i < 128 * n) :
+    let base := i / 128 * 128
+    base ≤ i ∧ i < base + 128 ∧ base + 128 ≤ 128 * n := by
   dsimp
   omega

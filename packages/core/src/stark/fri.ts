@@ -205,7 +205,7 @@ export function* commitFriPlan(
       n >= 65536 &&
       next instanceof Uint32Array
     ) {
-      const frontier = new Uint8Array(n * 4);
+      const frontier = new Uint8Array(n / 2);
       const used = yield* tryArithmetic({
         kind: 'fold',
         n,
@@ -222,7 +222,7 @@ export function* commitFriPlan(
       if (used === true) {
         pending = Tree.fromFrontier(
           l - 1,
-          l - 4,
+          l - 7,
           new Map([[l - 1, (i: number) => next.subarray(4 * i, 4 * i + 4)]]),
           frontier,
         );

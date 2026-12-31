@@ -22,7 +22,7 @@ onmessage = async ({ data }) => {
     const program = new TextEncoder().encode(JSON.stringify(data.program));
     for (let i = 0; i < data.runs; i++) {
       const start = performance.now();
-      const { bincode, json } = await prover.prove(program, { progress: stage => console.log(stage) });
+      const { bincode, json } = await prover.prove(program, { progress: stage => console.log(stage, Math.round(performance.now() - start), JSON.stringify(prover.stats.readByStage)) });
       const ms = performance.now() - start;
       checkCairoExecution(program, json, { powBits: 8, queries: 18, pedersen: false });
       const digest = await crypto.subtle.digest('SHA-256', bincode);

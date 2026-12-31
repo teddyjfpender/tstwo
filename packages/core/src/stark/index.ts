@@ -15,7 +15,7 @@ import { blockSampler, fastComposition, fastTable } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { P, mulM31, addM31 } from '../fields/m31';
 import { Blake2sChannel } from '../channel/blake2';
-import { type Air, type Program, compile } from './air';
+import { type Air, compile } from './air';
 import { type Proof, type Config, encode, decode } from './codec';
 import {
   type FriColumn,
@@ -358,13 +358,15 @@ function* composition(
       for (let k = 0; k < 4; k++) {
         const dst = prior[k]!,
           src = cols[k]!;
-        for (let i = 0; i < src.length; i++) dst[i] = addM31(dst[i]!, src[i]!);
+        if (!(yield* tryArithmetic({kind:'sum',src,dst})))
+          for (let i = 0; i < src.length; i++) dst[i] = addM31(dst[i]!, src[i]!);
       }
   }
-  for (const [log, columns] of buckets)
+  for (const [log, columns] of [...buckets].sort(([a], [b]) => a - b))
     for (let k = 0; k < 4; k++) {
-      const poly = get(log).transform(columns[k]!, true),
-        dst = result[k]!;
+      const dst=result[k]!, src=columns[k]!, domain=get(log);
+      if (yield* tryArithmetic({kind:'sum',src,dst,domain})) continue;
+      const poly=domain.transform(src,true);
       for (let i = 0; i < poly.length; i++) dst[i] = addM31(dst[i]!, poly[i]!);
     }
   return result;
@@ -419,7 +421,7 @@ export function* layoutPlan(
     progress?: (stage: string) => void;
   },
 ) {
-  const { ch, trees, groups, sizes, root, hasLookup, last, c } = layout;
+  const { ch, trees, groups, sizes, root, hasLookup, c } = layout;
   const domains = new Map<number, Domain>();
   const get = (log: number) => {
     if (!domains.has(log)) domains.set(log, domain(log));
@@ -501,6 +503,11 @@ export function* layoutPlan(
     cols.length = 0;
   }
   protocol.progress?.('interaction');
+  // Some components need an alternate evaluation domain on the CPU.
+  for (const {p, input, lookup} of layout.components) {
+    const other = input.concat(lookup).filter(col => col.log + c.logBlowup !== p.comp);
+    if (other.length) yield {kind:'host' as const, cols:other.map(col=>select(polys,col))};
+  }
   const alpha = draw(ch);
   yield* commit(
     yield* composition(
@@ -541,15 +548,21 @@ export function* layoutPlan(
             x = doubleX(x);
           }
           let v = zero;
-          const fast = col.log >= 17 ? blockSampler(low) : undefined;
+          const blocks = new Uint32Array(4 * high.length);
+          const sampled = yield* tryArithmetic({ kind: 'sample', poly, low, blocks });
+          const fast = !sampled && col.log >= 17 ? blockSampler(low) : undefined;
           for (let i = 0; i < high.length; i++) {
             const block = poly.subarray(i * 16384, (i + 1) * 16384);
-            v = plus(v, times(high[i]!, fast ? fast(block) : sample(block, low)));
+            const j = 4 * i;
+            const part: Q = sampled ? [blocks[j]!,blocks[j+1]!,blocks[j+2]!,blocks[j+3]!]
+              : fast ? fast(block) : sample(block, low);
+            v = plus(v, times(high[i]!, part));
           }
           select(samples, col).push(v);
         }
       }
   }
+  yield {kind:'release' as const, cols:polys.flat()};
   polys.length = 0;
   checkSamples(layout, el, claimedSums, samples, point, alpha);
   protocol.progress?.('samples');

@@ -53,6 +53,9 @@ export interface SampleGroup {
 }
 export type Job =
   | Arithmetic
+  | { kind: 'sum'; src: Uint32Array; dst: Uint32Array; domain?: Domain }
+  | { kind: 'sample'; poly: Uint32Array; low: Q[]; blocks: Uint32Array }
+  | { kind: 'release'; cols: Uint32Array[] }
   | { kind: 'host'; cols: Uint32Array[] }
   | { kind: 'open'; max: number; qs: number[] }
   | { kind: 'tree'; args: TreeArgs }
@@ -71,6 +74,9 @@ export function* extend(args: Transform): Plan<Extended> {
 }
 export function execute(job: Job) {
   switch (job.kind) {
+    case 'sum':
+    case 'sample':
+    case 'release':
     case 'open':
     case 'host':
     case 'scan':
@@ -93,6 +99,6 @@ export function run<T>(plan: Plan<T>): T {
   return step.value;
 }
 
-export function* tryArithmetic(job: Arithmetic): Plan<boolean> {
+export function* tryArithmetic(job: Arithmetic | Extract<Job, { kind: 'sample' | 'sum' }>): Plan<boolean> {
   return (yield job) === true;
 }

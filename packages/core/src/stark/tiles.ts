@@ -71,11 +71,11 @@ export async function compute(
       width = 18;
   }
   let n = Math.min(job.n, lowMemory ? 16384 : 1048576, job.kind === 'air' ? job.block : job.n);
-  while (n >= 128 && (header.length + n * width > limit || 19 * n > limit)) n /= 2;
+  while (n >= 128 && (header.length + n * width > limit || 20 * n > limit)) n /= 2;
   if (n < 128) return false;
   const input = new Uint32Array(header.length + n * width);
   input.set(header);
-  const output = new Uint32Array(n * (job.kind === 'fold' ? 5 : 4));
+  const output = new Uint32Array(n * (job.kind === 'fold' ? 4.125 : 4));
   for (let start = 0; start < job.n; start += n) {
     const inputs: Copy[] = [];
     let at = header.length;
@@ -103,10 +103,11 @@ export async function compute(
           1,
           undefined,
           inputs,
-          [],
+          job.out.map((v, h): Copy => [v, start, h * n, n]),
           previous,
         );
-        job.out.forEach((col, h) => col.set(output.subarray(n * h, n * (h + 1)), start));
+        if (!resident?.(job.out[0]!))
+          job.out.forEach((col, h) => col.set(output.subarray(n * h, n * (h + 1)), start));
         break;
       }
       case 'quotient': {
@@ -135,10 +136,10 @@ export async function compute(
         put(job.x);
         put(job.y);
         const passes: Pass[] = [[n, +!!job.line.length, +job.hasCircle, +!!job.circle.length]];
-        for (let k = 0; k < 4; k++) passes.push([n >> k, k ? 0 : 4, k ? 16 : 0, 0x80000000 + 3 * n]);
-        await submit(4, output, input, passes, 1, 19 * n * 4, inputs, [[job.out, 4 * start, 0, 4 * n]]);
+        for (let k = 0; k < 7; k++) passes.push([n >> k, k ? 0 : 4, k ? 16 : 0, 0x80000000 + 4 * n - n / 8]);
+        await submit(4, output, input, passes, 1, 20 * n * 4, inputs, [[job.out, 4 * start, 0, 4 * n]]);
         if (!resident?.(job.out)) job.out.set(output.subarray(0, 4 * n), 4 * start);
-        job.frontier.set(new Uint8Array(output.buffer, 16 * n, 4 * n), 4 * start);
+        job.frontier.set(new Uint8Array(output.buffer, 16 * n, n / 2), start / 2);
         break;
       }
     }

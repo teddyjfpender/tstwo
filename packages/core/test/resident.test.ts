@@ -18,7 +18,7 @@ test('fold tiles keep the same tree and line across tile boundaries', async () =
   const x = Uint32Array.from({ length: n }, (_, i) => i + 1);
   const alpha: Q = [1, 0, 0, 0],
     out = new Uint32Array(n * 4),
-    frontier = new Uint8Array(4 * n);
+    frontier = new Uint8Array(n / 2);
   const rows = (values: Uint32Array, log: number) =>
     new Map([[log, (i: number) => values.subarray(i * 4, i * 4 + 4)]]);
   let tiles = 0;
@@ -48,13 +48,13 @@ test('fold tiles keep the same tree and line across tile boundaries', async () =
       dst.set(values);
       const log = Math.log2(size);
       const tree = new Tree(log, rows(values, log));
-      dst.set(new Uint32Array(tree.levels[log - 3]!.buffer), size * 4);
+      dst.set(new Uint32Array(tree.levels[log - 6]!.buffer), size * 4);
       tiles++;
     },
   );
   expect(tiles).toBe(4);
   const full = new Tree(16, rows(out, 16));
-  const reduced = Tree.fromFrontier(16, 13, rows(out, 16), frontier);
+  const reduced = Tree.fromFrontier(16, 10, rows(out, 16), frontier);
   const positions = new Map([[16, [0, 16383, 16384, 65535]]]);
   expect(reduced.root).toEqual(full.root);
   expect(reduced.open(positions)).toEqual(full.open(positions));
