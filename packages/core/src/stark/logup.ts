@@ -1,6 +1,7 @@
+import { run, tryArithmetic, type Plan } from './plan';
 import type { Program } from './air';
 import type { Transcript } from './fri';
-import { P } from '../fields/m31';
+import { P, addM31, subM31 } from '../fields/m31';
 import {
   type Q,
   box,
@@ -92,7 +93,11 @@ export function circleIndex(i: number, log: number) {
   return reverse(j, log);
 }
 export function interaction(p: Program, el: Elements, columns: Uint32Array[]) {
-  if (isMultiplicityTable(p)) return tableInteraction(p, el, columns);
+  return run(interactionPlan(p, el, columns));
+}
+type Generated = { columns: Uint32Array[]; claim: Q };
+export function* interactionPlan(p: Program, el: Elements, columns: Uint32Array[]): Plan<Generated> {
+  if (isMultiplicityTable(p)) return yield* tableInteraction(p, el, columns);
   const n = 2 ** p.log,
     out: Uint32Array[] = [];
   const sums = Array<Q>(n).fill(zero);
@@ -209,11 +214,11 @@ export function tableCoefficients(p: Program, el: Elements) {
 
 // Only occupied entries contribute to the running sum. This avoids
 // allocating an extension-field fraction and inverse per unused entry.
-function tableInteraction(p: Program, el: Elements, cols: Uint32Array[]) {
+function* tableInteraction(p: Program, el: Elements, cols: Uint32Array[]): Plan<Generated> {
   const n = 2 ** p.log,
     out: Uint32Array[] = [],
     acc = [0, 1, 2, 3].map(() => new Uint32Array(n));
-  let claim = zero;
+  let claim = zero, occupied = false;
   for (let k = 0; k < p.relations.length; k++) {
     const col = cols[p.fixed + k]!,
       r = p.relations[k]!;
@@ -235,6 +240,7 @@ function tableInteraction(p: Program, el: Elements, cols: Uint32Array[]) {
     }
     for (let i = 0; i < n; i++)
       if (col[i]) {
+        occupied = true;
         const d = combine(
           el,
           r.id,
@@ -249,11 +255,23 @@ function tableInteraction(p: Program, el: Elements, cols: Uint32Array[]) {
       }
     if (indices.length) flush();
     if (k === p.relations.length - 1) {
+      if (!occupied) return { columns: out.concat(acc), claim };
       const shift = scale(claim, inv(n));
-      const prev = [0, 0, 0, 0];
-      for (let i = 0; i < n; i++) {
-        const j = circleIndex(i, p.log);
-        for (let h = 0; h < 4; h++) acc[h]![j] = prev[h] = (prev[h]! + acc[h]![j]! + P - shift[h]!) % P;
+      const scanned: Uint32Array[] = [];
+      if (yield* tryArithmetic({ kind: 'scan', n, shift, cols: acc, out: scanned })) {
+        out.push(...scanned);
+        return { columns: out, claim };
+      }
+      // Consecutive circle indices are complements. Scan each limb in
+      // canonical order without floating-point remainders or strided tuples.
+      for (const [h, column] of acc.entries()) {
+        const delta = shift[h]!;
+        let prev = 0;
+        for (let i = 0; i < n / 2; i++) {
+          const j = reverse(i, p.log), k = n - 1 - j;
+          column[j] = prev = addM31(prev, subM31(column[j]!, delta));
+          column[k] = prev = addM31(prev, subM31(column[k]!, delta));
+        }
       }
       out.push(...acc);
     } else if ((k + 1) % p.batchSize === 0) out.push(...acc.map((c) => c.slice()));

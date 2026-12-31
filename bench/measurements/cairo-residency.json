@@ -1,0 +1,143 @@
+{
+  "fixture": "all_opcode_components",
+  "chromium": "137.0.7151.0",
+  "lanes": 8,
+  "sharedRunner": true,
+  "baseline": "45b7b54",
+  "implementation": "61e626f",
+  "threadsWasmSha256": "36ae1f43e57719184107a752470a1e96fdb5e5fa729855f8625ff60672953393",
+  "baselineSwiftShader": {
+    "ms": 158850.3299999982,
+    "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+    "bytes": 452350,
+    "stats": {
+      "trees": 3,
+      "transforms": 55,
+      "scan": 8,
+      "air": 6,
+      "quotient": 6,
+      "fold": 6,
+      "failures": 0,
+      "bufferBytes": 367013012,
+      "readBytes": 1140150272,
+      "readByStage": [
+        33554432,
+        779702272,
+        71303168,
+        128974848,
+        82575360,
+        44040192
+      ]
+    }
+  },
+  "residentSwiftShader": {
+    "fixture": "all_opcode_components",
+    "lanes": 8,
+    "chromium": "137.0.7151.0",
+    "readback": 14337424,
+    "ms": 151366.16000000015,
+    "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+    "adapter": {
+      "vendor": "google",
+      "architecture": "swiftshader",
+      "description": "",
+      "fallback": true
+    },
+    "bytes": 452350,
+    "stats": {
+      "trees": 4,
+      "transforms": 55,
+      "scan": 8,
+      "air": 6,
+      "quotient": 6,
+      "fold": 15,
+      "failures": 0,
+      "bufferBytes": 242486420,
+      "readBytes": 14337424,
+      "readByStage": [
+        6291456,
+        4411392,
+        0,
+        48,
+        2097088,
+        0,
+        2048,
+        1458688,
+        76704
+      ],
+      "sample": 76704,
+      "peakResident": 808845312,
+      "deviceCopies": 2385637376
+    }
+  },
+  "simd": [
+    {
+      "fixture": "all_opcode_components",
+      "lanes": 8,
+      "chromium": "137.0.7151.0",
+      "readback": 0,
+      "ms": 50922.15499999747,
+      "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+      "bytes": 452350,
+      "stats": {
+        "trees": 0,
+        "transforms": 0,
+        "scan": 0,
+        "air": 0,
+        "quotient": 0,
+        "fold": 0,
+        "failures": 0,
+        "bufferBytes": 0,
+        "readBytes": 0,
+        "readByStage": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "sample": 0,
+        "peakResident": 0,
+        "deviceCopies": 0
+      }
+    },
+    {
+      "fixture": "all_opcode_components",
+      "lanes": 8,
+      "chromium": "137.0.7151.0",
+      "readback": 0,
+      "ms": 28665.820000000298,
+      "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+      "bytes": 452350,
+      "stats": {
+        "trees": 0,
+        "transforms": 0,
+        "scan": 0,
+        "air": 0,
+        "quotient": 0,
+        "fold": 0,
+        "failures": 0,
+        "bufferBytes": 0,
+        "readBytes": 0,
+        "readByStage": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "sample": 0,
+        "peakResident": 0,
+        "deviceCopies": 0
+      }
+    }
+  ]
+}

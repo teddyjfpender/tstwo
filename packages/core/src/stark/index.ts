@@ -1,9 +1,10 @@
+import { tryArithmetic, commitTree, run, type Plan, extend } from './plan';
 import {
   type PublicTerm,
   batches,
   bindClaims,
   drawRelations,
-  interaction,
+  interactionPlan,
   interactionMasks,
   lookupConstraints,
   isMultiplicityTable,
@@ -14,9 +15,18 @@ import { blockSampler, fastComposition, fastTable } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { P, mulM31, addM31 } from '../fields/m31';
 import { Blake2sChannel } from '../channel/blake2';
-import { type Air, type Program, compile } from './air';
+import { type Air, compile } from './air';
 import { type Proof, type Config, encode, decode } from './codec';
-import { type FriColumn, type LayerStore, type Transcript, draw, mix, proveFri, verifyFri } from './fri';
+import {
+  type FriColumn,
+  packedColumn,
+  type LayerStore,
+  type Transcript,
+  draw,
+  mix,
+  proveFriPlan,
+  verifyFri,
+} from './fri';
 import {
   type Q,
   type Point,
@@ -33,6 +43,7 @@ import {
   one,
   plus,
   randomPoint,
+  reverse,
   sample,
   scale,
   shiftedIndex,
@@ -41,7 +52,7 @@ import {
   zero,
 } from './math';
 import { type Hash, Tree, emptyRoot, verifyTree } from './merkle';
-import { quotients } from './quotients';
+import { prepareGroups, quotients } from './quotients';
 
 export type { Air, Row, Expr } from './air';
 export type { Config } from './codec';
@@ -179,8 +190,7 @@ function positions(layout: Pick<Layout, 'sizes' | 'max'>, qs: number[]) {
 }
 function points(cols: Col[], p: Point) {
   const map = new Map([[0, p]]);
-  for (const col of cols)
-    for (const m of col.mask) if (!map.has(m)) map.set(m, shiftedPoint(p, col.log, m));
+  for (const col of cols) for (const m of col.mask) if (!map.has(m)) map.set(m, shiftedPoint(p, col.log, m));
   return map;
 }
 type Elements = ReturnType<typeof drawRelations>;
@@ -218,28 +228,38 @@ export function checkSamples(
   check(equal(sum, combine(samples[layout.last]!.map((v) => v[0]!))), 'AIR constraints not satisfied');
 }
 
-function composition(
+function* composition(
   layout: Layout,
   el: Elements,
   claims: Q[],
   alpha: Q,
+  trace: readonly Uint32Array[],
   evalAt: (col: Col, log: number) => Uint32Array,
   get: (log: number) => Domain,
   progress?: (s: string) => void,
-) {
+): Plan<Uint32Array[]> {
   const weights: Q[] = [one];
   while (weights.length < layout.total) weights.push(times(weights[weights.length - 1]!, alpha));
   weights.reverse();
   const result = units.map(() => new Uint32Array(2 ** layout.comp));
+  // Interpolation is linear. Sum the evaluations at one height before
+  // transforming, then merge their coefficient prefixes in canonical order.
+  const buckets = new Map<number, Uint32Array[]>();
   let start = 0,
     ci = 0;
   for (const { p, input, lookup } of layout.components) {
     if (p.log >= 22) progress?.('table');
+    const shift = lookup.length ? scale(claims[ci++]!, inv(2 ** p.log)) : zero;
+    const table = isMultiplicityTable(p);
+    // A multiplicity column vanishes identically iff its trace does.
+    if (table && input.slice(p.fixed).every((col) => trace[col.idx]!.every((x) => x === 0))) {
+      start += batches(p);
+      continue;
+    }
     const d = get(p.comp),
       cols = units.map(() => new Uint32Array(d.x.length));
     const base = input.map((col) => evalAt(col, p.comp));
     const extra = lookup.map((col) => evalAt(col, p.comp));
-    const shift = lookup.length ? scale(claims[ci++]!, inv(2 ** p.log)) : zero;
     // The vanishing polynomial is constant within each bit-reversed coset.
     const block = 2 ** p.log;
     const reciprocals = new Map<number, number>();
@@ -256,25 +276,32 @@ function composition(
       if (!reciprocals.has(x)) reciprocals.set(x, inv(x));
       return reciprocals.get(x)!;
     };
-    const table = isMultiplicityTable(p);
-    if (table && base.slice(p.fixed).every((col) => col.every((x) => x === 0))) {
-      start += batches(p);
-      continue;
-    }
+    const gpuTable = table && block >= 32768 && p.batchSize <= 2;
+    if (!gpuTable) yield { kind: 'host', cols: base.concat(extra) };
+    const delta = (block - 1) * 2 ** (p.comp - p.log - 1),
+      bits = p.comp - 1,
+      mask = (1 << bits) - 1;
+    const previous = (i: number) =>
+      2 * reverse((reverse(i >>> 1, bits) + (i & 1 ? -delta : delta)) & mask, bits) + (i & 1);
+    const coefficients = table ? tableCoefficients(p, el) : [];
     const accelerated =
       table &&
-      fastTable(
-        p,
-        base,
-        extra,
-        weights,
-        start,
-        cols,
-        shift,
-        tableCoefficients(p, el),
-        reciprocalAt,
-        (i) => shiftedIndex(i, p.comp, p.log, block - 1),
-      );
+      ((gpuTable &&
+        (yield {
+          kind: 'air',
+          n: d.x.length,
+          block,
+          fixed: p.fixed,
+          step: p.batchSize,
+          coefficients,
+          weights: weights.slice(start, start + batches(p)),
+          shift,
+          cols: base.concat(extra),
+          out: cols,
+          inverse: reciprocalAt,
+          previous,
+        }) === true) ||
+        fastTable(p, base, extra, weights, start, cols, shift, coefficients, reciprocalAt, previous));
     if (!accelerated && !fastComposition(p, base, weights, start, cols, reciprocalAt))
       for (let i = 0; i < d.x.length; i += block) {
         const reciprocal = reciprocalAt(i);
@@ -307,12 +334,25 @@ function composition(
       }
     if (p.log >= 22) progress?.('evaluated');
     start += p.constraints.length + batches(p);
-    for (let k = 0; k < 4; k++) {
-      const poly = d.transform(cols[k]!, true),
-        dest = result[k]!;
-      for (let i = 0; i < poly.length; i++) dest[i] = addM31(dest[i]!, poly[i]!);
-    }
+    const prior = buckets.get(p.comp);
+    if (!prior) buckets.set(p.comp, cols);
+    else
+      for (let k = 0; k < 4; k++) {
+        const dst = prior[k]!,
+          src = cols[k]!;
+        if (!(yield* tryArithmetic({ kind: 'sum', src, dst })))
+          for (let i = 0; i < src.length; i++) dst[i] = addM31(dst[i]!, src[i]!);
+      }
   }
+  for (const [log, columns] of [...buckets].sort(([a], [b]) => a - b))
+    for (let k = 0; k < 4; k++) {
+      const dst = result[k]!,
+        src = columns[k]!,
+        domain = get(log);
+      if (yield* tryArithmetic({ kind: 'sum', src, dst, domain })) continue;
+      const poly = domain.transform(src, true);
+      for (let i = 0; i < poly.length; i++) dst[i] = addM31(dst[i]!, poly[i]!);
+    }
   return result;
 }
 
@@ -328,19 +368,23 @@ function rowsBySize(cols: Col[], values: Uint32Array[], blowup: number) {
     grouped.get(l)!.push(values[col.idx]!);
   }
   const rows: Rows = new Map();
+  rows.columns = grouped;
   for (const [l, group] of grouped) rows.set(l, rowReader(group));
   return rows;
 }
 
 /** Columns follow component order. Shared public IDs occur once in first-use order. */
-export function proveBatch(
+export function proveBatch(...args: Parameters<typeof batchPlan>) {
+  return run(batchPlan(...args));
+}
+export function* batchPlan(
   airs: readonly Air[],
   trace: readonly Uint32Array[],
   c: Options,
   preprocessed: readonly Uint32Array[] = [],
-): BatchProof {
+): Plan<BatchProof> {
   const layout = setup(airs, c);
-  const proof = proveLayout(layout, trace, preprocessed, {
+  const proof = yield* layoutPlan(layout, trace, preprocessed, {
     draw: () => drawRelations(layout.ch, layout.programs),
     bind: (el, sums) => bindClaims(layout.ch, el, sums, c.publicLookups ?? []),
   });
@@ -349,7 +393,7 @@ export function proveBatch(
 
 // The Cairo transcript mixes a statement and interaction PoW around
 // the trace commitment, and fixes the order of the public columns.
-export function proveLayout(
+export function* layoutPlan(
   layout: Layout,
   trace: readonly Uint32Array[],
   preprocessed: readonly Uint32Array[],
@@ -361,7 +405,7 @@ export function proveLayout(
     progress?: (stage: string) => void;
   },
 ) {
-  const { ch, trees, groups, sizes, root, hasLookup, last, c } = layout;
+  const { ch, trees, groups, sizes, root, hasLookup, c } = layout;
   const domains = new Map<number, Domain>();
   const get = (log: number) => {
     if (!domains.has(log)) domains.set(log, domain(log));
@@ -371,26 +415,36 @@ export function proveLayout(
     extended: Uint32Array[][] = [],
     commitments: (Tree | undefined)[] = [],
     roots: Hash[] = [];
-  function commit(values: readonly Uint32Array[], isPoly = false) {
+  function* commit(values: readonly Uint32Array[], isPoly = false): Plan<void> {
     const t = roots.length,
       cols = trees[t]!;
     check(cols.length === values.length, 'trace width mismatch');
-    const coefficients = values.map((v, i) => {
+    const coefficients: Uint32Array[] = [],
+      evals: Uint32Array[] = [];
+    for (let i = 0; i < values.length; ) {
       const l = cols[i]!.log;
-      if (isPoly) return v;
-      validate(v, l);
-      return get(l).transform(v, true);
-    });
-    const evals = coefficients.map((v, i) => {
-      if (protocol.store && v.length >= 2 ** 23) protocol.progress?.('extend ' + t + '/' + i);
-      return get(cols[i]!.log + c.logBlowup).transform(v, false);
-    });
+      let j = i;
+      while (j < values.length && cols[j]!.log === l) {
+        if (!isPoly) validate(values[j]!, l);
+        j++;
+      }
+      const part = yield* extend({
+        columns: values.slice(i, j),
+        from: isPoly ? undefined : get(l),
+        to: get(l + c.logBlowup),
+      });
+      for (let k = 0; k < j - i; k++) {
+        coefficients.push(part.coefficients[k]!);
+        evals.push(part.evals[k]!);
+      }
+      i = j;
+    }
     polys.push(coefficients);
     extended.push(evals);
     if (protocol.store) protocol.progress?.('extended ' + t);
     const rows = rowsBySize(cols, evals, c.logBlowup);
     const tree = cols.length
-      ? new Tree(Math.max(...rows.keys()), rows, c.hash, Math.max(...rows.keys()), protocol.store)
+      ? yield* commitTree(Math.max(...rows.keys()), rows, c.hash, Math.max(...rows.keys()), protocol.store)
       : undefined;
     commitments.push(tree);
     const digest = tree?.root ?? emptyRoot(c.hash);
@@ -405,15 +459,16 @@ export function proveLayout(
     extended.push(ext);
     commitments.push(tree);
     roots.push(tree.root);
-  } else commit(preprocessed);
-  commit(trace);
+  } else yield* commit(preprocessed);
+  yield* commit(trace);
+  protocol.progress?.('trace committed');
   const el = protocol.draw();
   const claimedSums: Q[] = [];
   if (hasLookup) {
     const cols: Uint32Array[] = [];
     for (const { p, input, lookup } of layout.components)
       if (lookup.length) {
-        const generated = interaction(
+        const generated = yield* interactionPlan(
           p,
           el,
           input.map((col) => (col.tree === 0 ? preprocessed : trace)[col.idx]!),
@@ -422,21 +477,25 @@ export function proveLayout(
         claimedSums.push(generated.claim);
       }
     protocol.bind(el, claimedSums);
-    commit(cols);
+    yield* commit(cols);
     cols.length = 0;
   }
   protocol.progress?.('interaction');
+  // Some components need an alternate evaluation domain on the CPU.
+  for (const { p, input, lookup } of layout.components) {
+    const other = input.concat(lookup).filter((col) => col.log + c.logBlowup !== p.comp);
+    if (other.length) yield { kind: 'host' as const, cols: other.map((col) => select(polys, col)) };
+  }
   const alpha = draw(ch);
-  commit(
-    composition(
+  yield* commit(
+    yield* composition(
       layout,
       el,
       claimedSums,
       alpha,
+      trace,
       (col, l) =>
-        col.log + c.logBlowup === l
-          ? select(extended, col)
-          : get(l).transform(select(polys, col), false),
+        col.log + c.logBlowup === l ? select(extended, col) : get(l).transform(select(polys, col), false),
       get,
       protocol.progress,
     ),
@@ -465,15 +524,24 @@ export function proveLayout(
             x = doubleX(x);
           }
           let v = zero;
-          const fast = col.log >= 17 ? blockSampler(low) : undefined;
+          const blocks = new Uint32Array(4 * high.length);
+          const sampled = yield* tryArithmetic({ kind: 'sample', poly, low, blocks });
+          const fast = !sampled && col.log >= 17 ? blockSampler(low) : undefined;
           for (let i = 0; i < high.length; i++) {
             const block = poly.subarray(i * 16384, (i + 1) * 16384);
-            v = plus(v, times(high[i]!, fast ? fast(block) : sample(block, low)));
+            const j = 4 * i;
+            const part: Q = sampled
+              ? [blocks[j]!, blocks[j + 1]!, blocks[j + 2]!, blocks[j + 3]!]
+              : fast
+                ? fast(block)
+                : sample(block, low);
+            v = plus(v, times(high[i]!, part));
           }
           select(samples, col).push(v);
         }
       }
   }
+  yield { kind: 'release' as const, cols: polys.flat() };
   polys.length = 0;
   checkSamples(layout, el, claimedSums, samples, point, alpha);
   protocol.progress?.('samples');
@@ -484,7 +552,7 @@ export function proveLayout(
   for (const l of sizes) {
     const cols = groups.get(l)!.filter((col) => col.mask.length);
     if (!cols.length) {
-      columns.set(l, []);
+      columns.set(l, new Uint32Array());
       continue;
     }
     const d = get(l),
@@ -493,25 +561,33 @@ export function proveLayout(
       values = cols.map((col) => select(samples, col));
     const sources = cols.map((col) => select(extended, col));
     const row = rowReader(sources);
-    if (l < 15) {
-      columns.set(l, quotients(values, masks, ps, random, d.x, d.y, row));
-      continue;
-    }
-    const packed = new Uint32Array(4 * d.x.length);
-    for (let i = 0; i < d.x.length; i += 32768) {
-      const chunk = quotients(
-        values,
-        masks,
-        ps,
-        random,
-        d.x.subarray(i, i + 32768),
-        d.y.subarray(i, i + 32768),
-        (j) => row(i + j),
-        packed.subarray(i * 4, (i + 32768) * 4),
-        sources.map((col) => col.subarray(i, i + 32768)),
-      );
-      for (let k = 0; k < chunk.length; k++) packed.set(chunk[k]!, 4 * (i + k));
-    }
+    const packed = packedColumn(d.x.length, protocol.store);
+    const prepared = prepareGroups(values, masks, ps, random);
+    const handled = yield* tryArithmetic({
+      kind: 'quotient',
+      n: d.x.length,
+      groups: prepared,
+      x: d.x,
+      y: d.y,
+      cols: sources,
+      out: packed,
+    });
+    if (handled !== true)
+      for (let i = 0; i < d.x.length; i += 32768) {
+        const chunk = quotients(
+          values,
+          masks,
+          ps,
+          random,
+          d.x.subarray(i, i + 32768),
+          d.y.subarray(i, i + 32768),
+          (j) => row(i + j),
+          packed.subarray(i * 4, (i + 32768) * 4),
+          sources.map((col) => col.subarray(i, i + 32768)),
+          prepared,
+        );
+        for (let k = 0; k < chunk.length; k++) packed.set(chunk[k]!, 4 * (i + k));
+      }
     if (l > 16) {
       foldTables.set(l, { backward: d.backward.slice(0, 2) });
       domains.delete(l);
@@ -525,7 +601,7 @@ export function proveLayout(
     last: final,
     nonce,
     qs,
-  } = proveFri(ch, c, columns, (l) => foldTables.get(l) ?? get(l), protocol.store);
+  } = yield* proveFriPlan(ch, c, columns, (l) => foldTables.get(l) ?? get(l), protocol.store);
   const pos = positions(layout, qs);
   const values = trees.map((t, i) => {
     const out: number[] = [];

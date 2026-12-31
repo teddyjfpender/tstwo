@@ -1,7 +1,7 @@
 import { fastTransform } from './accelerator';
 // Numerical kernels for Stwo's M31[i][u], where i² = -1 and u² = 2+i.
 // Tuples are in the same order as the four u32s in Rust's QM31.
-import { M31, P, addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
+import { powMinusTwo, P, addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
 import { QM31 } from '../fields/qm31';
 
 export type Q = [number, number, number, number];
@@ -14,7 +14,10 @@ export function unbox(v: QM31): Q {
   return [v.c0.real.value, v.c0.imag.value, v.c1.real.value, v.c1.imag.value];
 }
 export const box = (v: Q) => QM31.from_u32_unchecked(...v);
-export const inv = (v: number) => M31.from_u32_unchecked(v).inverse().value;
+export function inv(v: number) {
+  check(v !== 0, '0 has no inverse');
+  return powMinusTwo(v);
+}
 export const neg = (v: number) => (v === 0 ? 0 : P - v);
 export const plus = (x: Q, y: Q): Q => [
   add(x[0], y[0]),
@@ -36,7 +39,18 @@ export const scale = (x: Q, y: number): Q => [
 ];
 export const conjugate = (x: Q): Q => [x[0], x[1], neg(x[2]), neg(x[3])];
 export const equal = (x: Q, y: Q) => x.every((v, i) => v === y[i]);
-export const inverse = (v: Q): Q => unbox(box(v).inverse());
+// Invert via the two quadratic norms, keeping all intermediates unboxed.
+export function inverse([a,b,c,d]: Q): Q {
+  const r = sub(mul(c,c), mul(d,d)), s = mul(add(c,c), d);
+  const x = sub(sub(mul(a,a), mul(b,b)), sub(add(r,r),s));
+  const y = sub(mul(add(a,a), b), add(add(s,s),r));
+  const k = inv(add(mul(x,x), mul(y,y)));
+  const u = mul(k,x), v = mul(k,y);
+  return [
+    add(mul(a,u), mul(b,v)), sub(mul(b,u), mul(a,v)),
+    neg(add(mul(c,u), mul(d,v))), sub(mul(c,v), mul(d,u)),
+  ];
+}
 
 export function times(x: Q, y: Q): Q {
   const a = x[0],
@@ -154,6 +168,12 @@ export class Domain {
   transform(input: Uint32Array, interpolate: boolean): Uint32Array {
     const n = this.x.length;
     check(interpolate ? input.length === n : input.length <= n, 'incorrect FFT length');
+    // A zero trace and its extension vanish on every domain.
+    if (n >= 16384) {
+      let i = 0;
+      while (i < input.length && input[i] === 0) i++;
+      if (i === input.length) return new Uint32Array(n);
+    }
     const fast = fastTransform(
       input,
       n,

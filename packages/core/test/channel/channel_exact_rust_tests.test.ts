@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach } from 'vitest';
+import { describe, test, expect } from 'vitest';
 import { Blake2sChannel } from '../../src/channel/blake2';
 import { Poseidon252Channel, FieldElement252 } from '../../src/channel/poseidon';
 import { LoggingChannel } from '../../src/channel/logging_channel';
@@ -262,13 +262,13 @@ describe('World-Leading Improvements Validation', () => {
   describe('API Hygiene', () => {
     test('should prevent direct construction of ChannelTime', () => {
       // ChannelTime constructor is private, must use factory methods
-      expect(() => new (ChannelTime as any)()).toThrow();
+      expect(() => Reflect.construct(ChannelTime, [])).toThrow();
     });
 
     test('should prevent direct construction of channels', () => {
       // Channel constructors are private, must use factory methods
-      expect(() => new (Blake2sChannel as any)()).toThrow();
-      expect(() => new (Poseidon252Channel as any)()).toThrow();
+      expect(() => Reflect.construct(Blake2sChannel, [])).toThrow();
+      expect(() => Reflect.construct(Poseidon252Channel, [])).toThrow();
     });
 
     test('should provide immutable channel time access', () => {
@@ -277,7 +277,7 @@ describe('World-Leading Improvements Validation', () => {
       
       // Should be read-only
       expect(() => {
-        (channelTime as any).n_challenges = 999;
+        Object.assign(channelTime, { n_challenges: 999 });
       }).toThrow();
     });
   });

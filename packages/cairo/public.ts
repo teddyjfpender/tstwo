@@ -63,17 +63,36 @@ export function reader(cols: Uint32Array[]) {
     return r;
   };
 }
+// Retain 64 MiB of digest levels instead of the full 2 GiB public tree.
+export const keep = 20;
+export function publicRows(ext: Uint32Array[], pedersen = false) {
+  const info = publicColumns(pedersen, []), rows: Rows = new Map();
+  for (const l of new Set(info.map(v => v.log)))
+    rows.set(l + 1, reader(ext.filter((_, i) => info[i]!.log === l)));
+  return rows;
+}
 export type PointColumns = { raw: Uint32Array[]; polys: Uint32Array[]; ext: Uint32Array[] };
+// A level-17 digest covers 256, 128, 64 and 32 extended sequence
+// values at heights 25 through 22 respectively.
+export const frontierBytes = 32 << 17;
+export const pageBytes = 4 * (256 + 128 + 64 + 32);
+export type PublicReader = (offset: number, bytes: number) => Promise<Uint8Array>;
 export interface Preparation {
+  readPublic?: PublicReader;
+  /** Optional level 17 of the public commitment. The prover checks the canonical root. */
+  frontier?: Uint8Array;
   pointColumns?: PointColumns;
   pedersen?: boolean;
   store?: (name: string, data: Uint8Array) => Uint8Array;
 }
 export function preprocess({
   pedersen = false,
+  readPublic,
+  frontier,
   pointColumns,
   store = (_, v) => v,
 }: Preparation = {}) {
+  if (readPublic && frontier?.length !== frontierBytes) throw Error('invalid public index');
   const save = (name: string, v: Uint32Array) => {
     const b = store(name, new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
     return new Uint32Array(b.buffer, b.byteOffset, v.length);
@@ -88,6 +107,11 @@ export function preprocess({
     ext: Uint32Array[] = [];
   let d: Domain | undefined, e: Domain | undefined;
   for (const [i, { name, log, value }] of info.entries()) {
+    if (readPublic && log > 20) {
+      polys.push(new Uint32Array());
+      ext.push(new Uint32Array(2 ** (log + 1)));
+      continue;
+    }
     if (pointColumns && name.startsWith('pedersen_points_')) {
       const j = Number(name.slice(16));
       polys.push(pointColumns.polys[j]!);
@@ -105,10 +129,33 @@ export function preprocess({
     polys.push(save('p' + i, a));
     ext.push(save('x' + i, e!.transform(a, false)));
   }
-  const rows: Rows = new Map();
-  for (const l of new Set(info.map((v) => v.log)))
-    rows.set(l + 1, reader(ext.filter((_, i) => info[i]!.log === l)));
-  const tree = new Tree(25, rows, 'blake2s', 25, (l, v) => store('t' + l, v));
+  const rows = publicRows(ext, pedersen);
+  const depth = frontier ? 17 : keep;
+  const roots = frontier ? Uint8Array.from(frontier) : new Uint8Array(32 * 2 ** depth);
+  if (!frontier) Tree.fillFrontier(25, depth, rows, roots);
+  const tree = Tree.fromFrontier(25, depth, rows, roots);
   return { tree, polys, ext, pedersen, points };
+}
+
+// Only the queried subtrees of unused large sequence columns are needed.
+// Verify each subtree against the authenticated level before opening it.
+export async function loadPages(p: Pick<Preprocessing, 'tree' | 'ext'>, read: PublicReader, qs: number[], max: number) {
+  const pages = new Set(qs.map(q => q >>> (max - 17)));
+  const rows = publicRows(p.ext), roots = new Uint8Array(frontierBytes);
+  for (const index of pages) {
+    const bytes = await read(frontierBytes + index * pageBytes, pageBytes);
+    if (bytes.byteLength !== pageBytes) throw Error('invalid public page length');
+    const words = new Uint32Array(Uint8Array.from(bytes).buffer);
+    let at = 0;
+    for (const col of p.ext.slice(0, 4)) {
+      const n = col.length >>> 17;
+      col.set(words.subarray(at, at + n), index * n);
+      at += n;
+    }
+
+    Tree.fillFrontier(25, 17, rows, roots, index, index + 1);
+    if (!roots.subarray(index * 32, (index + 1) * 32).every((v, j) => v === p.tree.levels[17]![32 * index + j]))
+      throw Error('incorrect public page');
+  }
 }
 export type Preprocessing = ReturnType<typeof preprocess>;

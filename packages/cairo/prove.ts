@@ -1,10 +1,11 @@
+import { run } from '../core/src/stark/plan';
 import { Blake2sChannel } from '../core/src/channel/blake2';
-import { proveLayout, checkSamples, type Col } from '../core/src/stark';
-import { grind, mix, draw } from '../core/src/stark/fri';
+import { layoutPlan, checkSamples, type Col } from '../core/src/stark';
+import { grind, mix, draw, type LayerStore } from '../core/src/stark/fri';
 import { batches, interactionMasks, type drawRelations } from '../core/src/stark/logup';
 import { box, randomPoint, one, check, unbox, times, type Q } from '../core/src/stark/math';
 import { executeCairo } from './vm';
-import { adaptCairo } from './adapter';
+import { adaptCairo, type VmOutput } from './adapter';
 import { expandWitness } from './witness';
 import { type Preprocessing, publicColumns, ranges, preprocess } from './public';
 import { mixCairoClaim, checkNativeCairo } from './check';
@@ -122,12 +123,12 @@ function layout(w: Witness, root: Uint8Array, powBits: number, queries: number, 
   };
 }
 
-const publicRoot = (pedersen: boolean) =>
+export const publicRoot = (pedersen: boolean) =>
   pedersen
     ? 'ef02228a59997c478853657909348a95fd09ec87abf834708503721ed40af070'
     : 'bb1af3e6a51ad4390f6a24f8637c2e2a6f1d5dd8e6933cd1b2e22230125e93c2';
 export interface ProvingOptions {
-  storeLayer?: (log: number, v: Uint8Array) => Uint8Array;
+  storeLayer?: LayerStore;
   preprocessed?: Preprocessing;
   powBits?: number;
   queries?: number;
@@ -136,25 +137,29 @@ export interface ProvingOptions {
 /** Generate an all_cairo_stwo proof without a Rust runtime. The default
  * parameters match the low-security interoperability suite. */
 export function proveCairoStandalone(program: Uint8Array, opts: ProvingOptions = {}) {
-  const w = expandWitness(adaptCairo(executeCairo(program)));
+  return run(cairoPlan(program, opts));
+}
+export function* cairoPlan(program: Uint8Array | VmOutput, opts: ProvingOptions = {}) {
+  const w = expandWitness(adaptCairo(program instanceof Uint8Array ? executeCairo(program) : program));
   opts.progress?.('witness');
   const needsPoints = w.claim.pedersen_context.claim !== null;
   const cached = opts.preprocessed ?? preprocess({ pedersen: needsPoints });
   check(!needsPoints || cached.pedersen, 'Pedersen execution needs canonical preprocessing');
   const root = publicRoot(cached.pedersen);
-  check(Buffer.from(cached.tree.root).toString('hex') === root, 'unexpected Cairo preprocessed root');
+  check(Array.from(cached.tree.root, b => b.toString(16).padStart(2, '0')).join('') === root, 'unexpected Cairo preprocessed root');
   opts.progress?.('preprocessing');
   const l = layout(w, cached.tree.root, opts.powBits ?? 8, opts.queries ?? 18, cached.pedersen);
   const { ch } = l;
   const pp = publicColumns(cached.pedersen, cached.points).map((col, i) => {
     if (!l.trees[0]![i]!.mask.length) return new Uint32Array();
+    check(cached.polys[i]!.length, 'large active sequence requires full preprocessing');
     if (col.name.startsWith('pedersen_points_')) return cached.points[Number(col.name.slice(16))]!;
     const v = new Uint32Array(2 ** col.log);
     for (let j = 0; j < v.length; j++) v[j] = col.value(j);
     return v;
   });
   let interaction_pow = 0;
-  const { proof, claimedSums } = proveLayout(
+  const { proof, claimedSums } = yield* layoutPlan(
     l,
     w.components.flatMap((v) => v.cols),
     pp,
@@ -201,9 +206,9 @@ export function checkCairoExecution(
   const raw = JSON.parse(new TextDecoder().decode(json));
   const p = parseStark(raw.stark_proof);
   check(JSON.stringify(raw.claim) === JSON.stringify(w.claim), 'unexpected Cairo execution');
-  const root = Buffer.from(publicRoot(params.pedersen), 'hex');
+  const root = Uint8Array.from(publicRoot(params.pedersen).match(/../g)!, b => parseInt(b, 16));
   check(
-    root.equals(p.roots[0]!) &&
+    p.roots[0]?.length === root.length && root.every((v, i) => p.roots[0]![i] === v) &&
       p.roots.length === 4 &&
       p.config.logBlowup === 1 &&
       p.config.logLast === 0 &&

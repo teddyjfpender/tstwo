@@ -11,25 +11,32 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       
-      # Temporarily skip linting during development
-      # - name: Lint
-      #   run: bun run lint
+      - name: Lint
+        run: bun run lint
       
       - name: Build
         run: bun run build
       
       - name: Test with coverage
         run: bun run coverage
+
+      - name: Check the browser build and lane model
+        run: |
+          node bench/assurance/rebuild.mjs
+          bun bench/assurance/mutations.mjs
 
       - name: Prove Cairo bitwise and check the full Rust proof digest
         run: |
@@ -49,4 +56,43 @@ jobs:
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage/lcov.info,coverage/simd/lcov.info
+          disable_search: true
           slug: teddyjfpender/tstwo
+
+  browser-parity:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: node_modules/.bin/playwright-core install --with-deps ${{ matrix.engine }}
+      - run: bun run test:browser
+        env:
+          ENGINE: ${{ matrix.engine }}
+          SOFTWARE: ${{ matrix.engine == 'chromium' && '1' || '0' }}
+          CPU_ONLY: ${{ matrix.engine == 'chromium' && '0' || '1' }}
+      - name: Compare low-memory WebGPU proofs and claims with Rust fixtures
+        if: matrix.engine == 'chromium'
+        run: SOFTWARE=1 LOW_MEMORY=1 node bench/browser.mjs
+
+  models:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o "$RUNNER_TEMP/lean.zst"
+          echo "6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe  $RUNNER_TEMP/lean.zst" | sha256sum --check
+          tar --zstd -xf "$RUNNER_TEMP/lean.zst" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/lean-4.19.0-linux/bin/lean" assurance/Arithmetic.lean
+      - run: npx --yes @informalsystems/quint@0.35.1 run assurance/Pool.qnt --backend=typescript --invariant=safe --max-samples=1000 --max-steps=30 --seed=69

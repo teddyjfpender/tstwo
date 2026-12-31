@@ -1,3 +1,4 @@
+import type { SampleGroup } from './plan';
 import { canPackQuotient, fastQuotient } from './accelerator';
 import { addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
 import {
@@ -27,35 +28,15 @@ export function quotients(
   row: (i: number) => ArrayLike<number>,
   destination?: Uint32Array,
   sources?: Uint32Array[],
+  prepared?: SampleGroup[],
 ): Q[] {
-  const groups = new Map<number, { cols: number[]; values: Q[] }>();
-  offsets.forEach((mask, col) =>
-    mask.forEach((m, j) => {
-      if (!groups.has(m)) groups.set(m, { cols: [], values: [] });
-      const g = groups.get(m)!;
-      g.cols.push(col);
-      g.values.push(samples[col]![j]!);
-    }),
-  );
-  if (!groups.size) return Array<Q>(xs.length).fill(zero);
-  const packed = destination && canPackQuotient(xs.length, samples.length) ? destination : undefined;
+  const groups = prepared ?? prepareGroups(samples, offsets, points, random);
+  if (!groups.length) return Array<Q>(xs.length).fill(zero);
+  const packed =
+    destination && canPackQuotient(xs.length, samples.length) ? destination : undefined;
   let first = true;
   const out: Q[] = [];
-  for (const [m, { cols, values }] of groups) {
-    const { x, y } = points.get(m)!;
-    const c = minus(conjugate(y), y);
-    check(!equal(c, zero), 'degenerate conjugate line');
-    let power = one,
-      slope = zero,
-      intercept = zero;
-    const weights: Q[] = [];
-    for (const v of values) {
-      power = times(power, random);
-      const a = minus(conjugate(v), v);
-      slope = plus(slope, times(power, a));
-      intercept = plus(intercept, times(power, minus(times(v, c), times(a, y))));
-      weights.push(times(power, c));
-    }
+  for (const { x, y, slope, intercept, weights, cols, power } of groups) {
     {
       const fast = fastQuotient(
         x,
@@ -77,9 +58,10 @@ export function quotients(
         continue;
       }
       if (fast) {
-        if (groups.size === 1) return fast;
+        if (groups.length === 1) return fast;
         if (!out.length) for (let i = 0; i < xs.length; i++) out.push(fast[i]!);
-        else for (let i = 0; i < xs.length; i++) out[i] = plus(times(out[i] ?? zero, power), fast[i]!);
+        else
+          for (let i = 0; i < xs.length; i++) out[i] = plus(times(out[i] ?? zero, power), fast[i]!);
         continue;
       }
     }
@@ -118,4 +100,40 @@ export function quotients(
     }
   }
   return out;
+}
+
+export function prepareGroups(
+  samples: Q[][],
+  offsets: number[][],
+  points: Map<number, Point>,
+  random: Q,
+) {
+  const groups = new Map<number, { cols: number[]; values: Q[] }>();
+  offsets.forEach((mask, col) =>
+    mask.forEach((m, j) => {
+      if (!groups.has(m)) groups.set(m, { cols: [], values: [] });
+      const g = groups.get(m)!;
+      g.cols.push(col);
+      g.values.push(samples[col]![j]!);
+    }),
+  );
+  const result: SampleGroup[] = [];
+  for (const [m, { cols, values }] of groups) {
+    const { x, y } = points.get(m)!;
+    const c = minus(conjugate(y), y);
+    check(!equal(c, zero), 'degenerate conjugate line');
+    let power = one,
+      slope = zero,
+      intercept = zero;
+    const weights: Q[] = [];
+    for (const v of values) {
+      power = times(power, random);
+      const a = minus(conjugate(v), v);
+      slope = plus(slope, times(power, a));
+      intercept = plus(intercept, times(power, minus(times(v, c), times(a, y))));
+      weights.push(times(power, c));
+    }
+    result.push({ x, y, slope, intercept, weights, cols, power });
+  }
+  return result;
 }

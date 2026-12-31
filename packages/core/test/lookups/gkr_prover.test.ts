@@ -8,7 +8,6 @@ import {
   proveBatch,
   correctSumAsPolyInFirstVariable
 } from '../../src/lookups/gkr_prover';
-import type { GkrOps } from '../../src/lookups/gkr_prover';
 import { Mle } from '../../src/lookups/mle';
 import { UnivariatePoly, eq, randomLinearCombination } from '../../src/lookups/utils';
 import { GkrArtifact, GkrBatchProof, GkrMask } from '../../src/lookups/gkr_verifier';
@@ -49,7 +48,7 @@ function generateRandomSecureFields(count: number, channel: Channel): SecureFiel
  * Helper function to generate random BaseField values
  */
 function generateRandomBaseFields(count: number, channel: Channel): BaseField[] {
-  return Array.from({ length: count }, () => BaseField.from(Math.floor(Math.random() * 1000)));
+  return channel.draw_felts(count).map(x => x.c0.real);
 }
 
 describe('GKR Prover', () => {

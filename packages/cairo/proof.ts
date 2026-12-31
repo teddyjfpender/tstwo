@@ -91,7 +91,7 @@ export function assertProgram(data: Uint8Array, proof: Uint8Array) {
       'bad program word',
     );
     const value = limbs.reduceRight((v, w) => (v << 32n) + BigInt(w), 0n);
-    check(typeof program[i] === 'string' && BigInt(program[i]!) === value, 'wrong Cairo program');
+    check(typeof program[i] === 'string' && BigInt(program[i]) === value, 'wrong Cairo program');
   }
 }
 
@@ -138,7 +138,10 @@ export function encodeNativeCairoProof(proof: Uint8Array) {
   encodeField(p.claim, 'claim', '');
   u64(p.interaction_pow);
   encodeField(p.interaction_claim, 'interaction_claim', '');
-  return { stark, bincode: Buffer.concat([Uint8Array.from(bytes), stark]) };
+  const bincode = new Uint8Array(bytes.length + stark.length);
+  bincode.set(bytes);
+  bincode.set(stark, bytes.length);
+  return { stark, bincode };
 }
 
 export const feltJson = ([a, b, c, d]: Q): Felt => [

@@ -1,0 +1,220 @@
+{
+  "unit": "ms",
+  "runtime": "Chromium 137.0.7151.0, 8 WASM lanes, shared Linux host",
+  "parameters": {
+    "queries": 18,
+    "powBits": 8
+  },
+  "comparison": "First proof is cold. Later proofs reuse public preprocessing only. Kernel and worker startup and independent verification are outside the timer. Single session per variant. Host load varied. Some discarded trials overlapped build or lint work.",
+  "baseline": "ce264b1",
+  "implementation": "5dd222f",
+  "isolated": {
+    "runtime": "Bun 1.3.5, six alternating pairs after one warmup pair, equality checked after each pair, rounded milliseconds",
+    "scan": "4 limbs, 2^20 rows. Inputs nonzero every 97 rows. Previous circle-index loop vs complementary pairs. Includes a copy of each limb.",
+    "hash": "Eight lanes, 2^18 rows of 16 or 32 words. Row packing vs direct columns.",
+    "samples": {
+      "scan": {
+        "before": [
+          1693,
+          595,
+          1896,
+          1691,
+          586,
+          1669
+        ],
+        "after": [
+          390,
+          383,
+          425,
+          312,
+          262,
+          291
+        ]
+      },
+      "hash16": {
+        "before": [
+          69,
+          52,
+          55,
+          64,
+          62,
+          72
+        ],
+        "after": [
+          25,
+          75,
+          23,
+          45,
+          36,
+          23
+        ]
+      },
+      "hash32": {
+        "before": [
+          68,
+          67,
+          81,
+          632,
+          104,
+          76
+        ],
+        "after": [
+          26,
+          31,
+          27,
+          28,
+          61,
+          48
+        ]
+      }
+    }
+  },
+  "baselineOpcode": [
+    {
+      "ms": 45932.5
+    },
+    {
+      "ms": 16068.779999997467
+    }
+  ],
+  "all_opcode_componentsProof": {
+    "bytes": 452350,
+    "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886"
+  },
+  "wholeColumnTrial": [
+    {
+      "ms": 36450.49500000104
+    },
+    {
+      "ms": 20416.66500000283
+    }
+  ],
+  "domainCacheAndScanTrial": [
+    {
+      "ms": 50250.734999999404
+    },
+    {
+      "ms": 24748.164999999106
+    },
+    {
+      "ms": 30632.460000000894
+    }
+  ],
+  "domainCacheScanAndHashTrial": [
+    {
+      "ms": 45579.37999999896
+    },
+    {
+      "ms": 21044.945000000298
+    },
+    {
+      "ms": 24571.109999999404
+    }
+  ],
+  "bitwise": [
+    {
+      "ms": 36194.050000000745,
+      "stages": {
+        "public data ready": 25226.03,
+        "witness": 231.45,
+        "preprocessing": 0.045,
+        "trace committed": 1187.54,
+        "grind": 535.75,
+        "logup": 757.44,
+        "interaction": 1290.75,
+        "composition": 2023.56,
+        "samples": 417.94,
+        "quotients": 1364.49,
+        "fri": 2946.1,
+        "finish": 212.955
+      }
+    },
+    {
+      "ms": 10405.23999999836,
+      "stages": {
+        "witness": 47.375,
+        "preprocessing": 0.04,
+        "trace committed": 782.03,
+        "grind": 538.645,
+        "logup": 572.375,
+        "interaction": 1119.065,
+        "composition": 2174.75,
+        "samples": 620.3,
+        "quotients": 1187.93,
+        "fri": 2325.545,
+        "finish": 1037.185
+      }
+    },
+    {
+      "ms": 7121.794999998063,
+      "stages": {
+        "witness": 62.55,
+        "preprocessing": 0.03,
+        "trace committed": 809.99,
+        "grind": 243.99,
+        "logup": 219.85,
+        "interaction": 1175.38,
+        "composition": 2032.555,
+        "samples": 298.935,
+        "quotients": 694.345,
+        "fri": 1519.355,
+        "finish": 64.815
+      }
+    }
+  ],
+  "bitwiseProof": {
+    "bytes": 261798,
+    "sha256": "80340b3102514175a44d1e663b429f82f5c80ea70742998c47dff6e1660714dc"
+  },
+  "opcode": [
+    {
+      "ms": 46765.75499999896,
+      "stages": {
+        "public data ready": 20954.81,
+        "witness": 516.73,
+        "preprocessing": 0.255,
+        "trace committed": 3359.96,
+        "grind": 420.13,
+        "logup": 1776.73,
+        "interaction": 4701.74,
+        "composition": 6173.85,
+        "samples": 627.105,
+        "quotients": 2500.775,
+        "fri": 5001.17,
+        "finish": 732.5
+      }
+    },
+    {
+      "ms": 18991,
+      "stages": {
+        "witness": 189.365,
+        "preprocessing": 1.22,
+        "trace committed": 1879.725,
+        "grind": 398.41,
+        "logup": 1018.825,
+        "interaction": 3144.695,
+        "composition": 4944.295,
+        "samples": 1045.545,
+        "quotients": 2230.23,
+        "fri": 3885.105,
+        "finish": 253.585
+      }
+    },
+    {
+      "ms": 24579.390000000596,
+      "stages": {
+        "witness": 309.465,
+        "preprocessing": 0.51,
+        "trace committed": 2011.1,
+        "grind": 245.31,
+        "logup": 1072.475,
+        "interaction": 5097.175,
+        "composition": 6319.585,
+        "samples": 674.235,
+        "quotients": 3557.845,
+        "fri": 5102.97,
+        "finish": 188.72
+      }
+    }
+  ]
+}

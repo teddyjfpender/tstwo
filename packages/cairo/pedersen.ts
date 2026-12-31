@@ -1,6 +1,41 @@
-import { ProjectivePoint } from '@scure/starknet';
-import { inv, mod } from './vm';
+import { mod, inv, prime } from './felt';
 import { check } from '../core/src/stark/math';
+
+// Jacobian coordinates for the public Cairo Pedersen tables. Variable time,
+// for witness generation only. Z = 0 denotes the identity.
+class ProjectivePoint {
+  constructor(readonly x: bigint, readonly y: bigint, readonly z: bigint) {}
+  negate() { return new ProjectivePoint(this.x, mod(-this.y), this.z); }
+  toAffine() {
+    const t = inv(this.z), t2 = mod(t * t);
+    return { x: mod(this.x * t2), y: mod(this.y * t2 * t) };
+  }
+  double() {
+    const { x, y, z } = this;
+    const yy = mod(y * y), zz = mod(z * z);
+    const s = mod(4n * x * yy), m = mod(3n * x * x + zz * zz);
+    const nx = mod(m * m - 2n * s);
+    return new ProjectivePoint(nx, mod(m * (s - nx) - 8n * yy * yy), mod(2n * y * z));
+  }
+  add(q: ProjectivePoint): ProjectivePoint {
+    if (!this.z) return q;
+    if (!q.z) return this;
+    const a = mod(this.z * this.z), b = mod(q.z * q.z);
+    const u = mod(this.x * b), s = mod(this.y * b * q.z);
+    const h = mod(q.x * a - u), r = mod(q.y * a * this.z - s);
+    if (!h && !r) return this.double();
+    const hh = mod(h * h), hhh = mod(hh * h), v = mod(u * hh);
+    const x = mod(r * r - hhh - 2n * v);
+    return new ProjectivePoint(x, mod(r * (v - x) - s * hhh), mod(this.z * q.z * h));
+  }
+  multiplyUnsafe(n: bigint) {
+    let acc = new ProjectivePoint(1n, 1n, 0n);
+    for (let p: ProjectivePoint = this; n > 0n; n >>= 1n, p = p.double())
+      if (n & 1n) acc = acc.add(p);
+    return acc;
+  }
+}
+
 
 // Standard Stark curve shift and generators, in the order used by Cairo.
 const [shift, p0, p1, p2, p3] = [
@@ -131,4 +166,11 @@ export function fillPedersen(columns: Uint32Array[], lane = 0, lanes = 1, collec
   }
   // Lane zero owns the first row and the padding that repeats it.
   if (lane === 0) for (const col of columns) col.fill(col[0]!, offset);
+}
+
+export function pedersen(x: bigint, y: bigint) {
+  check(x >= 0n && x < prime && y >= 0n && y < prime, 'noncanonical Pedersen input');
+  const mask = (1n << 248n) - 1n;
+  return shift.add(p0.multiplyUnsafe(x & mask)).add(p1.multiplyUnsafe(x >> 248n))
+    .add(p2.multiplyUnsafe(y & mask)).add(p3.multiplyUnsafe(y >> 248n)).toAffine().x;
 }

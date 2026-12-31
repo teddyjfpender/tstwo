@@ -105,7 +105,7 @@ describe('Blake3Hash', () => {
       bytes: hash1.asBytes(),
       asBytes: () => hash1.asBytes(),
       toString: () => hash1.toString(),
-      equals: (other: any) => false, // Not needed as instanceof check fails first
+      equals: (_other: unknown) => false, // Not needed as instanceof check fails first
     };
     expect(hash1.equals(fakeHash as HashLike)).toBe(false);
   });

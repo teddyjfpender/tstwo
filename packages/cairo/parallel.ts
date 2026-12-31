@@ -4,9 +4,8 @@ import { fillPedersen } from './pedersen';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { Domain } from '../core/src/stark/math';
 import { hashPacked, setHashBatch, enableProverKernels } from '../core/src/stark/accelerator';
-import { hashLevel } from '../core/src/stark/hash';
 import { Tree } from '../core/src/stark/merkle';
-import { publicColumns, reader, type Preprocessing } from './public';
+import { publicColumns, publicRows, keep, type Preprocessing } from './public';
 
 type Task =
   | { op: 'fft'; indices: number[] }
@@ -17,7 +16,7 @@ type Task =
       from: number;
       n: number;
       out: Uint8Array;
-      children?: Uint8Array;
+
       cols: Uint32Array[];
     };
 const columns = publicColumns();
@@ -47,16 +46,8 @@ function run(task: Task): Result {
     return [];
   }
   if (task.op === 'hash') {
-    const { n, from, children, out, cols } = task;
-    const read = reader(cols);
-    out.set(
-      hashLevel(
-        n,
-        children?.subarray(64 * from, 64 * (from + n)),
-        cols.length ? (i) => read(i + from) : undefined,
-      ),
-      32 * from,
-    );
+    const { n, from, out, cols } = task;
+    Tree.fillFrontier(25, keep, publicRows(cols), out, from, from + n);
     return [];
   }
   const share = (v: Uint32Array) => {
@@ -130,33 +121,14 @@ export async function parallelPreprocess(wasm: Uint8Array, count: number): Promi
         }
       }),
     );
-    const levels: Uint8Array[] = [];
-    for (let l = 25; l >= 0; l--) {
-      const n = 2 ** l,
-        children = levels[l + 1],
-        cols = ext.filter((_, i) => columns[i]!.log + 1 === l);
-      if (l <= 16) {
-        levels[l] = hashLevel(n, children, cols.length ? reader(cols) : undefined);
-        continue;
-      }
-      const out = new Uint8Array(new SharedArrayBuffer(n * 32));
-      const block = Math.ceil(n / (4 * count)) * 4;
-      await Promise.all(
-        workers.map((worker, i) => {
-          const from = i * block;
-          return dispatch(worker, {
-            op: 'hash',
-            n: Math.min(block, n - from),
-            from,
-            out,
-            cols,
-            children,
-          });
-        }),
-      );
-      levels[l] = out;
-    }
-    return { polys, ext, tree: Tree.fromLevels(levels), pedersen: false, points: [] };
+    const size = 2 ** keep, out = new Uint8Array(new SharedArrayBuffer(size * 32));
+    const batch = Math.ceil(size / (4 * count)) * 4;
+    await Promise.all(workers.map((worker, i) => {
+      const from = i * batch;
+      return dispatch(worker, { op: 'hash', n: Math.min(batch, size - from), from, out, cols: ext });
+    }));
+    const tree = Tree.fromFrontier(25, keep, publicRows(ext), out);
+    return { polys, ext, tree, pedersen: false, points: [] };
   } finally {
     await Promise.all(workers.map((w) => w.terminate()));
   }

@@ -1,10 +1,12 @@
+import { tryArithmetic } from './plan';
+import { commitTree, run, type Plan } from './plan';
 import { fastGrind, fastFold } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { Poseidon252MerkleChannel } from '../vcs/poseidon252_merkle';
 import { felt } from './poseidon';
 import { Queries } from '../queries';
 import { Block } from './hash';
-import { Blake2sChannel } from '../channel/blake2';
+import type { Blake2sChannel } from '../channel/blake2';
 import { Blake2sHash, Blake2sHasher } from '../vcs/blake2_hash';
 import type { Config, Layer, Proof } from './codec';
 import {
@@ -24,7 +26,17 @@ import {
   unbox,
   zero,
 } from './math';
-import { type Hash, type Positions, type Rows, Tree, foldPositions, pairs, verifyTree } from './merkle';
+
+import {
+  Tree,
+  type LayerStore,
+  type Hash,
+  type Positions,
+  type Rows,
+  foldPositions,
+  pairs,
+  verifyTree,
+} from './merkle';
 
 export type Transcript = Blake2sChannel | Poseidon252Channel;
 export function mix(ch: Transcript, root: Hash) {
@@ -33,9 +45,11 @@ export function mix(ch: Transcript, root: Hash) {
 }
 export const draw = (ch: Transcript) => unbox(ch.draw_felt());
 
-export function grind(ch: Transcript, bits: number): bigint {
+// A caller can bound a search by high nonce words. The default covers all u64 values.
+export function grind(ch: Transcript, bits: number, highWords = 2 ** 32): bigint {
+  check(Number.isSafeInteger(highWords) && highWords >= 0 && highWords <= 2 ** 32, 'invalid nonce range');
   if (ch instanceof Poseidon252Channel) {
-    for (let i = 0n; i < 1n << 64n; i++) {
+    for (let i = 0n, end = BigInt(highWords) << 32n; i < end; i++) {
       const candidate = ch.clone();
       candidate.mix_u64(i);
       if (candidate.trailing_zeros() >= bits) return i;
@@ -44,14 +58,14 @@ export function grind(ch: Transcript, bits: number): bigint {
   }
   const block = new Block();
   const bytes = ch.digestBytes();
-  const nonce = fastGrind(bytes, bits);
+  const nonce = fastGrind(bytes, bits, highWords);
   if (nonce !== undefined) return nonce;
   const input = new DataView(bytes.buffer, bytes.byteOffset);
   for (let j = 0; j < 8; j++) block.words[j] = input.getUint32(4 * j, true);
   const digest = new Uint8Array(32),
     view = new DataView(digest.buffer);
   const mask = 2 ** bits - 1;
-  for (let hi = 0; hi < 2 ** 32; hi++) {
+  for (let hi = 0; hi < highWords; hi++) {
     block.words[9] = hi;
     for (let lo = 0; lo < 2 ** 32; lo++) {
       block.words[8] = lo;
@@ -104,24 +118,25 @@ function evaluateLast(coeffs: Q[], x: number): Q {
 
 // Large FRI columns use contiguous coordinate limbs. Empty columns denote
 // the all-zero quotient for a height without sampled columns.
-export type FriColumn = Q[] | Uint32Array;
+export type FriColumn = Uint32Array;
 function read(v: FriColumn, i: number): Q {
   if (!v.length) return zero;
-  if (!(v instanceof Uint32Array)) return v[i]!;
   return [v[4 * i]!, v[4 * i + 1]!, v[4 * i + 2]!, v[4 * i + 3]!];
 }
 type FullLayer = { tree: Tree; columns: ReadonlyMap<number, FriColumn> };
-function commit(
+function* commit(
   ch: Transcript,
   log: number,
   columns: ReadonlyMap<number, FriColumn>,
   store?: LayerStore,
-): FullLayer {
+): Plan<FullLayer> {
   const rows: Rows = new Map();
+  rows.columns = new Map();
   let dense = -1;
   for (const [l, v] of columns) {
     if (v.length) dense = Math.max(dense, l);
-    if (v instanceof Uint32Array) {
+    if (v.length) {
+      rows.columns.set(l, [v]);
       const row = new Uint32Array(4);
       rows.set(l, (i) => {
         for (let j = 0; j < 4; j++) row[j] = v[4 * i + j]!;
@@ -129,7 +144,7 @@ function commit(
       });
     } else rows.set(l, (i) => read(v, i));
   }
-  const tree = new Tree(
+  const tree = yield* commitTree(
     log,
     rows,
     ch instanceof Poseidon252Channel ? 'poseidon252' : 'blake2s',
@@ -153,8 +168,11 @@ function open({ tree, columns }: FullLayer, qs: number[]): Layer {
 
 // The first tree commits to one circle quotient per distinct degree.
 // Each smaller column joins the line accumulator at its own folded size.
-export type LayerStore = (log: number, data: Uint8Array) => Uint8Array;
-export function commitFri(
+export type { LayerStore };
+export function packedColumn(n: number, store?: LayerStore) {
+  return typeof store === 'object' && n >= 2 ** 20 ? store.allocate(4 * n) : new Uint32Array(4 * n);
+}
+export function* commitFriPlan(
   ch: Transcript,
   c: Config,
   columns: ReadonlyMap<number, FriColumn>,
@@ -162,10 +180,15 @@ export function commitFri(
   store?: LayerStore,
 ) {
   const max = Math.max(...columns.keys());
-  const trees = [commit(ch, max, columns, store)];
-  let line: FriColumn = [];
+  const trees = [yield* commit(ch, max, columns, store)];
+  let line: FriColumn = new Uint32Array();
+  let pending: Tree | undefined;
   for (let l = max; l > c.logBlowup + c.logLast; l--) {
-    if (l < max) trees.push(commit(ch, l, new Map([[l, line]]), store));
+    if (pending) {
+      mix(ch, pending.root);
+      trees.push({ tree: pending, columns: new Map([[l, line]]) });
+      pending = undefined;
+    } else if (l < max) trees.push(yield* commit(ch, l, new Map([[l, line]]), store));
     const alpha = draw(ch),
       alpha2 = times(alpha, alpha),
       circle = columns.get(l);
@@ -173,13 +196,42 @@ export function commitFri(
     const xt = line.length ? domain(l + 1).backward[1]! : undefined;
     const yt = circle?.length ? domain(l).backward[0]! : undefined;
     const n = 2 ** (l - 1);
-    const next: FriColumn = l >= 15 ? new Uint32Array(4 * n) : new Array<Q>(n);
+    const next = packedColumn(n, store);
+    if (
+      !store &&
+      !(ch instanceof Poseidon252Channel) &&
+      l - 1 > c.logBlowup + c.logLast &&
+      n >= 128
+    ) {
+      const frontier = new Uint8Array(n / 2);
+      const used = yield* tryArithmetic({
+        kind: 'fold',
+        n,
+        alpha,
+        alpha2,
+        hasCircle: !!circle,
+        line,
+        circle: circle ?? new Uint32Array(),
+        x: xt ?? new Uint32Array(),
+        y: yt ?? new Uint32Array(),
+        out: next,
+        frontier,
+      });
+      if (used === true) {
+        pending = Tree.fromFrontier(
+          l - 1,
+          l - 7,
+          new Map([[l - 1, (i: number) => next.subarray(4 * i, 4 * i + 4)]]),
+          frontier,
+        );
+        line = next;
+        continue;
+      }
+    }
+    yield { kind: 'host' as const, cols: circle ? [line, circle] : [line] };
     for (let offset = 0; offset < n; offset += 65536) {
       const count = Math.min(n - offset, 65536);
-      const part = (v: FriColumn) =>
-        v instanceof Uint32Array
-          ? v.subarray(8 * offset, 8 * (offset + count))
-          : v.slice(2 * offset, 2 * (offset + count));
+      const part = (v: FriColumn) => v.subarray(8 * offset, 8 * (offset + count));
       const fast = fastFold(
         part(line),
         circle ? part(circle) : undefined,
@@ -188,32 +240,25 @@ export function commitFri(
         alpha,
         alpha2,
       );
-      if (fast && next instanceof Uint32Array) {
+      if (fast) {
         next.set(fast, 4 * offset);
         continue;
       }
       for (let j = 0; j < count; j++) {
         const i = 2 * (offset + j);
-        let v: Q;
-        if (fast) v = read(fast, j);
-        else {
-          v = xt ? fold(read(line, i), read(line, i + 1), alpha, xt[i / 2]!) : zero;
-          if (circle)
-            v = plus(
-              times(v, alpha2),
-              circle.length ? fold(read(circle, i), read(circle, i + 1), alpha, yt![i / 2]!) : zero,
-            );
-        }
-        if (next instanceof Uint32Array) next.set(v, 4 * (offset + j));
-        else next[offset + j] = v;
+        let v = xt ? fold(read(line, i), read(line, i + 1), alpha, xt[i / 2]!) : zero;
+        if (circle)
+          v = plus(
+            times(v, alpha2),
+            circle.length ? fold(read(circle, i), read(circle, i + 1), alpha, yt![i / 2]!) : zero,
+          );
+        next.set(v, 4 * (offset + j));
       }
     }
     line = next;
   }
   const last = finalPolynomial(
-    line instanceof Uint32Array
-      ? Array.from({ length: line.length / 4 }, (_, i) => read(line, i))
-      : line,
+    Array.from({ length: line.length / 4 }, (_, i) => read(line, i)),
     domain(c.logBlowup + c.logLast + 1),
     c.logLast,
   );
@@ -221,16 +266,20 @@ export function commitFri(
   return { trees, last, max };
 }
 
-export function proveFri(
+export function proveFri(...args: Parameters<typeof proveFriPlan>) {
+  return run(proveFriPlan(...args));
+}
+export function* proveFriPlan(
   ch: Transcript,
   c: Config,
   columns: ReadonlyMap<number, FriColumn>,
   domain: (l: number) => Pick<Domain, 'backward'>,
   store?: LayerStore,
 ) {
-  const { trees, last, max } = commitFri(ch, c, columns, domain, store);
+  const { trees, last, max } = yield* commitFriPlan(ch, c, columns, domain, store);
   const nonce = grind(ch, c.powBits);
   const qs = queries(ch, c, max, nonce);
+  yield { kind: 'open' as const, qs, max };
   return { layers: openFri(trees, qs), last, nonce, qs };
 }
 
@@ -293,9 +342,13 @@ export function verifyLayers(
       circle = circles.get(l);
     for (const j of qs) {
       const i = j * 2;
-      let v = k === 0 ? zero : fold(line.get(i)!, line.get(i + 1)!, alpha, inv(at(l + 1, 2 * i)[0]));
+      let v =
+        k === 0 ? zero : fold(line.get(i)!, line.get(i + 1)!, alpha, inv(at(l + 1, 2 * i)[0]));
       if (circle)
-        v = plus(times(v, alpha2), fold(circle.get(i)!, circle.get(i + 1)!, alpha, inv(at(l, i)[1])));
+        v = plus(
+          times(v, alpha2),
+          fold(circle.get(i)!, circle.get(i + 1)!, alpha, inv(at(l, i)[1])),
+        );
       next.set(j, v);
     }
     line = next;

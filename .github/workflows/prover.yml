@@ -1,0 +1,58 @@
+name: Prover measurements
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: rustup toolchain install nightly-2025-04-06 --profile minimal
+      - run: bun run parity && bun run parity:fast
+      - run: |
+          mkdir -p results
+          RUNS=21 bash bench/compare.sh b034c828aea4c459acc919b18b56b6c9cbc27826 >results/node.json
+          RUNS=21 bun run bench:fast >results/bun.txt
+          (cd test-equivalence/stark && RUNS=21 cargo run --release --locked) 2>results/rust.txt
+          git diff --exit-code -- test-equivalence/stark/vectors
+          bun run build:browser
+          node_modules/.bin/playwright-core install chromium
+          node bench/cairo-browser.mjs >results/cairo.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prover-${{ matrix.os }}
+          path: results/
+
+  assurance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: node_modules/.bin/playwright-core install --with-deps chromium
+      - run: bun run coverage:all
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-coverage
+          path: coverage/merged.json

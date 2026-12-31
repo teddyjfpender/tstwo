@@ -1,13 +1,20 @@
-import { usingKernels } from './accelerator';
+import { columnLeaves, usingKernels } from './accelerator';
 import { poseidonLevel, poseidonNode } from './poseidon';
 import { hashLevel } from './hash';
-import { blake2s } from '@noble/hashes/blake2.js';
+import { blake2s } from '../vcs/digests';
 import { check } from './math';
+
+// A callback retains each digest level. A bounded store retains a frontier
+// and allocates the immutable packed columns used to reconstruct openings.
+export type LayerStore = ((log: number, data: Uint8Array) => Uint8Array) |
+  { keep: number; allocate: (words: number) => Uint32Array };
 
 export type HashKind = 'blake2s' | 'poseidon252';
 export type Hash = Uint8Array;
 export type Positions = Map<number, number[]>;
-export type Rows = Map<number, (i: number) => ArrayLike<number>>;
+export type Rows = Map<number, (i: number) => ArrayLike<number>> & {
+  columns?: Map<number, Uint32Array[]>;
+};
 export const foldPositions = (qs: number[]) => [...new Set(qs.map((i) => i >>> 1))];
 export const pairs = (qs: number[]) => foldPositions(qs).flatMap((i) => [2 * i, 2 * i + 1]);
 export const emptyRoot = (kind?: HashKind) =>
@@ -31,11 +38,52 @@ export class Tree {
   readonly levels: Uint8Array[] = [];
   static fromLevels(levels: Uint8Array[]): Tree {
     check(levels.length > 0 && levels.every((v, i) => v.length === 32 * 2 ** i), 'invalid tree levels');
-    return Object.assign(Object.create(Tree.prototype), {
+    return Object.assign(Object.create(Tree.prototype) as Tree, {
       log: levels.length - 1,
       root: levels[0]!,
       levels,
     });
+  }
+  // Dense BLAKE2s trees can discard the lowest levels when their rows
+  // are immutable and cheap to reread. Each worker fills disjoint roots.
+  static fillFrontier(log: number, keep: number, rows: Rows, roots: Uint8Array,
+    start = 0, end = 2 ** keep) {
+    check(keep >= 0 && keep <= log && roots.length === 32 * 2 ** keep, 'bad frontier');
+    const batch = 2 ** Math.max(0, 19 - (log - keep));
+    for (let i = start; i < end; i += batch) {
+      let children: Uint8Array | undefined;
+      for (let l = log; l >= keep; l--) {
+        const stride = 2 ** (l - keep), read = rows.get(l);
+        children = hashLevel(Math.min(batch, end - i) * stride, children,
+          read ? j => read(i * stride + j) : undefined);
+      }
+      roots.set(children!, i * 32);
+    }
+  }
+  static fromFrontier(log: number, keep: number, rows: Rows, roots: Uint8Array): Tree {
+    check(roots.length === 32 * 2 ** keep && keep <= log, 'bad frontier');
+    const levels: Uint8Array[] = [];
+    levels[keep] = roots;
+    for (let l = keep - 1; l >= 0; l--)
+      levels[l] = hashLevel(2 ** l, levels[l + 1], rows.get(l));
+    return Object.assign(Tree.fromLevels(levels), { log, source: rows });
+  }
+  // An empty high FRI column has the same subtree under every position.
+  static uniform(log: number, dense: number, rows: Rows) {
+    const levels: Uint8Array[] = [];
+    for (let l = log; l > dense; l--) {
+      const child = levels[l + 1];
+      levels[l] = node(child, child, rows.get(l)?.(0));
+    }
+    return levels;
+  }
+  private source?: Rows;
+  private digest(l: number, i: number): Hash {
+    const level = this.levels[l];
+    if (level) return level.length === 32 ? level : level.slice(32 * i, 32 * i + 32);
+    const left = l < this.log ? this.digest(l + 1, i * 2) : undefined;
+    const right = l < this.log ? this.digest(l + 1, i * 2 + 1) : undefined;
+    return node(left, right, this.source!.get(l)?.(i));
   }
   readonly root: Hash;
   constructor(
@@ -43,9 +91,19 @@ export class Tree {
     rows: Rows,
     kind?: HashKind,
     denseThrough = log,
-    store?: (l: number, v: Uint8Array) => Uint8Array,
+    store?: LayerStore,
   ) {
-    for (let l = log; l >= 0; l--) {
+    let top = log;
+    if (typeof store === 'object' && kind !== 'poseidon252' && denseThrough === log && log > store.keep) {
+      const keep = Math.max(store.keep, log - 10);
+      check(Number.isInteger(keep) && keep >= 0, 'invalid retained height');
+      const roots = new Uint8Array(32 * 2 ** keep);
+      Tree.fillFrontier(log, keep, rows, roots);
+      this.source = rows;
+      this.levels[keep] = roots;
+      top = keep - 1;
+    }
+    for (let l = top; l >= 0; l--) {
       const n = l > denseThrough ? 1 : 2 ** l;
       const row = rows.get(l);
       let children = this.levels[l + 1];
@@ -56,18 +114,16 @@ export class Tree {
         for (let i = 32; i < repeated.length; i *= 2) repeated.copyWithin(i, 0, i);
         children = repeated;
       }
-      const level = (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
-      this.levels[l] = store ? store(l, level) : level;
+      const columns = !children && kind !== 'poseidon252' ? rows.columns?.get(l) : undefined;
+      const level = (columns && columnLeaves(n, columns)) ??
+        (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
+      this.levels[l] = typeof store === 'function' ? store(l, level) : level;
     }
     this.root = this.levels[0]!;
   }
   open(positions: Positions): Hash[] {
     const witness: Hash[] = [];
-    walk(this.log, positions, (l, i) =>
-      witness.push(
-        this.levels[l]!.length === 32 ? this.levels[l]! : this.levels[l]!.slice(32 * i, 32 * i + 32),
-      ),
-    );
+    walk(this.log, positions, (l, i) => witness.push(this.digest(l, i)));
     return witness;
   }
 }

@@ -6,6 +6,9 @@ import { executeCairo } from './vm';
 import { adaptCairo } from './adapter';
 import { expandWitness } from './witness';
 import { checkCairoExecution } from './prove';
+import { first, pedersenLookup } from './pedersen';
+import { rowPrograms } from './schedule';
+import { publicColumns, preprocess } from './public';
 
 const read = (name: string) =>
   JSON.parse(
@@ -73,4 +76,45 @@ test('invalid instruction forms fail during decoding before operand access', () 
   expect(decode(1 << 15)).toThrow('invalid BLAKE2s flags');
   expect(decode(2 << 15)).toThrow('invalid BLAKE2s flags');
   expect(decode(3 << 15)).toThrow('invalid QM31 flags');
+});
+
+test('Cairo infers a pointer difference and adds it back on the left', () => {
+  // ap += 11. Solve [ap - 11] = [ap] + [ap - 11], then copy via 0 + ptr.
+  const data = ['0x40780017fff7fff', '0xb', '0x40307ff580007ff5', '0x40307ff580008001'];
+  const run = () => executeCairo(bytes({ ...cases[0]!.program, hints: {}, data }));
+  expect(run().relocatable_memory[1]!.slice(13)).toEqual([
+    { Int: '0x0' }, { RelocatableValue: { segment_index: 2, offset: 0 } },
+  ]);
+  data[2] = '0x40307ff680007ff5';
+  expect(run).toThrow('invalid pointer arithmetic');
+});
+
+test('public table selects the right limb and row for each Pedersen coordinate', () => {
+  const points = Array.from({ length: 56 }, (_, j) => Uint32Array.of(j, j + 1));
+  const cols = publicColumns(true, points).filter(c => c.name.startsWith('pedersen_points_'));
+  expect(cols.map(c => c.value(1))).toEqual(points.map(p => p[1]!));
+  expect(first.add(first).toAffine()).toEqual(first.double().toAffine());
+  expect(() => pedersenLookup().get(2 ** 23)).toThrow("out of bounds");
+});
+
+test('row interpreter preserves double negation and rejects unknown instructions', () => {
+  const program = rowPrograms.get('verify_instruction')!;
+  const [, ops, outs, targets] = program;
+  const input = adaptCairo(executeCairo(bytes(cases.find(c => c.name === 'bitwise')!.program)));
+  const changed = [...outs];
+  changed[0] = ops.length + 1;
+  try {
+    rowPrograms.set(program[0], [program[0], [...ops, ['neg', outs[0]!], ['neg', ops.length]], changed, targets]);
+    const c = expandWitness(input).components.find(c => c.name === program[0])!;
+    expect(c.cols[0]![0]).toBe(input.inst_cache[0]![0]);
+    rowPrograms.set(program[0], [program[0], [['unknown']], outs, targets]);
+    expect(() => expandWitness(input)).toThrow('unsupported row operation');
+  } finally { rowPrograms.set(program[0], program); }
+}, 60000);
+
+test('the single-worker table propagates a storage failure before filling points', () => {
+  expect(() => preprocess({ pedersen: true, store(name, data) {
+    expect([name, data.length]).toEqual(['b0', 4 * 2 ** 23]);
+    throw Error('storage unavailable');
+  } })).toThrow('storage unavailable');
 });

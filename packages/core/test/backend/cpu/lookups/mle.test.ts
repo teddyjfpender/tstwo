@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { M31 as BaseField } from '../../../../src/fields/m31';
 import { QM31 as SecureField } from '../../../../src/fields/qm31';
 import { Mle } from '../../../../src/lookups/mle';
-import { UnivariatePoly, foldMleEvals } from '../../../../src/lookups/utils';
+import { foldMleEvals } from '../../../../src/lookups/utils';
 import {
   CpuMleOpsBaseField,
   CpuMleOpsSecureField,

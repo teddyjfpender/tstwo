@@ -1,4 +1,4 @@
-import { blake2s } from '@noble/hashes/blake2.js';
+import { Blake2Stream } from './digests';
 import type { HashLike } from './hash';
 
 /** Wrapper around a 32 byte BLAKE2s hash. */
@@ -28,7 +28,7 @@ export class Blake2sHash implements HashLike {
   }
 
   toString(): string {
-    return Buffer.from(this.bytes).toString('hex');
+    return Array.from(this.bytes, b => b.toString(16).padStart(2, '0')).join('');
   }
 
   equals(other: HashLike): boolean {
@@ -48,13 +48,8 @@ export class Blake2sHash implements HashLike {
   }
 }
 
-/** Simple BLAKE2s hasher using @noble/hashes. */
 export class Blake2sHasher {
-  private state = blake2s.create();
-
-  constructor() {
-    this.state = blake2s.create();
-  }
+  private state = new Blake2Stream();
 
   private static toBytes(data: Uint8Array | string): Uint8Array {
     return typeof data === 'string' ? new TextEncoder().encode(data) : data;
@@ -65,8 +60,8 @@ export class Blake2sHasher {
   }
 
   finalize(): Blake2sHash {
-    const digest = new Uint8Array(this.state.digest());
-    this.state = blake2s.create(); // Reset the state
+    const digest = this.state.digest();
+    this.state = new Blake2Stream(); // Reset the state
     return new Blake2sHash(digest);
   }
 

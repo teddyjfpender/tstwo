@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { M31 as BaseField } from '../../../../src/fields/m31';
 import { QM31 as SecureField } from '../../../../src/fields/qm31';
 import { Mle } from '../../../../src/lookups/mle';
-import { eq, Fraction, Reciprocal, UnivariatePoly } from '../../../../src/lookups/utils';
+import { eq, Fraction } from '../../../../src/lookups/utils';
 import { CpuGkrOps } from '../../../../src/backend/cpu/lookups/gkr';
-import { EqEvals, GkrMultivariatePolyOracle, Layer } from '../../../../src/lookups/gkr_prover';
+import type { Layer } from '../../../../src/lookups/gkr_prover';
+import { EqEvals, GkrMultivariatePolyOracle } from '../../../../src/lookups/gkr_prover';
 
 function requireLayer(layer: Layer | null): Layer {
   if (!layer) throw new Error('Expected another GKR layer');

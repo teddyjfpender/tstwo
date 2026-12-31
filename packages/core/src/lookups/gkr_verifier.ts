@@ -1,4 +1,5 @@
-import { SumcheckError, SumcheckProof, partiallyVerify as sumcheckPartiallyVerify } from './sumcheck';
+import type { SumcheckProof} from './sumcheck';
+import { partiallyVerify as sumcheckPartiallyVerify } from './sumcheck';
 import { randomLinearCombination, eq, foldMleEvals, Fraction } from './utils';
 import type { Channel } from '../channel';
 import { M31 as BaseField } from '../fields/m31';
@@ -6,7 +7,6 @@ import { QM31 as SecureField } from '../fields/qm31';
 
 /**
  * Partially verifies a batch GKR proof.
- *
  * On successful verification the function returns a `GkrArtifact` which stores the out-of-domain
  * point and claimed evaluations in the input layer columns for each instance at the OOD point.
  * These claimed evaluations are not checked in this function - hence partial verification.
@@ -42,7 +42,7 @@ export function partiallyVerifyBatch(
   }
 
   let oodPoint: SecureField[] = [];
-  const claimsToVerifyByInstance: Array<SecureField[] | null> = new Array(nInstances).fill(null);
+  const claimsToVerifyByInstance: Array<SecureField[] | null> = new Array<SecureField[] | null>(nInstances).fill(null);
 
   for (let layer = 0; layer < sumcheckProofs.length; layer++) {
     const sumcheckProof = sumcheckProofs[layer]!;
@@ -83,7 +83,7 @@ export function partiallyVerifyBatch(
     }
 
     const sumcheckClaim = randomLinearCombination(sumcheckClaims, sumcheckAlpha);
-    
+
     let sumcheckOodPoint: SecureField[];
     let sumcheckEval: SecureField;
     try {
@@ -99,7 +99,7 @@ export function partiallyVerifyBatch(
       const nUnused = nLayers - instanceNLayers(instance);
       const mask = layerMasksByInstance[instance]![layer - nUnused]!;
       const gate = gateByInstance[instance]!;
-      
+
       let gateOutput: SecureField[];
       try {
         gateOutput = evaluateGate(gate, mask);
@@ -113,7 +113,7 @@ export function partiallyVerifyBatch(
         }
         throw e;
       }
-      
+
       // TODO: Consider simplifying the code by just using the same eq eval for all instances
       // regardless of size.
       const eqEval = oodPoint.length === nUnused ? SecureField.one() : eq(oodPoint.slice(nUnused), sumcheckOodPoint.slice(nUnused));
@@ -165,9 +165,7 @@ export function partiallyVerifyBatch(
   );
 }
 
-/**
- * Evaluates a gate with the given mask.
- */
+/** Evaluates a gate with the given mask. */
 function evaluateGate(gate: Gate, mask: GkrMask): SecureField[] {
   switch (gate) {
     case Gate.LogUp: {
@@ -197,9 +195,7 @@ function evaluateGate(gate: Gate, mask: GkrMask): SecureField[] {
   }
 }
 
-/**
- * Batch GKR proof.
- */
+/** Batch GKR proof. */
 export class GkrBatchProof {
   constructor(
     /** Sum-check proof for each layer. */
@@ -211,9 +207,7 @@ export class GkrBatchProof {
   ) {}
 }
 
-/**
- * Values of interest obtained from the execution of the GKR protocol.
- */
+/** Values of interest obtained from the execution of the GKR protocol. */
 export class GkrArtifact {
   constructor(
     /** Out-of-domain (OOD) point for evaluating columns in the input layer. */
@@ -228,11 +222,9 @@ export class GkrArtifact {
 /**
  * Defines how a circuit operates locally on two input rows to produce a single output row.
  * This local 2-to-1 constraint is what gives the whole circuit its "binary tree" structure.
- *
  * Binary tree structured circuits have a highly regular wiring pattern that fit the structure of
  * the circuits defined in [Thaler13] which allow for efficient linear time (linear in size of the
  * circuit) GKR prover implementations.
- *
  * [Thaler13]: https://eprint.iacr.org/2013/351.pdf
  */
 export enum Gate {
@@ -240,9 +232,7 @@ export enum Gate {
   GrandProduct = 'GrandProduct',
 }
 
-/**
- * Mask has an invalid number of columns
- */
+/** Mask has an invalid number of columns */
 export class InvalidNumMaskColumnsError extends Error {
   constructor() {
     super('Mask has an invalid number of columns');
@@ -250,9 +240,7 @@ export class InvalidNumMaskColumnsError extends Error {
   }
 }
 
-/**
- * Stores two evaluations of each column in a GKR layer.
- */
+/** Stores two evaluations of each column in a GKR layer. */
 export class GkrMask {
   constructor(private readonly _columns: Array<[SecureField, SecureField]>) {}
 
@@ -263,12 +251,12 @@ export class GkrMask {
   toRows(): [SecureField[], SecureField[]] {
     const row0: SecureField[] = [];
     const row1: SecureField[] = [];
-    
+
     for (const [a, b] of this._columns) {
       row0.push(a);
       row1.push(b);
     }
-    
+
     return [row0, row1];
   }
 
@@ -276,23 +264,21 @@ export class GkrMask {
     return [...this._columns];
   }
 
-  /**
-   * Returns all `p_i(x)` where `p_i` interpolates column `i` of the mask on `{0, 1}`.
-   */
+  /** Returns all `p_i(x)` where `p_i` interpolates column `i` of the mask on `{0, 1}`. */
   reduceAtPoint(x: SecureField): SecureField[] {
     return this._columns.map(([v0, v1]) => foldMleEvals(x, v0, v1));
   }
 }
 
-/**
- * Error encountered during GKR protocol verification.
- */
+/** Error encountered during GKR protocol verification. */
 export enum GkrErrorType {
   /** The proof is malformed. */
   MalformedProof = 'MalformedProof',
   /** Mask has an invalid number of columns. */
   InvalidMask = 'InvalidMask',
-  /** There is a mismatch between the number of instances in the proof and the number of instances passed for verification. */
+  /**
+   * There is a mismatch between the number of instances in the proof and the number of instances passed for verification.
+   */
   NumInstancesMismatch = 'NumInstancesMismatch',
   /** There was an error with one of the sumcheck proofs. */
   InvalidSumcheck = 'InvalidSumcheck',
@@ -303,13 +289,13 @@ export enum GkrErrorType {
 export class GkrError extends Error {
   constructor(
     public readonly type: GkrErrorType,
-    public readonly details?: any
+    public readonly details?: Record<string, unknown>
   ) {
     super(GkrError.getMessage(type, details));
     this.name = 'GkrError';
   }
 
-  private static getMessage(type: GkrErrorType, details?: any): string {
+  private static getMessage(type: GkrErrorType, details?: Record<string, unknown>): string {
     switch (type) {
       case GkrErrorType.MalformedProof:
         return 'proof data is invalid';
@@ -327,7 +313,5 @@ export class GkrError extends Error {
   }
 }
 
-/**
- * GKR layer index where 0 corresponds to the output layer.
- */
+/** GKR layer index where 0 corresponds to the output layer. */
 export type LayerIndex = number;

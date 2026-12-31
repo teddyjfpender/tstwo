@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["packages/core/**/*.ts", "packages/cairo/*.ts", "packages/app/*.ts", "test-equivalence/**/*.ts", "bench/**/*.ts", "kernels/*.ts"],
+  "exclude": ["**/dist", "**/target", "**/node_modules"]
+}

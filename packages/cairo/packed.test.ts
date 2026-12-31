@@ -1,14 +1,18 @@
+import { createCairoProver } from './browser';
+import { Tree } from '../core/src/stark/merkle';
+import { frontierBytes, loadPages, pageBytes, publicRows } from './public';
 import { test, expect } from 'bun:test';
 import { Blake2sChannel } from '../core/src/channel/blake2';
 import { compile, type Row } from '../core/src/stark/air';
-import { proveFri, type FriColumn } from '../core/src/stark/fri';
+import { grind, proveFri, type FriColumn } from '../core/src/stark/fri';
 import { drawRelations, interaction, isMultiplicityTable } from '../core/src/stark/logup';
 import { Domain, randomPoint, sample, zero, type Q } from '../core/src/stark/math';
 import { quotients } from '../core/src/stark/quotients';
 import { readFileSync } from 'node:fs';
-import { blockSampler, usingKernels } from '../core/src/stark/accelerator';
+import { blockSampler, disableProverKernels, enableProverKernels, fastQuotient, usingKernels } from '../core/src/stark/accelerator';
 import { hashLevel } from '../core/src/stark/hash';
 import { parallelHashing } from './parallel';
+import { Poseidon252Channel } from '../core/src/channel/poseidon';
 
 test('zero-only heights and packed FRI match dense folding, including an intermediate zero', () => {
   const config = { powBits: 3, queries: 11, logBlowup: 1, logLast: 0 };
@@ -18,7 +22,7 @@ test('zero-only heights and packed FRI match dense folding, including an interme
       const active = l === 14 || l === 11;
       const q: Q = active ? [3, 4, 5, 6] : zero;
       const v = Array<Q>(2 ** l).fill(q);
-      cols.set(l, sparse ? (active ? Uint32Array.from(v.flat()) : []) : v);
+      cols.set(l, sparse && !active ? new Uint32Array() : Uint32Array.from(v.flat()));
     }
     return proveFri(Blake2sChannel.create(), config, cols, (l) => new Domain(l));
   };
@@ -54,6 +58,9 @@ test('packed quotient groups match independent single-row evaluations', () => {
       )[0]!,
   );
   expect(packed).toEqual(Uint32Array.from(expected.flat()));
+  expect(quotients(values, masks, points, random, d.x, d.y, row)).toEqual(expected);
+  const single = quotients(values.slice(2), masks.slice(2), points, random, d.x, d.y, i => [d.x[i]!]);
+  expect(single[0]).toEqual(quotients(values.slice(2), masks.slice(2), points, random, d.x.slice(0, 1), d.y.slice(0, 1), () => [d.x[0]!])[0]!);
 });
 
 test('sparse multiplicities preserve paired and unpaired prefix sums', () => {
@@ -82,6 +89,8 @@ test('sparse multiplicities preserve paired and unpaired prefix sums', () => {
     );
     expect(isMultiplicityTable(a)).toBe(true);
     expect(isMultiplicityTable(b)).toBe(false);
+    expect(interaction(a, el, cols)).toEqual(interaction(b, el, cols));
+    for (const column of cols.slice(1)) column.fill(0);
     expect(interaction(a, el, cols)).toEqual(interaction(b, el, cols));
   }
 });
@@ -125,4 +134,103 @@ test.skipIf(!usingKernels())('packed low basis evaluation handles maximum M31 pr
     const poly = Uint32Array.from({ length: low.length }, (_, i) => p - 1 - m * i);
     expect(run(poly)).toEqual(sample(poly, low));
   }
+});
+
+test('bounded public tree reproduces every dense opening across partition boundaries', () => {
+  const rows = new Map<number, (i: number) => number[]>([
+    [9, i => [i]], [8, i => [i, 1, 2, 3]], [5, i => [i]], [2, i => [2*i]],
+  ]);
+  const full = new Tree(9, rows);
+  const queries = new Map([[9, [0,1,17,31,112,256,511]], [6, [1,4,7,24]], [3,[0,5]]]);
+  for (const keep of [0, 1, 4, 6, 9]) {
+    const n = 2 ** keep, roots = new Uint8Array(n * 32);
+    for (let i = 0; i < n; i += 3) Tree.fillFrontier(9, keep, rows, roots, i, Math.min(i+3, n));
+    const small = Tree.fromFrontier(9, keep, rows, roots);
+    const bounded = new Tree(9, rows, "blake2s", 9, { keep, allocate: n => new Uint32Array(n) });
+    expect(bounded.open(queries)).toEqual(full.open(queries));
+    expect(bounded.root).toEqual(full.root);
+    expect(bounded.levels).toHaveLength(keep + 1);
+    expect(small.root).toEqual(full.root);
+    expect(small.open(queries)).toEqual(full.open(queries));
+    expect(small.levels.length).toBe(keep + 1);
+  }
+});
+
+test('empty nonce ranges leave both transcripts unchanged', () => {
+  for (const channel of [Blake2sChannel.create(), Poseidon252Channel.create()]) {
+    const expected = channel.clone();
+    for (const bits of [1, 14]) expect(() => grind(channel, bits, 0)).toThrow('exhausted');
+    expect(channel.draw_random_bytes()).toEqual(expected.draw_random_bytes());
+  }
+});
+
+test.skipIf(!usingKernels())('SIMD splits a wide quotient at the scratch limit without restarting row indices', () => {
+  const one: Q = [1, 0, 0, 0], y: Q = [0, 0, 1, 0];
+  const input = new Uint32Array(32768);
+  const weights = Array<Q>(1024).fill(zero);
+  weights[0] = one;
+  const ids = weights.map((_, i) => i);
+  const row = new Uint32Array(weights.length);
+  const got = fastQuotient(one, y, zero, zero, weights, ids, input, input, i => {
+    row[0] = i;
+    return row;
+  });
+  expect(got?.length).toBe(input.length);
+  for (const i of [0, 16383, 16384, 32767]) expect(got![i]).toEqual([i, 0, 0, 0]);
+  const small = input.subarray(0, 128);
+  expect(() => fastQuotient(zero, y, zero, zero, [one], [0], small, small, () => row)).toThrow('zero denominator');
+  disableProverKernels();
+  try {
+    expect(fastQuotient(one, y, zero, zero, [one], [0], small, small, () => row)).toBeUndefined();
+  } finally { enableProverKernels(readFileSync(new URL('../../kernels/target/stwo.wasm', import.meta.url))); }
+}, 30000);
+
+test('large zero transforms preserve shape and a final nonzero coefficient survives', () => {
+  const d = new Domain(14);
+  const input = new Uint32Array(16384);
+  expect(d.transform(input.subarray(0, 8192), false)).toEqual(input);
+  expect(d.transform(input, true)).toEqual(input);
+  input[16383] = 1;
+  expect(d.transform(d.transform(input, false), true)).toEqual(input);
+});
+
+const message = (e: Error) => e.message;
+
+test('paged openings authenticate the requested subtree once per distinct index', async () => {
+  const roots = new Uint8Array(frontierBytes);
+  const ext = [25, 24, 23, 22].map(log => new Uint32Array(2 ** log));
+  const rows = publicRows(ext);
+  ext[0]![256] = 7;
+  Tree.fillFrontier(25, 17, rows, roots, 1, 2);
+  const p = { ext, tree: Tree.fromFrontier(25, 17, rows, roots) };
+  ext[0]![256] = 0;
+  const page = new Uint8Array(pageBytes);
+  page[0] = 7;
+  let reads = 0;
+  const open = () => loadPages(p, (offset, length) => {
+    expect([offset, length]).toEqual([frontierBytes + pageBytes, pageBytes]);
+    reads++;
+    return Promise.resolve(page);
+  }, [256, 511], 25);
+  await open();
+  expect(reads).toBe(1);
+  expect(ext[0]![256]).toBe(7);
+  page[1] = 1;
+  expect(await open().catch(message)).toBe('incorrect public page');
+  expect(await loadPages(p, () => Promise.resolve(page.subarray(1)), [0], 25).catch(message))
+    .toBe('invalid public page length');
+});
+
+test('public index reads exclude concurrent proofs and recover after failure', async () => {
+  const readPublic = () => Promise.resolve(new Uint8Array());
+  expect(await createCairoProver(true, { readPublic }).catch(message)).toBe('incompatible public data options');
+  const prover = await createCairoProver(false, { readPublic });
+  const prove = () => prover.prove(new Uint8Array()).catch(message);
+  const first = prove();
+  const second = prove();
+  expect(() => prover.close()).toThrow('busy');
+  expect(await second).toBe('prover busy');
+  expect(await first).toBe('invalid public index');
+  expect(await prove()).toBe('invalid public index');
+  prover.close();
 });

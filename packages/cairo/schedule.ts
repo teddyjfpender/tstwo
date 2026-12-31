@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { brotliDecompressSync } from 'node:zlib';
+import components from './components';
 import { compile, type Expr } from '../core/src/stark/air';
 import { check } from '../core/src/stark/math';
 import { P } from '../core/src/fields/m31';
@@ -14,9 +13,7 @@ type Rule = [
   [string, Formula, Formula[]][],
 ];
 export type RowProgram = [string, [string, ...number[]][], number[], Record<string, number[]>];
-const [rules, rows]: [Rule[], RowProgram[]] = JSON.parse(
-  brotliDecompressSync(readFileSync(new URL('./protocol/components.br', import.meta.url))).toString(),
-);
+const [rules, rows]: [Rule[], RowProgram[]] = components;
 const definitions = new Map(rules.map((r) => [r[0], r]));
 export const rowPrograms = new Map(rows.map((r) => [r[0], r]));
 
@@ -81,7 +78,7 @@ export function cairoProgram(name: string, log: number, start = 0) {
             env.set(
               f,
               variables[f] !== undefined
-                ? expr(variables[f]!)
+                ? expr(variables[f])
                 : row.preprocessed(f === 'seq_13' ? 'seq_' + log : f),
             );
           return env.get(f)!;
