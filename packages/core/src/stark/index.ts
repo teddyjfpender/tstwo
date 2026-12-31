@@ -17,7 +17,7 @@ import { P, mulM31, addM31 } from '../fields/m31';
 import { Blake2sChannel } from '../channel/blake2';
 import { type Air, type Program, compile } from './air';
 import { type Proof, type Config, encode, decode } from './codec';
-import { type FriColumn, type LayerStore, type Transcript, draw, mix, proveFriPlan, verifyFri } from './fri';
+import { type FriColumn, type LayerStore, packedColumn, type Transcript, draw, mix, proveFriPlan, verifyFri } from './fri';
 import {
   type Q,
   type Point,
@@ -508,7 +508,7 @@ export function* layoutPlan(
       columns.set(l, quotients(values, masks, ps, random, d.x, d.y, row));
       continue;
     }
-    const packed = new Uint32Array(4 * d.x.length);
+    const packed = packedColumn(d.x.length, protocol.store);
     for (let i = 0; i < d.x.length; i += 32768) {
       const chunk = quotients(
         values,

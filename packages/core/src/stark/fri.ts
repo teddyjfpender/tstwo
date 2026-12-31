@@ -25,7 +25,7 @@ import {
   unbox,
   zero,
 } from './math';
-import type { Tree} from './merkle';
+import type { Tree, LayerStore } from './merkle';
 import { type Hash, type Positions, type Rows, foldPositions, pairs, verifyTree } from './merkle';
 
 export type Transcript = Blake2sChannel | Poseidon252Channel;
@@ -157,7 +157,10 @@ function open({ tree, columns }: FullLayer, qs: number[]): Layer {
 
 // The first tree commits to one circle quotient per distinct degree.
 // Each smaller column joins the line accumulator at its own folded size.
-export type LayerStore = (log: number, data: Uint8Array) => Uint8Array;
+export type { LayerStore };
+export function packedColumn(n: number, store?: LayerStore) {
+  return typeof store === 'object' && n >= 2 ** 20 ? store.allocate(4 * n) : new Uint32Array(4 * n);
+}
 export function* commitFriPlan(
   ch: Transcript,
   c: Config,
@@ -177,7 +180,7 @@ export function* commitFriPlan(
     const xt = line.length ? domain(l + 1).backward[1]! : undefined;
     const yt = circle?.length ? domain(l).backward[0]! : undefined;
     const n = 2 ** (l - 1);
-    const next: FriColumn = l >= 15 ? new Uint32Array(4 * n) : new Array<Q>(n);
+    const next: FriColumn = l >= 15 ? packedColumn(n, store) : new Array<Q>(n);
     for (let offset = 0; offset < n; offset += 65536) {
       const count = Math.min(n - offset, 65536);
       const part = (v: FriColumn) =>

@@ -139,6 +139,10 @@ test('bounded public tree reproduces every dense opening across partition bounda
     const n = 2 ** keep, roots = new Uint8Array(n * 32);
     for (let i = 0; i < n; i += 3) Tree.fillFrontier(9, keep, rows, roots, i, Math.min(i+3, n));
     const small = Tree.fromFrontier(9, keep, rows, roots);
+    const bounded = new Tree(9, rows, "blake2s", 9, { keep, allocate: n => new Uint32Array(n) });
+    expect(bounded.open(queries)).toEqual(full.open(queries));
+    expect(bounded.root).toEqual(full.root);
+    expect(bounded.levels).toHaveLength(keep + 1);
     expect(small.root).toEqual(full.root);
     expect(small.open(queries)).toEqual(full.open(queries));
     expect(small.levels.length).toBe(keep + 1);

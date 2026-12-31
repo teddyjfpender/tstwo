@@ -1,7 +1,7 @@
 import { run } from '../core/src/stark/plan';
 import { Blake2sChannel } from '../core/src/channel/blake2';
 import { layoutPlan, checkSamples, type Col } from '../core/src/stark';
-import { grind, mix, draw } from '../core/src/stark/fri';
+import { grind, mix, draw, type LayerStore } from '../core/src/stark/fri';
 import { batches, interactionMasks, type drawRelations } from '../core/src/stark/logup';
 import { box, randomPoint, one, check, unbox, times, type Q } from '../core/src/stark/math';
 import { executeCairo } from './vm';
@@ -128,7 +128,7 @@ const publicRoot = (pedersen: boolean) =>
     ? 'ef02228a59997c478853657909348a95fd09ec87abf834708503721ed40af070'
     : 'bb1af3e6a51ad4390f6a24f8637c2e2a6f1d5dd8e6933cd1b2e22230125e93c2';
 export interface ProvingOptions {
-  storeLayer?: (log: number, v: Uint8Array) => Uint8Array;
+  storeLayer?: LayerStore;
   preprocessed?: Preprocessing;
   powBits?: number;
   queries?: number;

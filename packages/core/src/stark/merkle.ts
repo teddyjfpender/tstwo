@@ -4,6 +4,11 @@ import { hashLevel } from './hash';
 import { blake2s } from '../vcs/digests';
 import { check } from './math';
 
+// A callback retains each digest level. A bounded store retains a frontier
+// and allocates the immutable packed columns used to reconstruct openings.
+export type LayerStore = ((log: number, data: Uint8Array) => Uint8Array) |
+  { keep: number; allocate: (words: number) => Uint32Array };
+
 export type HashKind = 'blake2s' | 'poseidon252';
 export type Hash = Uint8Array;
 export type Positions = Map<number, number[]>;
@@ -75,9 +80,19 @@ export class Tree {
     rows: Rows,
     kind?: HashKind,
     denseThrough = log,
-    store?: (l: number, v: Uint8Array) => Uint8Array,
+    store?: LayerStore,
   ) {
-    for (let l = log; l >= 0; l--) {
+    let top = log;
+    if (typeof store === 'object' && kind !== 'poseidon252' && denseThrough === log && log > store.keep) {
+      const keep = Math.max(store.keep, log - 10);
+      check(Number.isInteger(keep) && keep >= 0, 'invalid retained height');
+      const roots = new Uint8Array(32 * 2 ** keep);
+      Tree.fillFrontier(log, keep, rows, roots);
+      this.source = rows;
+      this.levels[keep] = roots;
+      top = keep - 1;
+    }
+    for (let l = top; l >= 0; l--) {
       const n = l > denseThrough ? 1 : 2 ** l;
       const row = rows.get(l);
       let children = this.levels[l + 1];
@@ -89,7 +104,7 @@ export class Tree {
         children = repeated;
       }
       const level = (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
-      this.levels[l] = store ? store(l, level) : level;
+      this.levels[l] = typeof store === 'function' ? store(l, level) : level;
     }
     this.root = this.levels[0]!;
   }

@@ -156,13 +156,13 @@ syntax tree. They measure source complexity independently of test coverage.
 
 | Core scope | Lines before | Lines after | Decisions before | Decisions after | Explicit any before → after |
 |---|---:|---:|---:|---:|---:|
-| src | 22,352 | 10,742 | 1,999 | 1,193 | 184 → 0 |
-| test | 19,463 | 8,894 | 352 | 163 | 189 → 0 |
+| src | 22,352 | 10,760 | 1,999 | 1,200 | 184 → 0 |
+| test | 19,463 | 8,899 | 352 | 163 | 189 → 0 |
 
 `node bench/size.mjs` includes the one-line package entry, standalone Cairo and
-AssemblyScript, giving 13,596 implementation lines, down from 25,209.
-The compact STARK graph includes 6,122 lines with SIMD. Adding browser Cairo
-brings that to 8,313. These counts exclude generated data, tools and tests.
+AssemblyScript, giving 13,619 implementation lines, down from 25,209.
+The compact STARK graph includes 6,140 lines with SIMD. Adding browser Cairo
+brings that to 8,331. These counts exclude generated data, tools and tests.
 
 The package entry keeps all 98 named exports, including types. Callers using
 private source paths may need to migrate. Use the package entry for proving,
@@ -222,9 +222,15 @@ The default is 32 trials per model.
 The public tree has 2²⁵ leaves. Workers now reduce bounded batches into level
 20 and retain only levels 0 through 20. Missing siblings below level 20 are
 reconstructed from immutable extended columns when the proof opens a path.
-This retains about 64 MiB of digests instead of 2 GiB. The optimization applies
-only to the reusable Cairo public tree. A test checks the root and every requested
-opening against the full tree across different retention depths and partitions.
+The retained public digests occupy about 64 MiB.
+
+The mapped CLI also bounds dense BLAKE2s trace and FRI trees. For a height-25
+tree, retaining levels 0 through 18 takes just under 16 MiB of digests.
+A full height-25 tree takes just under 2 GiB. These sizes exclude working buffers
+and the columns themselves. The CLI allocates packed quotient and fold columns
+with at least 2²⁰ rows in disk-backed files and removes them after the proof.
+The seeded model compares roots against an independent hash implementation
+and openings against dense trees across different partitions and query sets.
 
 In two single Node bitwise runs before and after this change, RSS at public
 preparation fell from 2,861 to 924 MiB and final RSS from 3,700 to 1,761 MiB.

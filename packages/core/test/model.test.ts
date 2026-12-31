@@ -74,7 +74,12 @@ test(`partitioned Merkle frontier vs independent BLAKE2s tree, SEED=${seed} RUNS
     const positions = new Map([[log, [draw(2 ** log)]], [log - 1, [draw(2 ** (log - 1))]]]);
     expect(tree.root).toEqual(level[0]!);
     const witness = tree.open(positions);
-    expect(witness).toEqual(new Tree(log, rows).open(positions));
+    const stored = new Tree(log, rows, 'blake2s', log, (_, bytes) => bytes.slice());
+    const bounded = new Tree(log, rows, 'blake2s', log, { keep, allocate: n => new Uint32Array(n) });
+    expect(stored.root).toEqual(level[0]!);
+    expect(bounded.root).toEqual(level[0]!);
+    expect(witness).toEqual(stored.open(positions));
+    expect(witness).toEqual(bounded.open(positions));
     verifyTree(tree.root, log, rows, positions, witness);
   }
 });

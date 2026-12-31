@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { truncateSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 import { enableProverKernels } from '../core/src/stark/accelerator';
@@ -79,12 +79,17 @@ async function main() {
           }
           progress(stage);
         },
-        storeLayer: mapped
-          ? (log, data) => {
-              if (log >= 23) return store('layer' + i + '-' + next++, data);
-              // Release temporary buffers between large folds on memory-limited hosts.
-              if (log >= 17) Bun.gc(true);
-              return data;
+        storeLayer: dir
+          ? {
+              keep: 18,
+              allocate(words) {
+                Bun.gc(true);
+                const file = join(dir, 'layer' + i + '-' + next++);
+                writeFileSync(file, '', { flag: 'wx' });
+                truncateSync(file, 4 * words);
+                const bytes = Bun.mmap(file, { shared: true });
+                return new Uint32Array(bytes.buffer, bytes.byteOffset, words);
+              },
             }
           : undefined,
       });
