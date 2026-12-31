@@ -1,6 +1,5 @@
 import { fastLevel } from './accelerator';
 // BLAKE2s-256 over the word-aligned messages used by the prover.
-// Verification uses noble separately for the authentication paths.
 import { IV, SIGMA } from '../vcs/blake2s_ref';
 const schedule = Uint8Array.from(SIGMA.flat());
 const [a, b, c, d, e, f, g, h] = IV as [number, number, number, number, number, number, number, number];
@@ -33,7 +32,7 @@ export class Block {
       v10 = c | 0,
       v11 = d | 0,
       v12 = e ^ length,
-      v13 = f | 0,
+      v13 = f ^ Math.floor(length / 4294967296),
       v14 = last ? ~g : g | 0,
       v15 = h | 0;
     for (let r = 0; r < 160; r += 16) {

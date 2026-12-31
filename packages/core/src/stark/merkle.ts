@@ -1,7 +1,7 @@
 import { usingKernels } from './accelerator';
 import { poseidonLevel, poseidonNode } from './poseidon';
 import { hashLevel } from './hash';
-import { blake2s } from '@noble/hashes/blake2.js';
+import { blake2s } from '../vcs/digests';
 import { check } from './math';
 
 export type HashKind = 'blake2s' | 'poseidon252';

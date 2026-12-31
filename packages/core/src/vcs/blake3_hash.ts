@@ -1,4 +1,4 @@
-import { blake3 } from '@noble/hashes/blake3.js';
+import { Blake3Stream } from './digests';
 import type { HashLike } from './hash';
 
 const BLAKE3_OUT_LEN = 32; // blake3 default output length is 32 bytes
@@ -58,9 +58,8 @@ export class Blake3Hash implements HashLike {
   }
 }
 
-/** Simple BLAKE3 hasher using @noble/hashes. */
 export class Blake3Hasher {
-  private state = blake3.create({});
+  private state = new Blake3Stream();
 
   private static toBytes(data: Uint8Array | string): Uint8Array {
     return typeof data === 'string' ? new TextEncoder().encode(data) : data;
@@ -76,10 +75,8 @@ export class Blake3Hasher {
 
   finalize(): Blake3Hash {
     // Default output length for blake3 is 32 bytes.
-    // If @noble/hashes ever changes this, or if a different default was set on create,
-    // ensure the slice or dkLen is appropriate.
     const digest = this.state.digest();
-    this.state = blake3.create({}); // Reset the state for subsequent use
+    this.state = new Blake3Stream(); // Reset the state for subsequent use
     return new Blake3Hash(digest);
   }
 

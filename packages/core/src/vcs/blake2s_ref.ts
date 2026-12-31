@@ -43,7 +43,7 @@ function rot7(x: number): number {
   return ((x >>> 7) | (x << 25)) >>> 0;
 }
 
-function round(v: number[], m: readonly number[], r: number): void {
+export function round(v: number[], m: readonly number[], r: number): void {
   if (r < 0 || r >= SIGMA.length) {
     throw new Error(`Invalid round index: ${r}`);
   }
