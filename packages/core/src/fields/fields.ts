@@ -1,4 +1,4 @@
-import { M31 } from './m31';
+import type { M31 } from './m31';
 
 /** Interface for field operations requiring exponentiation */
 export interface FieldExpOps<T> {

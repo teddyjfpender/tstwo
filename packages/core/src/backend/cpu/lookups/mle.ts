@@ -1,5 +1,5 @@
 import type { M31 as BaseField } from '../../../fields/m31';
-import { QM31 as SecureField } from '../../../fields/qm31';
+import type { QM31 as SecureField } from '../../../fields/qm31';
 import { type Mle, SecureMle as CpuMleMultivariatePolyOracle } from '../../../lookups/mle';
 
 export { CpuMleMultivariatePolyOracle };
