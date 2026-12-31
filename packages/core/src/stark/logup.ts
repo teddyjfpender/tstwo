@@ -218,7 +218,7 @@ function* tableInteraction(p: Program, el: Elements, cols: Uint32Array[]): Plan<
   const n = 2 ** p.log,
     out: Uint32Array[] = [],
     acc = [0, 1, 2, 3].map(() => new Uint32Array(n));
-  let claim = zero;
+  let claim = zero, occupied = false;
   for (let k = 0; k < p.relations.length; k++) {
     const col = cols[p.fixed + k]!,
       r = p.relations[k]!;
@@ -240,6 +240,7 @@ function* tableInteraction(p: Program, el: Elements, cols: Uint32Array[]): Plan<
     }
     for (let i = 0; i < n; i++)
       if (col[i]) {
+        occupied = true;
         const d = combine(
           el,
           r.id,
@@ -254,6 +255,7 @@ function* tableInteraction(p: Program, el: Elements, cols: Uint32Array[]): Plan<
       }
     if (indices.length) flush();
     if (k === p.relations.length - 1) {
+      if (!occupied) return { columns: out.concat(acc), claim };
       const shift = scale(claim, inv(n));
       const scanned: Uint32Array[] = [];
       if (yield* tryArithmetic({ kind: 'scan', n, shift, cols: acc, out: scanned })) {

@@ -1,0 +1,174 @@
+{
+  "runtime": "Chromium 137.0.7151.0 on shared Linux AMD EPYC 9V74, eight WASM SIMD lanes, WebGPU disabled",
+  "parameters": {
+    "queries": 18,
+    "powBits": 8
+  },
+  "unit": "ms",
+  "method": "Three pairs of fresh browser processes, bitwise first. TRACE=1. Time covers prove() including local range requests. Excludes static archive build, browser and worker startup, kernel initialization and verification. Independent execution check plus pinned Rust length and SHA-256 for every proof.",
+  "archive": {
+    "bytes": 255852544,
+    "sha256": "f20efcc85e5c05ecf1aa692bca9b4a80a63805b4e5616082be8426248b4530da"
+  },
+  "baseline": "304768e, one prior cold proof per fixture without the optional archive, shared host. Exploratory runs are separate from the three paired trials.",
+  "fixtures": {
+    "bitwise": {
+      "bytes": 261798,
+      "sha256": "80340b3102514175a44d1e663b429f82f5c80ea70742998c47dff6e1660714dc",
+      "prior": {
+        "ms": 36194.05,
+        "publicBytes": 0,
+        "stages": {
+          "public data ready": 25226.03,
+          "witness": 231.45,
+          "preprocessing": 0.045,
+          "trace committed": 1187.54,
+          "grind": 535.75,
+          "logup": 757.44,
+          "interaction": 1290.75,
+          "composition": 2023.56,
+          "samples": 417.94,
+          "quotients": 1364.49,
+          "fri": 2946.1,
+          "finish": 212.955
+        }
+      },
+      "cold": [
+        {
+          "ms": 6979.985,
+          "publicBytes": 4228864,
+          "stages": {
+            "public data ready": 1609.78,
+            "witness": 76.185,
+            "preprocessing": 0.28,
+            "trace committed": 476.965,
+            "grind": 125.525,
+            "logup": 289.69,
+            "interaction": 408.98,
+            "composition": 1422.285,
+            "samples": 235.94,
+            "quotients": 652.71,
+            "fri": 1587.455,
+            "finish": 94.19
+          }
+        },
+        {
+          "ms": 6989.005,
+          "publicBytes": 4228864,
+          "stages": {
+            "public data ready": 1309.91,
+            "witness": 102.675,
+            "preprocessing": 0.33,
+            "trace committed": 503.44,
+            "grind": 147.67,
+            "logup": 357.285,
+            "interaction": 721.195,
+            "composition": 1016.31,
+            "samples": 345.94,
+            "quotients": 576.35,
+            "fri": 1794.53,
+            "finish": 113.37
+          }
+        },
+        {
+          "ms": 9223.62,
+          "publicBytes": 4228864,
+          "stages": {
+            "public data ready": 1025.395,
+            "witness": 97.82,
+            "preprocessing": 0.315,
+            "trace committed": 1132.615,
+            "grind": 221.735,
+            "logup": 432.24,
+            "interaction": 631.805,
+            "composition": 1763.135,
+            "samples": 319.915,
+            "quotients": 1278.76,
+            "fri": 2145.21,
+            "finish": 174.675
+          }
+        }
+      ],
+      "median": 6989.005
+    },
+    "all_opcode_components": {
+      "bytes": 452350,
+      "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+      "prior": {
+        "ms": 46765.755,
+        "publicBytes": 0,
+        "stages": {
+          "public data ready": 20954.81,
+          "witness": 516.73,
+          "preprocessing": 0.255,
+          "trace committed": 3359.96,
+          "grind": 420.13,
+          "logup": 1776.73,
+          "interaction": 4701.74,
+          "composition": 6173.85,
+          "samples": 627.105,
+          "quotients": 2500.775,
+          "fri": 5001.17,
+          "finish": 732.5
+        }
+      },
+      "cold": [
+        {
+          "ms": 25072.77,
+          "publicBytes": 4228864,
+          "stages": {
+            "public data ready": 1054.03,
+            "witness": 832.41,
+            "preprocessing": 3.91,
+            "trace committed": 1712.305,
+            "grind": 432.86,
+            "logup": 1472.5,
+            "interaction": 3505.035,
+            "composition": 7199.335,
+            "samples": 1065.91,
+            "quotients": 3070.535,
+            "fri": 4133.28,
+            "finish": 590.66
+          }
+        },
+        {
+          "ms": 19620.425,
+          "publicBytes": 4228864,
+          "stages": {
+            "public data ready": 1525.105,
+            "witness": 396.755,
+            "preprocessing": 0.355,
+            "trace committed": 2015.995,
+            "grind": 332.165,
+            "logup": 1576.225,
+            "interaction": 4102.62,
+            "composition": 5313.625,
+            "samples": 610.305,
+            "quotients": 1684.545,
+            "fri": 1922.475,
+            "finish": 140.255
+          }
+        },
+        {
+          "ms": 22349.635,
+          "publicBytes": 4228864,
+          "stages": {
+            "public data ready": 2037.095,
+            "witness": 354.33,
+            "preprocessing": 0.445,
+            "trace committed": 3100.965,
+            "grind": 299.615,
+            "logup": 1004.365,
+            "interaction": 3250.06,
+            "composition": 5970.585,
+            "samples": 612.085,
+            "quotients": 2210.1,
+            "fri": 3269.205,
+            "finish": 240.785
+          }
+        }
+      ],
+      "median": 22349.635
+    }
+  }
+}

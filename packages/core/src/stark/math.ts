@@ -168,6 +168,12 @@ export class Domain {
   transform(input: Uint32Array, interpolate: boolean): Uint32Array {
     const n = this.x.length;
     check(interpolate ? input.length === n : input.length <= n, 'incorrect FFT length');
+    // A zero trace and its extension vanish on every domain.
+    if (n >= 16384) {
+      let i = 0;
+      while (i < input.length && input[i] === 0) i++;
+      if (i === input.length) return new Uint32Array(n);
+    }
     const fast = fastTransform(
       input,
       n,

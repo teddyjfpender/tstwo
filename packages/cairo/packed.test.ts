@@ -1,3 +1,6 @@
+import { createCairoProver } from './browser';
+import { Tree } from '../core/src/stark/merkle';
+import { frontierBytes, loadPages, pageBytes, publicRows } from './public';
 import { test, expect } from 'bun:test';
 import { Blake2sChannel } from '../core/src/channel/blake2';
 import { compile, type Row } from '../core/src/stark/air';
@@ -87,6 +90,8 @@ test('sparse multiplicities preserve paired and unpaired prefix sums', () => {
     expect(isMultiplicityTable(a)).toBe(true);
     expect(isMultiplicityTable(b)).toBe(false);
     expect(interaction(a, el, cols)).toEqual(interaction(b, el, cols));
+    for (const column of cols.slice(1)) column.fill(0);
+    expect(interaction(a, el, cols)).toEqual(interaction(b, el, cols));
   }
 });
 
@@ -131,8 +136,7 @@ test.skipIf(!usingKernels())('packed low basis evaluation handles maximum M31 pr
   }
 });
 
-test('bounded public tree reproduces every dense opening across partition boundaries', async () => {
-  const { Tree } = await import('../core/src/stark/merkle');
+test('bounded public tree reproduces every dense opening across partition boundaries', () => {
   const rows = new Map<number, (i: number) => number[]>([
     [9, i => [i]], [8, i => [i, 1, 2, 3]], [5, i => [i]], [2, i => [2*i]],
   ]);
@@ -181,9 +185,16 @@ test.skipIf(!usingKernels())('SIMD splits a wide quotient at the scratch limit w
   } finally { enableProverKernels(readFileSync(new URL('../../kernels/target/stwo.wasm', import.meta.url))); }
 }, 30000);
 
-import { frontierBytes, loadPages, pageBytes, publicRows } from './public';
-import { Tree } from '../core/src/stark/merkle';
-import { createCairoProver } from './browser';
+test('large zero transforms preserve shape and a final nonzero coefficient survives', () => {
+  const d = new Domain(14);
+  const input = new Uint32Array(16384);
+  expect(d.transform(input.subarray(0, 8192), false)).toEqual(input);
+  expect(d.transform(input, true)).toEqual(input);
+  input[16383] = 1;
+  expect(d.transform(d.transform(input, false), true)).toEqual(input);
+});
+
+const message = (e: Error) => e.message;
 
 test('paged openings authenticate the requested subtree once per distinct index', async () => {
   const roots = new Uint8Array(frontierBytes);
@@ -205,21 +216,21 @@ test('paged openings authenticate the requested subtree once per distinct index'
   expect(reads).toBe(1);
   expect(ext[0]![256]).toBe(7);
   page[1] = 1;
-  expect(open()).rejects.toThrow('incorrect public page');
-  expect(loadPages(p, () => Promise.resolve(page.subarray(1)), [0], 25))
-    .rejects.toThrow('invalid public page length');
+  expect(await open().catch(message)).toBe('incorrect public page');
+  expect(await loadPages(p, () => Promise.resolve(page.subarray(1)), [0], 25).catch(message))
+    .toBe('invalid public page length');
 });
 
 test('public index reads exclude concurrent proofs and recover after failure', async () => {
   const readPublic = () => Promise.resolve(new Uint8Array());
-  expect(createCairoProver(true, { readPublic })).rejects.toThrow('incompatible');
+  expect(await createCairoProver(true, { readPublic }).catch(message)).toBe('incompatible public data options');
   const prover = await createCairoProver(false, { readPublic });
-  const prove = () => prover.prove(new Uint8Array());
-  const first = prove().catch((e: Error) => e.message);
-  const second = prove().catch((e: Error) => e.message);
+  const prove = () => prover.prove(new Uint8Array()).catch(message);
+  const first = prove();
+  const second = prove();
   expect(() => prover.close()).toThrow('busy');
   expect(await second).toBe('prover busy');
   expect(await first).toBe('invalid public index');
-  expect(prove()).rejects.toThrow('invalid public index');
+  expect(await prove()).toBe('invalid public index');
   prover.close();
 });

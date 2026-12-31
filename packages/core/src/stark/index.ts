@@ -249,11 +249,17 @@ function* composition(
     ci = 0;
   for (const { p, input, lookup } of layout.components) {
     if (p.log >= 22) progress?.('table');
+    const shift = lookup.length ? scale(claims[ci++]!, inv(2 ** p.log)) : zero;
+    const table = isMultiplicityTable(p);
+    // A multiplicity column vanishes identically iff its trace does.
+    if (table && input.slice(p.fixed).every((col) => trace[col.idx]!.every((x) => x === 0))) {
+      start += batches(p);
+      continue;
+    }
     const d = get(p.comp),
       cols = units.map(() => new Uint32Array(d.x.length));
     const base = input.map((col) => evalAt(col, p.comp));
     const extra = lookup.map((col) => evalAt(col, p.comp));
-    const shift = lookup.length ? scale(claims[ci++]!, inv(2 ** p.log)) : zero;
     // The vanishing polynomial is constant within each bit-reversed coset.
     const block = 2 ** p.log;
     const reciprocals = new Map<number, number>();
@@ -270,14 +276,8 @@ function* composition(
       if (!reciprocals.has(x)) reciprocals.set(x, inv(x));
       return reciprocals.get(x)!;
     };
-    const table = isMultiplicityTable(p);
     const gpuTable = table && block >= 32768 && p.batchSize <= 2;
     if (!gpuTable) yield { kind: 'host', cols: base.concat(extra) };
-    // A multiplicity column vanishes identically iff its trace does.
-    if (table && input.slice(p.fixed).every((col) => trace[col.idx]!.every((x) => x === 0))) {
-      start += batches(p);
-      continue;
-    }
     const delta = (block - 1) * 2 ** (p.comp - p.log - 1),
       bits = p.comp - 1,
       mask = (1 << bits) - 1;

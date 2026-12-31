@@ -79,6 +79,59 @@ share scratch space, so give each independent session its own coordinator.
 Discard a failed session. Reusable memory can contain prior inputs.
 Terminate workers between trust domains.
 
+### Cold proofs with a local public archive
+
+Run `bun run build:public` after building the kernels. This regenerates
+`kernels/target/public.bin` from the public tables and checks the pinned
+non-Pedersen commitment. It contains no witness, transcript or proof data.
+The 244 MiB archive is an optional deployment asset. With a local File or
+Blob called `archive`, replace the prover constructor in the worker above with
+
+```js
+const prover = await createCairoProver(false, {
+  async readPublic(offset, length) {
+    return new Uint8Array(await archive.slice(offset, offset + length).arrayBuffer());
+  },
+});
+```
+
+The first proof loads a 4 MiB index and reconstructs the public root. Each
+distinct queried subtree needs one authenticated 1,920-byte page. The prover
+still reserves address space for the four largest extended columns. The
+reader must return the exact requested range. A remote range server can
+observe query positions and adds network latency. Prefer local storage.
+Use ordinary preprocessing for Pedersen or any program that reads sequence
+columns at log sizes 21–24. A separate frontier cannot be supplied with a reader.
+
+To measure independent cold proofs, point `BROWSER_PATH` at Chromium and run
+
+```sh
+STWO_THREADS=1 bun run build:kernels
+bun run build:browser
+bun run build:public
+for i in 1 2 3; do
+  for fixture in bitwise all_opcode_components; do
+    PUBLIC_ARCHIVE=kernels/target/public.bin CASE=$fixture LANES=8 RUNS=1 TRACE=1 node bench/cairo-browser.mjs
+  done
+done
+```
+
+[Fresh worker measurements](bench/measurements/cairo-cold.json) in Chromium
+137 with eight SIMD lanes on shared Linux, using 18 queries and 8 PoW bits.
+
+| Fixture | Earlier cold, generated locally | Paged cold runs | Paged median |
+|---|---:|---:|---:|
+| Bitwise | 36.19 s | 6.98, 6.99, 9.22 s | 6.99 s |
+| All opcode components | 46.77 s | 25.07, 19.62, 22.35 s | 22.35 s |
+
+The timer surrounds the first `prove()` call in each fresh browser process,
+including 4,228,864 bytes read through locally served ranges. It excludes
+building the archive, browser and worker startup, WASM initialization and
+independent verification. All six proofs passed execution checks and matched
+the Rust bincode length and SHA-256. The prior column is a single sample.
+Shared load varied, with a separate eight-lane bitwise trial taking 11.82 s.
+These are CPU measurements and do not guarantee a ten-second deadline.
+
 ### Decisions informed by Stwo-zig
 
 - [Metal sessions](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_metal/README.md)
