@@ -49,7 +49,7 @@ const mutations: Record<string, (p: ReturnType<typeof read>) => void> = {
     p.roots[2]![0]! ^= 1;
   },
   'trace OODS': (p) => {
-    p.samples[1]![0]![0]![0]! ^= 1;
+    p.samples[1]![0]![0]![0] ^= 1;
   },
   'composition OODS': (p) => {
     p.samples[2]![3]![0]![0] = 1;
@@ -76,7 +76,7 @@ const mutations: Record<string, (p: ReturnType<typeof read>) => void> = {
     p.layers[0]!.root[0]! ^= 1;
   },
   'FRI sibling': (p) => {
-    p.layers[0]!.witness[0]![0]! ^= 1;
+    p.layers[0]!.witness[0]![0] ^= 1;
   },
   'FRI authentication': (p) => {
     p.layers[1]!.hashes[0]![0]! ^= 1;
@@ -88,7 +88,7 @@ const mutations: Record<string, (p: ReturnType<typeof read>) => void> = {
     p.layers[1]!.witness.push([0, 0, 0, 0]);
   },
   'last coefficient': (p) => {
-    p.last[0]![2]! ^= 1;
+    p.last[0]![2] ^= 1;
   },
 };
 for (const [label, mutate] of Object.entries(mutations))

@@ -273,7 +273,7 @@ describe("CpuBackend", () => {
       
       // Verify that each element times its inverse equals one
       for (let i = 0; i < column.length; i++) {
-        const product = column[i]!.mul(dst[i]!);
+        const product = column[i]!.mul(dst[i]);
         expect(product.value).toBe(1);
       }
     });

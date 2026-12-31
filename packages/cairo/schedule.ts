@@ -78,7 +78,7 @@ export function cairoProgram(name: string, log: number, start = 0) {
             env.set(
               f,
               variables[f] !== undefined
-                ? expr(variables[f]!)
+                ? expr(variables[f])
                 : row.preprocessed(f === 'seq_13' ? 'seq_' + log : f),
             );
           return env.get(f)!;

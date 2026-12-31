@@ -1,8 +1,10 @@
+import { EqEvals, GkrMultivariatePolyOracle, Layer, proveBatch, correctSumAsPolyInFirstVariable } from '../src/lookups/gkr_prover';
+import { Fraction, UnivariatePoly, eq, lift } from '../src/lookups/utils';
 import { describe, test, expect } from 'vitest';
 import { partiallyVerifyBatch, Gate, GkrBatchProof, GkrArtifact, GkrMask, GkrError, GkrErrorType } from '../src/lookups/gkr_verifier';
 import { QM31 as SecureField } from '../src/fields/qm31';
 import { M31 as BaseField } from '../src/fields/m31';
-import type { SumcheckProof } from '../src/lookups/sumcheck';
+import { SumcheckProof, partiallyVerify, proveBatch as sumcheck } from '../src/lookups/sumcheck';
 
 import { Blake2sChannel } from '../src/channel';
 import { Mle, proveGkr, verifyGkr, verifyGkrOrThrow, type GkrLayer } from '../index';
@@ -41,23 +43,58 @@ describe('GKR Verifier', () => {
     expect(reduced).toHaveLength(2);
   });
 
-  test('Gate evaluation', () => {
-    // Test GrandProduct gate
-    const grandProductMask = GkrMask.new([
-      [SecureField.from(BaseField.from(2)), SecureField.from(BaseField.from(3))],
-    ]);
-    
-    // TODO: Test evaluateGate function when it's exported or accessible
-    // For now, we can test that the mask creation works
-    expect(grandProductMask.columns()).toHaveLength(1);
-    
-    // Test LogUp gate requirements (2 columns)
-    const logUpMask = GkrMask.new([
-      [SecureField.from(BaseField.from(1)), SecureField.from(BaseField.from(2))],
-      [SecureField.from(BaseField.from(3)), SecureField.from(BaseField.from(4))],
-    ]);
-    
-    expect(logUpMask.columns()).toHaveLength(2);
+  test('gate model distinguishes dimensions, masks and sum-check errors', () => {
+    const one = SecureField.one(), zero = SecureField.zero();
+    const layer: GkrLayer = { type: 'GrandProduct', data: new Mle([one, one]) };
+    const [proof] = proveBatch(Blake2sChannel.create(), [layer]);
+    const verify = (gates = [Gate.GrandProduct], p = proof) =>
+      partiallyVerifyBatch(gates, p, Blake2sChannel.create());
+    expect(verify().claimsToVerifyByInstance).toEqual([[one]]);
+    expect(() => verify([])).toThrow('given 0');
+    expect(() => verify([Gate.LogUp])).toThrow('mask in layer 0');
+    expect(() => Reflect.apply(verify, null, [['unknown']])).toThrow('Unknown gate');
+    expect(() => verify(undefined, new GkrBatchProof([], [[]], [[one]]))).toThrow('claims');
+    expect(() => verify(undefined, new GkrBatchProof([], [[GkrMask.new([])]], [[one]]))).toThrow('invalid');
+    expect(() => verify(undefined, new GkrBatchProof(proof.sumcheckProofs, [[GkrMask.new([])]], [[one]]))).toThrow('mask in layer 0');
+    expect(() => verify(undefined, new GkrBatchProof(proof.sumcheckProofs, proof.layerMasksByInstance, [[zero]]))).toThrow('circuit check');
+    const high = new UnivariatePoly([zero, zero, zero, zero, one]);
+    const round = new SumcheckProof([high]);
+    expect(() => partiallyVerify(one, round, Blake2sChannel.create())).toThrow('too high');
+    expect(() => verify(undefined, new GkrBatchProof([round], proof.layerMasksByInstance, [[one]]))).toThrow('sum-check');
+    const oracle = { nVariables: () => 1, sumAsPolyInFirstVariable: () => high, fixFirstVariable() { return this; } };
+    for (const claim of [one, zero])
+      expect(() => sumcheck([claim], [oracle], one, Blake2sChannel.create())).toThrow(
+        claim.isZero() ? 'polynomial check' : 'degree too high');
+  });
+
+  test('base multiplicities and secure numerators yield the same two-row mask', () => {
+    const one = SecureField.one(), zero = SecureField.zero();
+    const denominators = new Mle([one, one]);
+    const oracle = (layer: GkrLayer) => new GkrMultivariatePolyOracle(EqEvals.generate([]), Layer.toCpu(layer), one, one);
+    for (const o of [
+      oracle({ type: 'LogUpGeneric', numerators: new Mle([zero, one]), denominators }),
+      oracle({ type: 'LogUpMultiplicities', numerators: new Mle([BaseField.zero(), BaseField.one()]), denominators }),
+      oracle({ type: 'LogUpSingles', denominators }),
+    ]) {
+      expect(o.fixFirstVariable(one)).toBe(o);
+      expect(o.tryIntoMask().columns()).toEqual([[o.inputLayer.type === 'LogUpSingles' ? one : zero, one], [one, one]]);
+    }
+    const short = new Mle([one]);
+    expect(() => oracle({ type: 'LogUpGeneric', numerators: short, denominators }).tryIntoMask()).toThrow('evaluations');
+    expect(() => oracle({ type: 'GrandProduct', data: new Mle([one, one, one, one]) }).fixFirstVariable(one)).toThrow('y vector');
+    expect(() => proveBatch(Blake2sChannel.create(), [{type:'GrandProduct', data:short}])).toThrow('at least two');
+    expect(() => correctSumAsPolyInFirstVariable(one, one, one, [zero], -1)).toThrow();
+  });
+
+  test('generic field identity and normalized zero polynomial contracts', () => {
+    const zero = Object.defineProperty(BaseField.from(0), 'constructor', { value: Object });
+    expect(eq([zero], [BaseField.one()]).isZero()).toBe(true);
+    expect(() => eq([zero], [zero])).toThrow('field one');
+    const p = new UnivariatePoly([zero]);
+    expect(() => p.mul(p)).toThrow('field element');
+    expect(() => lift(0)).toThrow('supports');
+    expect(() => new Fraction(0, 1).isZero()).toThrow('requires');
+    expect(() => Fraction.zeroBaseField().addSecureField(Fraction.zeroSecureField())).toThrow('requires');
   });
 
   test('GkrError types', () => {

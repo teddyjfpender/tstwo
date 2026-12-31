@@ -91,7 +91,7 @@ export function assertProgram(data: Uint8Array, proof: Uint8Array) {
       'bad program word',
     );
     const value = limbs.reduceRight((v, w) => (v << 32n) + BigInt(w), 0n);
-    check(typeof program[i] === 'string' && BigInt(program[i]!) === value, 'wrong Cairo program');
+    check(typeof program[i] === 'string' && BigInt(program[i]) === value, 'wrong Cairo program');
   }
 }
 

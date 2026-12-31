@@ -1,3 +1,4 @@
+import type * as Compact from "../packages/core/src/compact";
 import { createProver, enableProverKernels, prove, verifyOrThrow } from '../packages/core/src/compact';
 import { fib } from '../test-equivalence/stark/cases';
 
@@ -9,7 +10,7 @@ async function measure({data}: MessageEvent<{runs: number; log: number; lowMemor
       { powBits: 8, logLast: 3, logBlowup: 2, queries: 18 });
     const wasm = new Uint8Array(await (await fetch('../stwo.wasm')).arrayBuffer());
     enableProverKernels(wasm);
-    const baseline = (globalThis as { baseline?: typeof import('../packages/core/src/compact') }).baseline;
+    const baseline = (globalThis as { baseline?: typeof Compact }).baseline;
     baseline?.enableProverKernels(wasm);
     const before = await baseline?.createProver({ required: true });
     const gpu = await createProver({ required: true, lowMemory: data.lowMemory });

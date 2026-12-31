@@ -1,3 +1,4 @@
+import type { Row } from '../../packages/core/src/stark';
 import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { mixed, state, gkrInputs } from './batches';
@@ -106,7 +107,7 @@ test('constant and unshifted AIR instructions work across different component he
 });
 
 test('component constraints cannot capture registers from a different AIR', () => {
-  let foreign: ReturnType<import('../../packages/core/src/stark').Row['nextTraceMask']>;
+  let foreign: ReturnType<Row['nextTraceMask']>;
   const component = (read: boolean): Air => ({
     logSize: () => 5,
     maxConstraintLogDegreeBound: () => 6,

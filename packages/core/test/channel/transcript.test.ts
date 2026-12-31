@@ -34,6 +34,9 @@ test('draw, mix and fork transitions follow the immutable clock model', () => {
 
 test('root logging preserves the byte window and delegates native root mixing', () => {
   const channel = Blake2sChannel.create(), expected = channel.clone();
+  const opaque = LoggingChannel.create(channel);
+  LoggingChannel.create(opaque).mix_u32s([7]);
+  expected.mix_u32s([7]);
   const bytes = Uint8Array.of(99,1,2,3,4,98).subarray(1,5);
   LoggingMerkleChannel.create().mix_root(channel, {bytes});
   expected.mix_u32s([0x04030201]);

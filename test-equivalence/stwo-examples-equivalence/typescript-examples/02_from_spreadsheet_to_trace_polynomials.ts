@@ -3,8 +3,8 @@ import { N_LANES, LOG_N_LANES } from "../../../packages/core/src/backend/simd/m3
 import { M31 } from "../../../packages/core/src/fields/m31";
 import { CanonicCoset } from "../../../packages/core/src/poly/circle/canonic";
 import { CircleEvaluation } from "../../../packages/core/src/poly/circle/evaluation";
-import { BitReversedOrder } from "../../../packages/core/src/poly";
-import { SimdBackend } from "../../../packages/core/src/backend/simd";
+import type { BitReversedOrder } from "../../../packages/core/src/poly";
+import type { SimdBackend } from "../../../packages/core/src/backend/simd";
 
 // Table configuration interface to match Rust test vectors
 export interface TableConfig {
