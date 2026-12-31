@@ -1,3 +1,5 @@
+import { Domain } from '../src/stark/math';
+import { enableParallelKernels, disableProverKernels, fastLevel } from '../src/stark/accelerator';
 import { existsSync, readFileSync } from 'node:fs';
 import { rejects } from 'node:assert/strict';
 import { test, expect } from 'bun:test';
@@ -59,6 +61,21 @@ test.skipIf(!existsSync(wasm))(
         return 'ok';
       });
       for (const count of [1, 3, 16]) await rejects(createLanes(bytes, 'worker', count), /expected/);
+      // A half-length input crosses the split between shared and local stages.
+      const domain = new Domain(16);
+      const input = Uint32Array.from({ length: 32768 }, (_, i) => i * 19 + 7);
+      const expected = domain.transform(input, false);
+      await enableParallelKernels(bytes, 'worker', 2);
+      try {
+        const actual = domain.transform(input, false);
+        expect(actual).toEqual(expected);
+        const padded = new Uint32Array(65536);
+        padded.set(input);
+        expect(domain.transform(actual, true)).toEqual(padded);
+        const hashes = fastLevel(16384, 1, undefined, i => [input[i]!])!;
+        for (const i of [0, 8191, 8192, 16383])
+          expect(hashes.slice(32 * i, 32 * i + 32)).toEqual(blake2s(new Uint8Array(input.slice(i, i + 1).buffer)));
+      } finally { disableProverKernels(); }
       for (const outcome of ['ok', 'error', 'stall']) {
         mode = outcome;
         const pool = await createLanes(bytes, 'worker', 2);
@@ -91,7 +108,7 @@ test.skipIf(!existsSync(wasm))(
       mode = 'silent';
       replace(globalThis, 'setTimeout', (callback: () => void) => queueMicrotask(callback));
       await rejects(createLanes(bytes, 'worker', 2), /startup timeout/);
-      expect(closed).toBe(5);
+      expect(closed).toBe(6);
     } finally {
       for (const restore of undo.reverse()) restore();
     }

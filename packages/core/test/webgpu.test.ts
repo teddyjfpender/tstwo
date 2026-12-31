@@ -1,3 +1,4 @@
+import { compute } from '../src/stark/tiles';
 import { rejects } from 'node:assert/strict';
 import { test, expect } from 'bun:test';
 import { createProver, prove, P, verifyBatch, type Air } from '../index';
@@ -80,4 +81,27 @@ test('device lifecycle model preserves CPU results on capacity limits and scoped
     if (previous) Object.defineProperty(globalThis, 'navigator', previous);
     else Reflect.deleteProperty(globalThis, 'navigator');
   }
+});
+
+test('host AIR tiles wrap the previous row across tile boundaries and scatter by limb', async () => {
+  const n = 256, block = 128;
+  const cols = Array.from({ length: 4 }, (_, h) => Uint32Array.from({ length: n }, (_, i) => h * n + i));
+  const out = cols.map(() => new Uint32Array(n));
+  let start = 0;
+  const ok = await compute({
+    kind: 'air', n, block, cols, out, fixed: 0, step: 1, coefficients: [], weights: [],
+    shift: [0, 0, 0, 0], inverse: () => 1, previous: i => (i + n - 1) % n,
+  }, 4096, false, async (kind, result, input) => {
+    expect(kind).toBe(2);
+    const previous = input.subarray(-4 * block);
+    for (const [h, col] of cols.entries())
+      expect(previous.slice(h * block, (h + 1) * block)).toEqual(
+        Uint32Array.from({ length: block }, (_, i) => col[(start + i - 1) & (n - 1)]!),
+      );
+    result.set(previous);
+    start += block;
+  });
+  expect(ok).toBeTrue();
+  expect(start).toBe(n);
+  for (const [h, col] of cols.entries()) expect([...out[h]!]).toEqual([col[n - 1]!, ...col.slice(0, -1)]);
 });
