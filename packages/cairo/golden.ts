@@ -3,7 +3,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
 
@@ -15,7 +14,9 @@ const proofs: Record<string, { bytes: number; sha256: string }> = JSON.parse(
 );
 const names = process.argv.slice(2);
 if (!names.length) names.push('bitwise');
-const dir = mkdtempSync(join(tmpdir(), 'tstwo-standalone-'));
+// Keep the mapped files under a parent-owned directory on the configured
+// disk so a killed prover cannot strand gigabytes of scratch space.
+const dir = mkdtempSync(join(process.env.CAIRO_SCRATCH ?? '.', '.tstwo-cairo-golden-'));
 try {
   for (const name of names) {
     const example = cases.find((v) => v.name === name);
@@ -33,6 +34,7 @@ try {
     const entry = [...(canonical ? ['--smol'] : []), 'packages/cairo/' + source];
     execFileSync(canonical ? 'bun' : 'node', [...entry, params, compiled, proof], {
       stdio: 'inherit',
+      env: { ...process.env, CAIRO_SCRATCH: dir },
     });
     const binary = readFileSync(proof);
     const digest = createHash('sha256').update(binary).digest('hex');
