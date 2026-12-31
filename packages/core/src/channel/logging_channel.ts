@@ -141,9 +141,6 @@ export class LoggingMerkleChannel<Hash> implements MerkleChannel<Hash> {
   mix_root(channel: Channel, root: Hash): void {
     const initialState = stateOf(channel);
 
-    // We need to call the actual mix_root implementation
-    // This would typically be delegated to the underlying MerkleChannel implementation
-    // For now, we'll assume the channel has a mix_root method or similar
     if ('mix_root' in channel && typeof channel.mix_root === 'function') {
       (channel.mix_root as (root: Hash) => void)(root);
     } else {
@@ -152,7 +149,7 @@ export class LoggingMerkleChannel<Hash> implements MerkleChannel<Hash> {
         const bytes = root.bytes as Uint8Array;
         const u32Array: number[] = [];
         for (let i = 0; i < bytes.length; i += 4) {
-          const view = new DataView(bytes.buffer, i, Math.min(4, bytes.length - i));
+          const view = new DataView(bytes.buffer, bytes.byteOffset + i, 4);
           u32Array.push(view.getUint32(0, true));
         }
         channel.mix_u32s(u32Array);
