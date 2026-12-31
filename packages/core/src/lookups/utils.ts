@@ -72,11 +72,8 @@ export class UnivariatePoly<F extends Field<F>> {
   }
 
   degree(): number {
-    let i = this.coeffs.length - 1;
-    while (i >= 0 && this.coeffs[i]?.isZero()) {
-      i--;
-    }
-    return Math.max(0, i);
+    // Construction normalizes trailing zeros.
+    return Math.max(0, this.coeffs.length - 1);
   }
 
   private static x<F extends Field<F>>(example: F): UnivariatePoly<F> {
@@ -112,31 +109,18 @@ export class UnivariatePoly<F extends Field<F>> {
       return UnivariatePoly.zero(example);
     }
 
-    const thisClone = new UnivariatePoly(this.coeffs);
-    const rhsClone = new UnivariatePoly(rhs.coeffs);
-    thisClone.truncateLeadingZeros();
-    rhsClone.truncateLeadingZeros();
-
-    if (thisClone.coeffs.length === 0 || rhsClone.coeffs.length === 0) {
-      const example = this.coeffs[0] || rhs.coeffs[0];
-      if (!example) {
-        throw new Error('Cannot multiply polynomials without a field element example');
-      }
-      return UnivariatePoly.zero(example);
-    }
-
-    const resultLen = thisClone.coeffs.length + rhsClone.coeffs.length - 1;
+    const resultLen = this.coeffs.length + rhs.coeffs.length - 1;
     const res: F[] = [];
 
     // Initialize with zeros
-    const zero = thisClone.coeffs[0]!.add(thisClone.coeffs[0]!.neg());
+    const zero = this.coeffs[0]!.add(this.coeffs[0]!.neg());
     for (let i = 0; i < resultLen; i++) {
       res[i] = zero.clone();
     }
 
-    for (let i = 0; i < thisClone.coeffs.length; i++) {
-      for (let j = 0; j < rhsClone.coeffs.length; j++) {
-        res[i + j] = res[i + j]!.add(thisClone.coeffs[i]!.mul(rhsClone.coeffs[j]!));
+    for (let i = 0; i < this.coeffs.length; i++) {
+      for (let j = 0; j < rhs.coeffs.length; j++) {
+        res[i + j] = res[i + j]!.add(this.coeffs[i]!.mul(rhs.coeffs[j]!));
       }
     }
 

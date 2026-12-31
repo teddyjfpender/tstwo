@@ -100,7 +100,7 @@ export function lineDomainFromCircleDomain(domain: CircleDomain): LineDomain {
 /** A univariate polynomial defined on a LineDomain. */
 export class LinePoly {
   /**
-   * Coefficients of the polynomial in `line_ifft` algorithm's basis.
+   * Coefficients of the polynomial in `lineIfft` algorithm's basis.
    * The coefficients are stored in bit-reversed order.
    */
   private readonly _coeffs: QM31[];
@@ -245,7 +245,7 @@ export class LineEvaluation<B extends Backend = CpuBackend> {
 
   /** Converts to CPU backend. */
   toCpu(): LineEvaluation<CpuBackend> {
-    return new LineEvaluation(this._domain, this.values.to_cpu()) as LineEvaluation<CpuBackend>;
+    return new LineEvaluation(this._domain, this.values.to_cpu());
   }
 
   /** Alias for Rust-style method name. */
@@ -337,7 +337,3 @@ function lineIfft(values: QM31[], domain: LineDomain): void {
   }
 }
 
-/** Alias for Rust-style function name. */
-function line_ifft(values: QM31[], domain: LineDomain): void {
-  return lineIfft(values, domain);
-}

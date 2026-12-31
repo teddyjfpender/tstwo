@@ -77,7 +77,7 @@ export function decodeGkr(bytes: Uint8Array, inputs: readonly Layer[]) {
       ),
   );
   const masks = vec(inputs.length, (i) =>
-    vec(dims[i]!, () => new GkrMask(vec(width(i), () => [felt(), felt()]))),
+    vec(dims[i], () => new GkrMask(vec(width(i), () => [felt(), felt()]))),
   );
   const claims = vec(inputs.length, (i) => vec(width(i), felt));
   check(pos === bytes.length, 'trailing GKR data');

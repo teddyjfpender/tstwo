@@ -27,13 +27,13 @@ export function round(v: number[], m: readonly number[], r: number) {
     const a = lane & 3, step = lane >> 2;
     const b = 4 + ((a + step) & 3), c = 8 + ((a + 2 * step) & 3), d = 12 + ((a + 3 * step) & 3);
     v[a] = (v[a]! + v[b]! + m[sigma[2 * lane]!]!) | 0;
-    v[d] = rot(v[d]! ^ v[a]!, 16);
-    v[c] = (v[c]! + v[d]!) | 0;
-    v[b] = rot(v[b]! ^ v[c]!, 12);
-    v[a] = (v[a]! + v[b]! + m[sigma[2 * lane + 1]!]!) | 0;
-    v[d] = rot(v[d]! ^ v[a]!, 8);
-    v[c] = (v[c]! + v[d]!) | 0;
-    v[b] = rot(v[b]! ^ v[c]!, 7);
+    v[d] = rot(v[d]! ^ v[a], 16);
+    v[c] = (v[c]! + v[d]) | 0;
+    v[b] = rot(v[b]! ^ v[c], 12);
+    v[a] = (v[a] + v[b] + m[sigma[2 * lane + 1]!]!) | 0;
+    v[d] = rot(v[d] ^ v[a], 8);
+    v[c] = (v[c] + v[d]) | 0;
+    v[b] = rot(v[b] ^ v[c], 7);
   }
 }
 

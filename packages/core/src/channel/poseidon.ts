@@ -11,7 +11,6 @@ export const FELTS_PER_HASH = 8 as const;
 const STARKNET_PRIME = 0x800000000000011000000000000000000000000000000000000000000000001n;
 const SHIFT_31 = 1n << 31n;
 const SHIFT_32 = 1n << 32n;
-const SHIFT_8 = 1n << 8n;
 const MAX_U32 = 0xffffffffn;
 const MAX_U8 = 0xffn;
 
@@ -177,26 +176,10 @@ export class Poseidon252Channel implements Channel {
    * Generates a close-to uniform random vector of BaseField elements.
    * TODO(shahars): Understand if we really need uniformity here.
    */
-  private drawBaseFelts(): [BaseField, BaseField, BaseField, BaseField, BaseField, BaseField, BaseField, BaseField] {
-    let cur = this.drawFelt252();
-    const u32s: number[] = [];
-
-    for (let i = 0; i < 8; i++) {
-      const next = cur.floorDiv(FieldElement252.from(SHIFT_31));
-      const res = cur.sub(next.mul(FieldElement252.from(SHIFT_31)));
-      cur = next;
-      const u32Val = res.tryIntoU32();
-      if (u32Val === null) {
-        throw new Error('Failed to convert to u32');
-      }
-      u32s.push(u32Val);
-    }
-
-    const baseFields = u32s.map(x => BaseField.reduce(x));
-    if (baseFields.length !== 8) {
-      throw new Error('Expected exactly 8 base fields');
-    }
-    return baseFields as [BaseField, BaseField, BaseField, BaseField, BaseField, BaseField, BaseField, BaseField];
+  private drawBaseFelts() {
+    const value = this.drawFelt252().toBigInt();
+    return Array.from({ length: 8 }, (_, i) =>
+      BaseField.reduce(Number((value >> BigInt(31 * i)) & (SHIFT_31 - 1n))));
   }
 
   trailing_zeros(): number {
@@ -285,7 +268,7 @@ export class Poseidon252Channel implements Channel {
 
   draw_felt(): SecureField {
     const felts = this.drawBaseFelts();
-    return SecureField.from_m31_array([felts[0], felts[1], felts[2], felts[3]]);
+    return SecureField.from_m31_array([felts[0]!, felts[1]!, felts[2]!, felts[3]!]);
   }
 
   draw_felts(nFelts: number): SecureField[] {
@@ -315,20 +298,6 @@ export class Poseidon252Channel implements Channel {
   }
 
   draw_random_bytes(): Uint8Array {
-    let cur = this.drawFelt252();
-    const bytes = new Uint8Array(31);
-
-    for (let i = 0; i < 31; i++) {
-      const next = cur.floorDiv(FieldElement252.from(SHIFT_8));
-      const res = cur.sub(next.mul(FieldElement252.from(SHIFT_8)));
-      cur = next;
-      const byteVal = res.tryIntoU8();
-      if (byteVal === null) {
-        throw new Error('Failed to convert to u8');
-      }
-      bytes[i] = byteVal;
-    }
-
-    return bytes;
+    return this.drawFelt252().toBytesBe().subarray(1).reverse();
   }
 }

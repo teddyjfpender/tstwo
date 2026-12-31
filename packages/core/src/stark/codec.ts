@@ -137,7 +137,7 @@ export function decode(bytes: Uint8Array, c: Config, widths: number[][], layerCo
   );
   const roots = vec(hash, c.hash === 'poseidon252' ? 9 : 32, widths.length);
   const samples = vec(
-    (i) => vec((j) => vec(q, 16, widths[i]![j]!), 8, widths[i]!.length),
+    (i) => vec((j) => vec(q, 16, widths[i]![j]), 8, widths[i]!.length),
     8,
     widths.length,
   );

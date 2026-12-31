@@ -156,9 +156,6 @@ function open({ tree, columns }: FullLayer, qs: number[]): Layer {
 // The first tree commits to one circle quotient per distinct degree.
 // Each smaller column joins the line accumulator at its own folded size.
 export type LayerStore = (log: number, data: Uint8Array) => Uint8Array;
-export function commitFri(...args: Parameters<typeof commitFriPlan>) {
-  return run(commitFriPlan(...args));
-}
 export function* commitFriPlan(
   ch: Transcript,
   c: Config,

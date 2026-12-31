@@ -2,10 +2,10 @@ import { describe, test, expect } from 'vitest';
 import { partiallyVerifyBatch, Gate, GkrBatchProof, GkrArtifact, GkrMask, GkrError, GkrErrorType } from '../src/lookups/gkr_verifier';
 import { QM31 as SecureField } from '../src/fields/qm31';
 import { M31 as BaseField } from '../src/fields/m31';
-import { SumcheckProof } from '../src/lookups/sumcheck';
+import type { SumcheckProof } from '../src/lookups/sumcheck';
 
 import { Blake2sChannel } from '../src/channel';
-import { Mle, proveGkr, verifyGkrOrThrow, type GkrLayer } from '../index';
+import { Mle, proveGkr, verifyGkr, verifyGkrOrThrow, type GkrLayer } from '../index';
 
 describe('GKR Verifier', () => {
   test('mixed-size products match direct multiplication in the field', () => {
@@ -16,7 +16,7 @@ describe('GKR Verifier', () => {
       return [data.reduce((a, b) => a.mul(b))];
     });
     const bytes = proveGkr(inputs);
-    verifyGkrOrThrow(inputs, bytes, outputs);
+    expect(verifyGkr(inputs, bytes, outputs)).toBe(true);
     expect(() => verifyGkrOrThrow(inputs, bytes, outputs.slice().reverse())).toThrow('output mismatch');
   });
 

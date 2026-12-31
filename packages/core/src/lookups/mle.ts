@@ -27,9 +27,6 @@ export class Mle<F extends Field<F>> {
   }
 
   nVariables(): number {
-    if (this.evals.length === 0) {
-      return 0; // 0-variable MLE (constant)
-    }
     return Math.log2(this.evals.length);
   }
 

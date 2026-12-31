@@ -398,73 +398,31 @@ export function proveBatch(
   const nLayers = Math.max(...nLayersByInstance);
 
   // Evaluate all instance circuits and collect the layer values.
-  const layersByInstance = inputLayerByInstance.map(inputLayer => {
-    const layers = genLayers(inputLayer);
-    return layers.reverse()[Symbol.iterator]();
-  });
-
-  const outputClaimsByInstance: Array<SecureField[] | null> = new Array<SecureField[] | null>(nInstances).fill(null);
+  if (nLayersByInstance.includes(0)) throw Error('GKR requires at least two evaluations');
+  const layersByInstance = inputLayerByInstance.map(genLayers);
+  const outputClaimsByInstance = layersByInstance.map(layers =>
+    Layer.tryIntoOutputLayerValues(layers[layers.length - 1]!));
   const layerMasksByInstance: GkrMask[][] = Array.from({ length: nInstances }, () => []);
   const sumcheckProofs: SumcheckProof[] = [];
 
   let oodPoint: SecureField[] = [];
-  const claimsToVerifyByInstance: Array<SecureField[] | null> = new Array<SecureField[] | null>(nInstances).fill(null);
+  const claimsToVerifyByInstance = outputClaimsByInstance.slice();
 
   for (let layer = 0; layer < nLayers; layer++) {
     const nRemainingLayers = nLayers - layer;
 
-    // Check all the instances for output layers.
-    for (let instance = 0; instance < nInstances; instance++) {
-      if (nLayersByInstance[instance] === nRemainingLayers) {
-        const layerIterator = layersByInstance[instance];
-        if (layerIterator === undefined) {
-          throw new Error(`Layer iterator undefined for instance ${instance}`);
-        }
-        const nextLayerResult = layerIterator.next();
-        if (nextLayerResult.done) {
-          throw new Error(`No more layers for instance ${instance}`);
-        }
-        const outputLayer = nextLayerResult.value;
-        const outputLayerValues = Layer.tryIntoOutputLayerValues(outputLayer);
-        claimsToVerifyByInstance[instance] = [...outputLayerValues];
-        outputClaimsByInstance[instance] = outputLayerValues;
-      }
-    }
-
-    // Seed the channel with layer claims.
-    for (const claimsToVerify of claimsToVerifyByInstance) {
-      if (claimsToVerify !== null) {
-        channel.mix_felts(claimsToVerify);
-      }
-    }
+    // The smaller circuits enter only when their output layer is reached.
+    const active = nLayersByInstance.flatMap((height, i) => height >= nRemainingLayers ? [i] : []);
+    for (const i of active) channel.mix_felts(claimsToVerifyByInstance[i]!);
 
     const eqEvals = EqEvals.generate(oodPoint);
     const sumcheckAlpha = channel.draw_felt();
     const instanceLambda = channel.draw_felt();
 
-    const sumcheckOracles: GkrMultivariatePolyOracle[] = [];
-    const sumcheckClaims: SecureField[] = [];
-    const sumcheckInstances: number[] = [];
-
-    // Create the multivariate polynomial oracles used with sumcheck.
-    for (let instance = 0; instance < claimsToVerifyByInstance.length; instance++) {
-      const claimsToVerify = claimsToVerifyByInstance[instance];
-      if (claimsToVerify !== null) {
-        const layerIterator = layersByInstance[instance];
-        if (layerIterator === undefined) {
-          throw new Error(`Layer iterator undefined for instance ${instance}`);
-        }
-        const nextLayerResult = layerIterator.next();
-        if (nextLayerResult.done) {
-          throw new Error(`No more layers for instance ${instance}`);
-        }
-        const currentLayer = nextLayerResult.value;
-
-        sumcheckOracles.push(Layer.intoMultivariatePolyOracle(currentLayer, instanceLambda, eqEvals));
-        sumcheckClaims.push(randomLinearCombination(claimsToVerify as SecureField[], instanceLambda));
-        sumcheckInstances.push(instance);
-      }
-    }
+    const sumcheckOracles = active.map(i => Layer.intoMultivariatePolyOracle(
+      layersByInstance[i]![nRemainingLayers - 1]!, instanceLambda, eqEvals));
+    const sumcheckClaims = active.map(i =>
+      randomLinearCombination(claimsToVerifyByInstance[i]!, instanceLambda));
 
     const [sumcheckProof, sumcheckOodPoint, constantPolyOracles] =
       sumcheckProveBatch(sumcheckClaims, sumcheckOracles, sumcheckAlpha, channel);
@@ -473,60 +431,20 @@ export function proveBatch(
 
     const masks = constantPolyOracles.map(oracle => oracle.tryIntoMask());
 
-    // Seed the channel with the layer masks.
-    for (let i = 0; i < sumcheckInstances.length; i++) {
-      const instance = sumcheckInstances[i];
-      const mask = masks[i];
-      if (instance === undefined || mask === undefined) {
-        throw new Error(`Invalid instance or mask at index ${i}`);
-      }
-
-      const flattenedColumns = mask.columns().flat();
-      channel.mix_felts(flattenedColumns);
-      layerMasksByInstance[instance]!.push(mask);
+    if (masks.length !== active.length) throw Error('Expected one mask per active instance');
+    for (const [j, mask] of masks.entries()) {
+      channel.mix_felts(mask.columns().flat());
+      layerMasksByInstance[active[j]!]!.push(mask);
     }
-
     const challenge = channel.draw_felt();
     oodPoint = [...sumcheckOodPoint, challenge];
-
-    // Set the claims to prove in the layer above.
-    for (let i = 0; i < sumcheckInstances.length; i++) {
-      const instance = sumcheckInstances[i];
-      const mask = masks[i];
-      if (instance === undefined || mask === undefined) {
-        throw new Error(`Invalid instance or mask at index ${i}`);
-      }
-      claimsToVerifyByInstance[instance] = mask.reduceAtPoint(challenge);
-    }
+    for (const [j, mask] of masks.entries())
+      claimsToVerifyByInstance[active[j]!] = mask.reduceAtPoint(challenge);
   }
-
-  const finalOutputClaimsByInstance = outputClaimsByInstance.map(claims => {
-    if (claims === null) {
-      throw new Error('Some output claims were not set during proving');
-    }
-    return claims;
-  });
-
-  const finalClaimsToVerifyByInstance = claimsToVerifyByInstance.map(claims => {
-    if (claims === null) {
-      throw new Error('Some claims were not set during proving');
-    }
-    return claims;
-  });
-
-  const proof = new GkrBatchProof(
-    sumcheckProofs,
-    layerMasksByInstance,
-    finalOutputClaimsByInstance
-  );
-
-  const artifact = new GkrArtifact(
-    oodPoint,
-    finalClaimsToVerifyByInstance,
-    nLayersByInstance
-  );
-
-  return [proof, artifact];
+  return [
+    new GkrBatchProof(sumcheckProofs, layerMasksByInstance, outputClaimsByInstance),
+    new GkrArtifact(oodPoint, claimsToVerifyByInstance, nLayersByInstance),
+  ];
 }
 
 /** Executes the GKR circuit on the input layer and returns all the circuit's layers. */

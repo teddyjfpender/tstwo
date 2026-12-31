@@ -353,9 +353,6 @@ export function* batchPlan(
 
 // The Cairo transcript mixes a statement and interaction PoW around
 // the trace commitment, and fixes the order of the public columns.
-export function proveLayout(...args: Parameters<typeof layoutPlan>) {
-  return run(layoutPlan(...args));
-}
 export function* layoutPlan(
   layout: Layout,
   trace: readonly Uint32Array[],

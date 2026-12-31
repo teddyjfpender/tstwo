@@ -142,7 +142,7 @@ export class DomainEvaluationAccumulator<B extends ColumnOps<BaseField>> {
         this.subAccumulations[logSize] = SecureColumnByCoords.zeros(1 << logSize);
       }
 
-      const col = this.subAccumulations[logSize]!;
+      const col = this.subAccumulations[logSize];
       result.push(new ColumnAccumulator(randomCoeffs, col));
     }
 
