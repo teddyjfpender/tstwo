@@ -7,13 +7,7 @@ import { Domain, at } from '../../packages/core/src/stark/math';
 import { decode, encode } from '../../packages/core/src/stark/codec';
 import { cases, fib } from './cases';
 import { Queries } from '../../packages/core/src/queries';
-import {
-  CanonicCoset,
-  CircleEvaluation,
-  CirclePoly,
-  QM31,
-  WideFibonacciComponent,
-} from '../../packages/core/index';
+import { compile } from '../../packages/core/src/stark/air';
 
 const fixtures = cases();
 const reference = (name: string) =>
@@ -191,22 +185,8 @@ test('query sampling counts repeated draws before deduplication', () => {
   expect(Queries.fromPositions([0x7fffffff], 31).length).toBe(1);
 });
 
-test('canonical circle API evaluates a nonconstant polynomial and recovers its coefficients', () => {
-  const domain = CanonicCoset.new(5).circleDomain();
-  const coeffs = Array.from({ length: 8 }, (_, i) => M31.from(i * i + 3));
-  const poly = new CirclePoly(coeffs);
-  const evals = poly.evaluate(domain);
-  const recovered = evals.interpolate();
-  expect(recovered.coeffs).toEqual(poly.extend(5).coeffs);
-  for (let i = 0; i < 32; i++) {
-    const j = Number.parseInt(i.toString(2).padStart(5, '0').split('').reverse().join(''), 2);
-    expect(poly.evalAtPoint(domain.at(j))).toEqual(QM31.from(evals.values[i]!));
-  }
-  expect(evals).toBeInstanceOf(CircleEvaluation);
-});
-
-test('framework metadata follows the actual constraints and masks', () => {
-  const c = WideFibonacciComponent.create(6, 100).getComponent();
-  expect(c.nConstraints()).toBe(98);
-  expect(c.traceLogDegreeBounds().get(1)).toEqual(new Array(100).fill(6));
+test('compiled Fibonacci AIR reads one cell per column and checks each recurrence', () => {
+  const program = compile(fib('metadata', 6, 100, { queries: 3, powBits: 0, logBlowup: 1, logLast: 0 }).air);
+  expect(program.constraints).toHaveLength(98);
+  expect(program.offsets).toEqual(Array.from({length: 100}, () => [0]));
 });

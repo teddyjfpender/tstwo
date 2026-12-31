@@ -12,7 +12,6 @@ describe('Stwo Book proof interoperability', () => {
       [5, 11],
       [6, 84],
     ]);
-    expect(result.config.securityBits()).toBe(8);
     expect(result.proof).toEqual(rust);
     expect(verify(result.component, rust, result.options)).toBe(true);
   });
@@ -23,3 +22,29 @@ describe('Stwo Book proof interoperability', () => {
     expect(verify(other.component, rust, other.options)).toBe(false);
   });
 });
+
+import vectors from './comprehensive_rust_test_vectors.json';
+import { traceCommitment } from '../../../packages/core';
+
+for (const [name, { input, output }] of Object.entries(vectors)) {
+  test(name + ' agrees with the Rust trace', () => {
+    const { columns, options, component } = provingAnAir(input);
+    expect(output.num_rows).toBe(columns[0]!.length);
+    expect(output.log_num_rows).toBe(component.logSize());
+    for (const [i, poly] of output.trace.polynomials.entries()) {
+      expect(Array.from(columns[i]!)).toEqual(poly.values);
+    }
+    if (!('twiddle_domain_log_size' in output)) return;
+    expect(options.logBlowup).toBe(output.config.log_blowup_factor);
+    expect(options.logLast).toBe(output.config.log_last_layer_degree_bound);
+    expect(options.queries).toBe(output.config.n_queries);
+    expect(options.powBits).toBe(output.pcs_config.pow_bits);
+    expect(component.maxConstraintLogDegreeBound() + options.logBlowup).toBe(output.twiddle_domain_log_size);
+    const [a, b] = columns;
+    const root = traceCommitment([a!, b!], options.logBlowup);
+    expect(traceCommitment([b!, a!], options.logBlowup)).not.toEqual(root);
+    const changed = a!.slice();
+    changed[changed.length - 1] = 1;
+    expect(traceCommitment([changed, b!], options.logBlowup)).not.toEqual(root);
+  });
+}

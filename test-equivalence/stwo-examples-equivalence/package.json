@@ -9,7 +9,7 @@
     "test:coverage": "vitest run --coverage",
     "build:rust": "cargo build --manifest-path rust-examples/Cargo.toml",
     "run:rust": "cargo run --manifest-path rust-examples/Cargo.toml --bin writing_a_spreadsheet",
-    "run:ts": "tsx typescript-examples/writing_a_spreadsheet.ts"
+    "run:ts": "bun typescript-examples/05_proving_an_air.ts"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

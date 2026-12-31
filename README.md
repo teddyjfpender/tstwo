@@ -191,3 +191,9 @@ in `packages/core/dist`.
 ## License
 
 [MIT](LICENSE.md)
+
+## Migration on the compact prover branch
+
+Use a `Uint32Array` per column, an `Air` evaluator and the prove or verify functions above.
+The separate framework component, polynomial wrappers, legacy FFT, generic CPU and SIMD column backends and greeting exports have been removed.
+The GKR API, field types and Fibonacci evaluator remain. See the [spreadsheet](test-equivalence/stwo-examples-equivalence/typescript-examples/05_proving_an_air.ts) for a complete proof.

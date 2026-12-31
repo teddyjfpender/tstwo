@@ -1,10 +1,8 @@
 import { M31 } from "./m31";
 import { QM31, SECURE_EXTENSION_DEGREE } from "./qm31";
-import type { ColumnOps } from "../backend";
-import type { CpuBackend } from "../backend/cpu";
 
 /** Column-major representation of secure field coordinates. */
-export class SecureColumnByCoords<B extends ColumnOps<M31> = CpuBackend> {
+export class SecureColumnByCoords {
   columns: M31[][];
 
   constructor(columns: M31[][]) {
@@ -18,16 +16,16 @@ export class SecureColumnByCoords<B extends ColumnOps<M31> = CpuBackend> {
     this.columns = columns.map((c) => c.slice());
   }
 
-  static zeros<B extends ColumnOps<M31>>(len: number): SecureColumnByCoords<B> {
+  static zeros(len: number): SecureColumnByCoords {
     const cols = Array.from({ length: SECURE_EXTENSION_DEGREE }, () =>
       Array.from({ length: len }, () => M31.zero()),
     );
-    return new SecureColumnByCoords<B>(cols);
+    return new SecureColumnByCoords(cols);
   }
 
   /** Unsafe constructor used when porting from Rust. In JS just returns zeros. */
-  static uninitialized<B extends ColumnOps<M31>>(len: number): SecureColumnByCoords<B> {
-    return SecureColumnByCoords.zeros<B>(len);
+  static uninitialized(len: number): SecureColumnByCoords {
+    return SecureColumnByCoords.zeros(len);
   }
 
   len(): number {
@@ -64,8 +62,8 @@ export class SecureColumnByCoords<B extends ColumnOps<M31> = CpuBackend> {
     }
   }
 
-  to_cpu(): SecureColumnByCoords<CpuBackend> {
-    return new SecureColumnByCoords<CpuBackend>(this.columns);
+  to_cpu(): SecureColumnByCoords {
+    return new SecureColumnByCoords(this.columns);
   }
 
   /** Iterate over secure field values. */
@@ -75,19 +73,9 @@ export class SecureColumnByCoords<B extends ColumnOps<M31> = CpuBackend> {
     }
   }
 
-  static from(values: Iterable<QM31>): SecureColumnByCoords<CpuBackend> {
-    const arr = Array.from(values);
-    const cols = Array.from({ length: SECURE_EXTENSION_DEGREE }, () => [] as M31[]);
-    for (const v of arr) {
-      const coords = v.toM31Array();
-      for (let i = 0; i < SECURE_EXTENSION_DEGREE; i++) {
-        const coord = coords[i];
-        if (coord !== undefined) {
-          cols[i]!.push(coord);
-        }
-      }
-    }
-    return new SecureColumnByCoords<CpuBackend>(cols);
+  static from(values: Iterable<QM31>): SecureColumnByCoords {
+    const rows = Array.from(values, v => v.toM31Array());
+    return new SecureColumnByCoords(Array.from({length:4}, (_,i) => rows.map(row => row[i]!)));
   }
 
   to_vec(): QM31[] {

@@ -1,18 +1,6 @@
-import { M31 } from '../fields/m31';
-import { QM31 } from '../fields/qm31';
-import type { ColumnVec } from '../fri';
-import { FrameworkComponent } from '../constraint_framework';
-import type { FrameworkEval, EvalAtRow } from '../constraint_framework';
-import type { TreeVec } from '../pcs/utils';
-import { CanonicCoset } from '../poly/circle';
-import { CircleEvaluation } from '../poly/circle/evaluation';
-import type { BitReversedOrder } from '../poly/circle/evaluation';
-import type { SimdBackend } from '../backend/simd';
-export interface FibInput {
-  a: M31;
-  b: M31;
-}
-export class WideFibonacciEval implements FrameworkEval {
+import type { Air, Row } from '../stark/air';
+
+export class WideFibonacciEval implements Air {
   constructor(
     private logNRows: number,
     private sequenceLength: number = 100
@@ -33,7 +21,7 @@ export class WideFibonacciEval implements FrameworkEval {
   maxConstraintLogDegreeBound(): number {
     return this.logNRows + 1;
   }
-  evaluate<E extends EvalAtRow>(evaluator: E): E {
+  evaluate(evaluator: Row) {
     let a = evaluator.nextTraceMask();
     let b = evaluator.nextTraceMask();
     for (let i = 2; i < this.sequenceLength; i++) {
@@ -45,80 +33,4 @@ export class WideFibonacciEval implements FrameworkEval {
     }
     return evaluator;
   }
-  getSequenceLength(): number {
-    return this.sequenceLength;
-  }
-}
-export class WideFibonacciComponent {
-  private component: FrameworkComponent<WideFibonacciEval>;
-  private constructor(component: FrameworkComponent<WideFibonacciEval>) {
-    this.component = component;
-  }
-  static create(
-    logNRows: number,
-    sequenceLength: number = 100,
-    claimedSum: QM31 = QM31.zero()
-  ): WideFibonacciComponent {
-    const evaluator = WideFibonacciEval.create(logNRows, sequenceLength);
-    const component = FrameworkComponent.create(evaluator, claimedSum);
-    return new WideFibonacciComponent(component);
-  }
-  nConstraints(): number {
-    const sequenceLength = this.component.getEvaluator().getSequenceLength();
-    return sequenceLength - 2;
-  }
-  maxConstraintLogDegreeBound(): number {
-    return this.component.maxConstraintLogDegreeBound();
-  }
-  traceLogDegreeBounds(): TreeVec<ColumnVec<number>> {
-    return this.component.traceLogDegreeBounds();
-  }
-  getComponent(): FrameworkComponent<WideFibonacciEval> {
-    return this.component;
-  }
-  getEvaluator(): WideFibonacciEval {
-    return this.component.getEvaluator();
-  }
-}
-export function generateTrace(
-  logSize: number,
-  inputs: FibInput[]
-): ColumnVec<CircleEvaluation<SimdBackend, M31, BitReversedOrder>> {
-  const sequenceLength = 100;
-  const size = 1 << logSize;
-  const trace: M31[][] = [];
-  for (let i = 0; i < sequenceLength; i++) {
-    trace.push(new Array<M31>(size).fill(M31.zero()));
-  }
-  for (let vecIndex = 0; vecIndex < inputs.length; vecIndex++) {
-    const input = inputs[vecIndex]!;
-    let a = input.a;
-    let b = input.b;
-    trace[0]![vecIndex] = a;
-    trace[1]![vecIndex] = b;
-    for (let seqIndex = 2; seqIndex < sequenceLength; seqIndex++) {
-      const newValue = a.square().add(b.square());
-      trace[seqIndex]![vecIndex] = newValue;
-      a = b;
-      b = newValue;
-    }
-  }
-  const domain = CanonicCoset.new(logSize).circleDomain();
-  return trace.map(column => {
-    return new CircleEvaluation(domain, column);
-  });
-}
-export function generateTestTrace(logNInstances: number): ColumnVec<CircleEvaluation<SimdBackend, M31, BitReversedOrder>> {
-  const nInstances = 1 << logNInstances;
-  const inputs: FibInput[] = [];
-  for (let i = 0; i < nInstances; i++) {
-    inputs.push({
-      a: M31.one(),
-      b: M31.from(i)
-    });
-  }
-  return generateTrace(logNInstances, inputs);
-}
-export function fibonacciConstraintEvaluator(logNRows: number): WideFibonacciEval {
-  return WideFibonacciEval.create(logNRows, 100);
 }
