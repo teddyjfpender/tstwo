@@ -121,10 +121,7 @@ function setup(airs: readonly Air[], c: Options) {
       c.powBits <= 32,
     'invalid PCS config',
   );
-  check(
-    c.hash === undefined || c.hash === 'blake2s' || c.hash === 'poseidon252',
-    'unsupported channel',
-  );
+  check(c.hash === undefined || c.hash === 'blake2s' || c.hash === 'poseidon252', 'unsupported channel');
   const ch = c.hash === 'poseidon252' ? Poseidon252Channel.create() : Blake2sChannel.create();
   const hasLookup = programs.some((p) => p.relations.length);
   check(hasLookup || !c.publicLookups?.length, 'unexpected public lookups');
@@ -193,8 +190,7 @@ function positions(layout: Pick<Layout, 'sizes' | 'max'>, qs: number[]) {
 }
 function points(cols: Col[], p: Point) {
   const map = new Map([[0, p]]);
-  for (const col of cols)
-    for (const m of col.mask) if (!map.has(m)) map.set(m, shiftedPoint(p, col.log, m));
+  for (const col of cols) for (const m of col.mask) if (!map.has(m)) map.set(m, shiftedPoint(p, col.log, m));
   return map;
 }
 type Elements = ReturnType<typeof drawRelations>;
@@ -229,10 +225,7 @@ export function checkSamples(
       for (const v of lookupConstraints(p, el, regs, shift, read)) push(v);
     }
   }
-  check(
-    equal(sum, combine(samples[layout.last]!.map((v) => v[0]!))),
-    'AIR constraints not satisfied',
-  );
+  check(equal(sum, combine(samples[layout.last]!.map((v) => v[0]!))), 'AIR constraints not satisfied');
 }
 
 function* composition(
@@ -308,18 +301,7 @@ function* composition(
           inverse: reciprocalAt,
           previous,
         }) === true) ||
-        fastTable(
-          p,
-          base,
-          extra,
-          weights,
-          start,
-          cols,
-          shift,
-          coefficients,
-          reciprocalAt,
-          previous,
-        ));
+        fastTable(p, base, extra, weights, start, cols, shift, coefficients, reciprocalAt, previous));
     if (!accelerated && !fastComposition(p, base, weights, start, cols, reciprocalAt))
       for (let i = 0; i < d.x.length; i += block) {
         const reciprocal = reciprocalAt(i);
@@ -358,15 +340,17 @@ function* composition(
       for (let k = 0; k < 4; k++) {
         const dst = prior[k]!,
           src = cols[k]!;
-        if (!(yield* tryArithmetic({kind:'sum',src,dst})))
+        if (!(yield* tryArithmetic({ kind: 'sum', src, dst })))
           for (let i = 0; i < src.length; i++) dst[i] = addM31(dst[i]!, src[i]!);
       }
   }
   for (const [log, columns] of [...buckets].sort(([a], [b]) => a - b))
     for (let k = 0; k < 4; k++) {
-      const dst=result[k]!, src=columns[k]!, domain=get(log);
-      if (yield* tryArithmetic({kind:'sum',src,dst,domain})) continue;
-      const poly=domain.transform(src,true);
+      const dst = result[k]!,
+        src = columns[k]!,
+        domain = get(log);
+      if (yield* tryArithmetic({ kind: 'sum', src, dst, domain })) continue;
+      const poly = domain.transform(src, true);
       for (let i = 0; i < poly.length; i++) dst[i] = addM31(dst[i]!, poly[i]!);
     }
   return result;
@@ -460,13 +444,7 @@ export function* layoutPlan(
     if (protocol.store) protocol.progress?.('extended ' + t);
     const rows = rowsBySize(cols, evals, c.logBlowup);
     const tree = cols.length
-      ? yield* commitTree(
-          Math.max(...rows.keys()),
-          rows,
-          c.hash,
-          Math.max(...rows.keys()),
-          protocol.store,
-        )
+      ? yield* commitTree(Math.max(...rows.keys()), rows, c.hash, Math.max(...rows.keys()), protocol.store)
       : undefined;
     commitments.push(tree);
     const digest = tree?.root ?? emptyRoot(c.hash);
@@ -504,9 +482,9 @@ export function* layoutPlan(
   }
   protocol.progress?.('interaction');
   // Some components need an alternate evaluation domain on the CPU.
-  for (const {p, input, lookup} of layout.components) {
-    const other = input.concat(lookup).filter(col => col.log + c.logBlowup !== p.comp);
-    if (other.length) yield {kind:'host' as const, cols:other.map(col=>select(polys,col))};
+  for (const { p, input, lookup } of layout.components) {
+    const other = input.concat(lookup).filter((col) => col.log + c.logBlowup !== p.comp);
+    if (other.length) yield { kind: 'host' as const, cols: other.map((col) => select(polys, col)) };
   }
   const alpha = draw(ch);
   yield* commit(
@@ -517,9 +495,7 @@ export function* layoutPlan(
       alpha,
       trace,
       (col, l) =>
-        col.log + c.logBlowup === l
-          ? select(extended, col)
-          : get(l).transform(select(polys, col), false),
+        col.log + c.logBlowup === l ? select(extended, col) : get(l).transform(select(polys, col), false),
       get,
       protocol.progress,
     ),
@@ -554,15 +530,18 @@ export function* layoutPlan(
           for (let i = 0; i < high.length; i++) {
             const block = poly.subarray(i * 16384, (i + 1) * 16384);
             const j = 4 * i;
-            const part: Q = sampled ? [blocks[j]!,blocks[j+1]!,blocks[j+2]!,blocks[j+3]!]
-              : fast ? fast(block) : sample(block, low);
+            const part: Q = sampled
+              ? [blocks[j]!, blocks[j + 1]!, blocks[j + 2]!, blocks[j + 3]!]
+              : fast
+                ? fast(block)
+                : sample(block, low);
             v = plus(v, times(high[i]!, part));
           }
           select(samples, col).push(v);
         }
       }
   }
-  yield {kind:'release' as const, cols:polys.flat()};
+  yield { kind: 'release' as const, cols: polys.flat() };
   polys.length = 0;
   checkSamples(layout, el, claimedSums, samples, point, alpha);
   protocol.progress?.('samples');
@@ -573,7 +552,7 @@ export function* layoutPlan(
   for (const l of sizes) {
     const cols = groups.get(l)!.filter((col) => col.mask.length);
     if (!cols.length) {
-      columns.set(l, []);
+      columns.set(l, new Uint32Array());
       continue;
     }
     const d = get(l),
@@ -582,10 +561,6 @@ export function* layoutPlan(
       values = cols.map((col) => select(samples, col));
     const sources = cols.map((col) => select(extended, col));
     const row = rowReader(sources);
-    if (l < 15) {
-      columns.set(l, quotients(values, masks, ps, random, d.x, d.y, row));
-      continue;
-    }
     const packed = packedColumn(d.x.length, protocol.store);
     const prepared = prepareGroups(values, masks, ps, random);
     const handled = yield* tryArithmetic({

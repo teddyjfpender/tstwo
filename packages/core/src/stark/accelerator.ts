@@ -252,8 +252,8 @@ function result(a: Uint32Array, i: number, n: number) {
   return values;
 }
 export function fastFold(
-  line: Q[] | Uint32Array,
-  circle: Q[] | Uint32Array | undefined,
+  line: Uint32Array,
+  circle: Uint32Array | undefined,
   x: Uint32Array | undefined,
   y: Uint32Array | undefined,
   alpha: Q,
@@ -272,8 +272,7 @@ export function fastFold(
     out = py + n;
   if (x) {
     a.set(x, px);
-    if (line instanceof Uint32Array) a.set(line, l);
-    else for (let i = 0; i < line.length; i++) put(a, l + 4 * i, line[i]!);
+    a.set(line, l);
   }
   // A present, zero circle still multiplies the incoming line by alpha^2.
   // Use zero scratch limbs for the circle and y reciprocals in that case.
@@ -282,8 +281,7 @@ export function fastFold(
     a.fill(0, py, out);
   } else if (y && circle) {
     a.set(y, py);
-    if (circle instanceof Uint32Array) a.set(circle, c);
-    else for (let i = 0; i < circle.length; i++) put(a, c + 4 * i, circle[i]!);
+    a.set(circle, c);
   }
   const args = [
     n,

@@ -19,7 +19,7 @@ test('zero-only heights and packed FRI match dense folding, including an interme
       const active = l === 14 || l === 11;
       const q: Q = active ? [3, 4, 5, 6] : zero;
       const v = Array<Q>(2 ** l).fill(q);
-      cols.set(l, sparse ? (active ? Uint32Array.from(v.flat()) : []) : v);
+      cols.set(l, sparse && !active ? new Uint32Array() : Uint32Array.from(v.flat()));
     }
     return proveFri(Blake2sChannel.create(), config, cols, (l) => new Domain(l));
   };

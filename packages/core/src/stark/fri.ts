@@ -118,10 +118,9 @@ function evaluateLast(coeffs: Q[], x: number): Q {
 
 // Large FRI columns use contiguous coordinate limbs. Empty columns denote
 // the all-zero quotient for a height without sampled columns.
-export type FriColumn = Q[] | Uint32Array;
+export type FriColumn = Uint32Array;
 function read(v: FriColumn, i: number): Q {
   if (!v.length) return zero;
-  if (!(v instanceof Uint32Array)) return v[i]!;
   return [v[4 * i]!, v[4 * i + 1]!, v[4 * i + 2]!, v[4 * i + 3]!];
 }
 type FullLayer = { tree: Tree; columns: ReadonlyMap<number, FriColumn> };
@@ -136,7 +135,7 @@ function* commit(
   let dense = -1;
   for (const [l, v] of columns) {
     if (v.length) dense = Math.max(dense, l);
-    if (v instanceof Uint32Array) {
+    if (v.length) {
       rows.columns.set(l, [v]);
       const row = new Uint32Array(4);
       rows.set(l, (i) => {
@@ -182,7 +181,7 @@ export function* commitFriPlan(
 ) {
   const max = Math.max(...columns.keys());
   const trees = [yield* commit(ch, max, columns, store)];
-  let line: FriColumn = [];
+  let line: FriColumn = new Uint32Array();
   let pending: Tree | undefined;
   for (let l = max; l > c.logBlowup + c.logLast; l--) {
     if (pending) {
@@ -197,13 +196,12 @@ export function* commitFriPlan(
     const xt = line.length ? domain(l + 1).backward[1]! : undefined;
     const yt = circle?.length ? domain(l).backward[0]! : undefined;
     const n = 2 ** (l - 1);
-    const next: FriColumn = l >= 15 ? packedColumn(n, store) : new Array<Q>(n);
+    const next = packedColumn(n, store);
     if (
       !store &&
       !(ch instanceof Poseidon252Channel) &&
       l - 1 > c.logBlowup + c.logLast &&
-      n >= 65536 &&
-      next instanceof Uint32Array
+      n >= 128
     ) {
       const frontier = new Uint8Array(n / 2);
       const used = yield* tryArithmetic({
@@ -212,8 +210,8 @@ export function* commitFriPlan(
         alpha,
         alpha2,
         hasCircle: !!circle,
-        line: line instanceof Uint32Array ? line : new Uint32Array(),
-        circle: circle instanceof Uint32Array ? circle : new Uint32Array(),
+        line,
+        circle: circle ?? new Uint32Array(),
         x: xt ?? new Uint32Array(),
         y: yt ?? new Uint32Array(),
         out: next,
@@ -230,13 +228,10 @@ export function* commitFriPlan(
         continue;
       }
     }
-    yield { kind: 'host' as const, cols: [line, circle].filter((v): v is Uint32Array => v instanceof Uint32Array) };
+    yield { kind: 'host' as const, cols: circle ? [line, circle] : [line] };
     for (let offset = 0; offset < n; offset += 65536) {
       const count = Math.min(n - offset, 65536);
-      const part = (v: FriColumn) =>
-        v instanceof Uint32Array
-          ? v.subarray(8 * offset, 8 * (offset + count))
-          : v.slice(2 * offset, 2 * (offset + count));
+      const part = (v: FriColumn) => v.subarray(8 * offset, 8 * (offset + count));
       const fast = fastFold(
         part(line),
         circle ? part(circle) : undefined,
@@ -245,32 +240,25 @@ export function* commitFriPlan(
         alpha,
         alpha2,
       );
-      if (fast && next instanceof Uint32Array) {
+      if (fast) {
         next.set(fast, 4 * offset);
         continue;
       }
       for (let j = 0; j < count; j++) {
         const i = 2 * (offset + j);
-        let v: Q;
-        if (fast) v = read(fast, j);
-        else {
-          v = xt ? fold(read(line, i), read(line, i + 1), alpha, xt[i / 2]!) : zero;
-          if (circle)
-            v = plus(
-              times(v, alpha2),
-              circle.length ? fold(read(circle, i), read(circle, i + 1), alpha, yt![i / 2]!) : zero,
-            );
-        }
-        if (next instanceof Uint32Array) next.set(v, 4 * (offset + j));
-        else next[offset + j] = v;
+        let v = xt ? fold(read(line, i), read(line, i + 1), alpha, xt[i / 2]!) : zero;
+        if (circle)
+          v = plus(
+            times(v, alpha2),
+            circle.length ? fold(read(circle, i), read(circle, i + 1), alpha, yt![i / 2]!) : zero,
+          );
+        next.set(v, 4 * (offset + j));
       }
     }
     line = next;
   }
   const last = finalPolynomial(
-    line instanceof Uint32Array
-      ? Array.from({ length: line.length / 4 }, (_, i) => read(line, i))
-      : line,
+    Array.from({ length: line.length / 4 }, (_, i) => read(line, i)),
     domain(c.logBlowup + c.logLast + 1),
     c.logLast,
   );

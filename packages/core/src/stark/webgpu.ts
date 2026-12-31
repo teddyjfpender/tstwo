@@ -462,7 +462,8 @@ export async function createProver({
             : job.kind === 'transform'
               ? job.args.columns.length * job.args.to.x.length
               : job.n;
-        if (device && size >= threshold) {
+        const continuing = job.kind === 'fold' && (saved.has(job.line) || saved.has(job.circle));
+        if (device && (size >= threshold || continuing)) {
           const d: GPUDevice = device;
           d.pushErrorScope('validation');
           d.pushErrorScope('out-of-memory');
