@@ -32,7 +32,8 @@ export class Blake2Stream extends Stream {
   private out = new Uint8Array(32);
   protected flush(last = false) {
     this.length += this.used;
-    this.block.words.set(this.words());
+    const view = new DataView(this.bytes.buffer);
+    for (let j = 0; j < 16; j++) this.block.words[j] = view.getUint32(j * 4, true);
     this.block.write(this.length, new DataView(this.out.buffer), 0, last);
   }
   digest() {

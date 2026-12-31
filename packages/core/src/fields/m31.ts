@@ -301,24 +301,20 @@ export type BaseField = M31;
  * For M31, p = 2^31-1, so we need to compute a^(2^31-3).
  */
 export function pow2147483645(v: M31): M31 {
-  // This is an optimized implementation based on the original Rust code
-  // It computes v^(P-2) using a specific addition chain that minimizes multiplications
-  const t0 = sqn(v, 2).mul(v);
-  const t1 = sqn(t0, 1).mul(t0);
-  const t2 = sqn(t1, 3).mul(t0);
-  const t3 = sqn(t2, 1).mul(t0);
-  const t4 = sqn(t3, 8).mul(t3);
-  const t5 = sqn(t4, 8).mul(t3);
-  return sqn(t5, 7).mul(t2);
+  return M31.from_u32_unchecked(powMinusTwo(v.value));
 }
 
-/**
- * Computes `v^(2^n)` by squaring n times.
- */
-function sqn(v: M31, n: number): M31 {
-  let result = v.clone();
-  for (let i = 0; i < n; i++) {
-    result = result.square();
+/** Same addition chain on canonical words, without allocating M31 temporaries. */
+export function powMinusTwo(v: number): number {
+  function squares(x: number, n: number) {
+    for (let i = 0; i < n; i++) x = mulM31(x, x);
+    return x;
   }
-  return result;
+  const t0 = mulM31(squares(v, 2), v);
+  const t1 = mulM31(squares(t0, 1), t0);
+  const t2 = mulM31(squares(t1, 3), t0);
+  const t3 = mulM31(squares(t2, 1), t0);
+  const t4 = mulM31(squares(t3, 8), t3);
+  const t5 = mulM31(squares(t4, 8), t3);
+  return mulM31(squares(t5, 7), t2);
 }
