@@ -1,3 +1,4 @@
+import { extendColumns } from './accelerator';
 import { Tree } from './merkle';
 import type { Domain, Q } from './math';
 
@@ -87,6 +88,8 @@ export function execute(job: Job) {
     case 'tree':
       return new Tree(...job.args);
     case 'transform': {
+      const packed = extendColumns(job.args);
+      if (packed) return packed;
       const { columns, from, to } = job.args;
       const coefficients = columns.map((v) => (from ? from.transform(v, true) : v));
       return { coefficients, evals: coefficients.map((v) => to.transform(v, false)) };

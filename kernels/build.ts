@@ -54,14 +54,16 @@ for (const n of [7, 12])
   emit(
     `@inline function rot${n}(v:v128):v128 {return v128.or(i32x4.shr_u(v,${n}),i32x4.shl(v,${32 - n}));}`,
   );
-for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -16, -32]) {
+for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -16, -32, -20]) {
   const width = Math.abs(size);
-  const grind = size === -10, columns = size < -10;
+  const grind = size === -10, prefix = size === -20, columns = size === -16 || size === -32;
   if (grind)
     emit(`export function grindRange(first:u32,last:u32,src:usize,hi:u32,lo:u32,mask:u32):u32 {
     const slot=src+32+4*(first/(last-first));
     store<u32>(slot,0xffffffff);
     for(let row:u32=first;row<last;row+=4){`);
+  else if (prefix)
+    emit('export function hashPrefix(src:usize,dst:usize,n:u32,child:usize):void {');
   else
     emit(`export function hash${columns ? 'Cols' : ''}${width}(src:usize,dst:usize,n:u32${columns ? ',stride:usize' : ''}):void {
    for(let row:u32=0;row<n;row+=4){`);
@@ -70,8 +72,18 @@ for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -1
   for (let block = 0; block < width; block += 16) {
     const count = Math.min(16, width - block);
     const final = block + count === width;
+    // In sparse FRI trees the first dense layer has one repeated pair
+    // of child digests. Compress the common block just once per lane.
+    if (prefix && block) {
+      init.forEach((_, i) => emit(`const saved${i}=h${i};`));
+      emit('for(let row:u32=0;row<n;row+=4){');
+      init.forEach((_, i) => emit(`h${i}=saved${i};`));
+    }
     emit('{');
-    if (grind) {
+    if (prefix && !block) {
+      for (let j = 0; j < 16; j++) emit(`let m${j}=v128.load32_splat(child+${4 * (j % 8)});`);
+    } else if (prefix) transpose('src', 0, 4);
+    else if (grind) {
       for (let j = 0; j < 8; j++) emit(`let m${j}=i32x4.splat(load<u32>(src+${4 * j}));`);
       emit('let m8=i32x4.add(i32x4.splat(lo+row),i32x4(0,1,2,3)); let m9=i32x4.splat(hi);');
     } else if (columns) {
@@ -120,7 +132,7 @@ for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -1
     );
     for (let i = 0; i < 4; i++) emit(`v128.store(dst+${i * 32 + 4 * j},r${i + j});`);
   }
-  emit(`src+=${columns ? 16 : 16 * width};dst+=128;}}`);
+  emit(`src+=${prefix ? 64 : columns ? 16 : 16 * width};dst+=128;}}`);
 }
 mkdirSync('kernels/target', { recursive: true });
 writeFileSync('kernels/target/assembly.ts', code);

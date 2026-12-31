@@ -6,10 +6,10 @@ import { Blake2sChannel } from '../core/src/channel/blake2';
 import { compile, type Row } from '../core/src/stark/air';
 import { grind, proveFri, type FriColumn } from '../core/src/stark/fri';
 import { drawRelations, interaction, isMultiplicityTable } from '../core/src/stark/logup';
-import { Domain, randomPoint, sample, zero, type Q } from '../core/src/stark/math';
+import { Domain, randomPoint, sample, zero, plus, scale, minus, times, type Q } from '../core/src/stark/math';
 import { quotients } from '../core/src/stark/quotients';
 import { readFileSync } from 'node:fs';
-import { blockSampler, disableProverKernels, enableProverKernels, fastQuotient, usingKernels } from '../core/src/stark/accelerator';
+import { blockSampler, disableProverKernels, enableProverKernels, extendColumns, fastFold, fastQuotient, usingKernels } from '../core/src/stark/accelerator';
 import { hashLevel } from '../core/src/stark/hash';
 import { parallelHashing } from './parallel';
 import { Poseidon252Channel } from '../core/src/channel/poseidon';
@@ -233,4 +233,30 @@ test('public index reads exclude concurrent proofs and recover after failure', a
   expect(await first).toBe('invalid public index');
   expect(await prove()).toBe('invalid public index');
   prover.close();
+});
+
+
+test.skipIf(!usingKernels())('fused extension matches separate transforms across zero and dense columns', () => {
+  const from = new Domain(16), to = new Domain(17);
+  const sparse = new Uint32Array(65536);
+  for (const i of [0, 1023, 1024, 32767, 65535]) sparse[i] = i + 1;
+  const columns = [from.x, new Uint32Array(65536), from.y, sparse];
+  const coefficients = columns.map(col => from.transform(col, true));
+  const evals = coefficients.map(col => to.transform(col, false));
+  expect(extendColumns({ columns, from, to })).toEqual({ coefficients, evals });
+  // An independent forward pass exercises every subtree of the reconstruction.
+  expect(from.transform(coefficients[3]!, false)).toEqual(sparse);
+});
+
+test.skipIf(!usingKernels())('packed folds agree with scalar QM31 at carry boundaries', () => {
+  const p = 0x7fffffff;
+  const q = (i: number): Q => [p - 1, (i & 1) * (p - 1), p - 1 - i, i];
+  const pairs = Array.from({ length: 64 }, (_, i) => [q(i), q(63-i)] as const);
+  const line = Uint32Array.from(pairs.flat(2));
+  const x = Uint32Array.from(pairs, (_, i) => p - 1 - i);
+  for (const alpha of [zero, q(0), q(63), [p - 1, p - 1, p - 1, p - 1] as Q]) {
+    const expected = pairs.flatMap(([a,b], i) => plus(plus(a,b), times(scale(minus(a,b), x[i]!), alpha)));
+    expect(fastFold(line, undefined, x, undefined, alpha, times(alpha, alpha)))
+      .toEqual(Uint32Array.from(expected));
+  }
 });

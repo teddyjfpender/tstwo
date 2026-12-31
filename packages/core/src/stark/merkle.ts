@@ -107,6 +107,14 @@ export class Tree {
       const n = l > denseThrough ? 1 : 2 ** l;
       const row = rows.get(l);
       let children = this.levels[l + 1];
+      if (kind !== 'poseidon252' && (!children || children.length === 32)) {
+        const columns = rows.columns?.get(l);
+        const hashed = columns && columnLeaves(n, columns, children);
+        if (hashed) {
+          this.levels[l] = typeof store === 'function' ? store(l, hashed) : hashed;
+          continue;
+        }
+      }
       // Above the first nonzero quotient all subtrees are identical.
       if (children?.length === 32) {
         const repeated = new Uint8Array(n * 64);
@@ -114,9 +122,7 @@ export class Tree {
         for (let i = 32; i < repeated.length; i *= 2) repeated.copyWithin(i, 0, i);
         children = repeated;
       }
-      const columns = !children && kind !== 'poseidon252' ? rows.columns?.get(l) : undefined;
-      const level = (columns && columnLeaves(n, columns)) ??
-        (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
+      const level = (kind === 'poseidon252' ? poseidonLevel : hashLevel)(n, children, row);
       this.levels[l] = typeof store === 'function' ? store(l, level) : level;
     }
     this.root = this.levels[0]!;

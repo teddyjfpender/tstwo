@@ -140,22 +140,28 @@ export function preprocess({
 // Only the queried subtrees of unused large sequence columns are needed.
 // Verify each subtree against the authenticated level before opening it.
 export async function loadPages(p: Pick<Preprocessing, 'tree' | 'ext'>, read: PublicReader, qs: number[], max: number) {
-  const pages = new Set(qs.map(q => q >>> (max - 17)));
+  const pages = [...new Set(qs.map(q => q >>> (max - 17)))];
   const rows = publicRows(p.ext), roots = new Uint8Array(frontierBytes);
-  for (const index of pages) {
-    const bytes = await read(frontierBytes + index * pageBytes, pageBytes);
-    if (bytes.byteLength !== pageBytes) throw Error('invalid public page length');
-    const words = new Uint32Array(Uint8Array.from(bytes).buffer);
-    let at = 0;
-    for (const col of p.ext.slice(0, 4)) {
-      const n = col.length >>> 17;
-      col.set(words.subarray(at, at + n), index * n);
-      at += n;
-    }
+  // A default proof needs at most 18 pages. Bound larger query sets
+  // and wait for all reads in a batch before mutating the shared columns.
+  for (let i = 0; i < pages.length; i += 32) {
+    const batch = pages.slice(i, i + 32);
+    const data = await Promise.all(batch.map(index => read(frontierBytes + index * pageBytes, pageBytes)));
+    for (const [j, index] of batch.entries()) {
+      const bytes = data[j]!;
+      if (bytes.byteLength !== pageBytes) throw Error('invalid public page length');
+      const words = new Uint32Array(Uint8Array.from(bytes).buffer);
+      let at = 0;
+      for (const col of p.ext.slice(0, 4)) {
+        const n = col.length >>> 17;
+        col.set(words.subarray(at, at + n), index * n);
+        at += n;
+      }
 
-    Tree.fillFrontier(25, 17, rows, roots, index, index + 1);
-    if (!roots.subarray(index * 32, (index + 1) * 32).every((v, j) => v === p.tree.levels[17]![32 * index + j]))
-      throw Error('incorrect public page');
+      Tree.fillFrontier(25, 17, rows, roots, index, index + 1);
+      if (!roots.subarray(index * 32, (index + 1) * 32).every((v, j) => v === p.tree.levels[17]![32 * index + j]))
+        throw Error('incorrect public page');
+    }
   }
 }
 export type Preprocessing = ReturnType<typeof preprocess>;
