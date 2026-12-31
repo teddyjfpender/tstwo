@@ -22,6 +22,10 @@ export async function createProver({ threshold = 65536, required = false }: Devi
     const gpu = (globalThis.navigator as { gpu?: GPU } | undefined)?.gpu;
     const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw Error('WebGPU unavailable');
+    // Software WebGPU can be considerably slower than the existing SIMD path.
+    const info = adapter.info;
+    if (!required && (info?.isFallbackAdapter || /swiftshader|llvmpipe/i.test(info?.architecture ?? '')))
+      throw Error('software adapter');
     device = await adapter.requestDevice();
     const d = device;
     pipelines = await Promise.all([treeShader, transformShader].map(code =>
@@ -127,7 +131,7 @@ export async function createProver({ threshold = 65536, required = false }: Devi
   let busy = false, closed = false;
   async function schedule<T>(plan: Plan<T>): Promise<T> {
     if (closed || busy) throw Error(closed ? 'prover closed' : 'prover busy');
-    if (!device && required) throw Error("WebGPU device lost");
+    if (!device && required) throw Error('WebGPU device lost');
     if (!device) return run(plan);
     busy = true;
     try {
@@ -135,7 +139,8 @@ export async function createProver({ threshold = 65536, required = false }: Devi
       while (!step.done) {
         const job = step.value;
         let result;
-        if (device) {
+        const size = Array.isArray(job) ? 2 ** job[0] : job.columns.length * job.to.x.length;
+        if (device && size >= threshold) {
           const d: GPUDevice = device;
           d.pushErrorScope('validation');
           d.pushErrorScope('out-of-memory');

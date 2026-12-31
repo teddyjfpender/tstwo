@@ -1,8 +1,8 @@
 import { chromium, webkit, firefox } from 'playwright-core';
 import { readFileSync, readdirSync } from 'node:fs';
 const dir = 'test-equivalence/stark/vectors/';
-const vectors = Object.fromEntries(readdirSync(dir).filter(n => n.endsWith('.bin'))
-  .map(n => [n.slice(0,-4), readFileSync(dir+n).toString('base64')]));
+const vectors = Object.fromEntries(readdirSync(dir).filter(n => n.endsWith('.bin') || n.endsWith('.claims'))
+  .map(n => [n.endsWith('.bin') ? n.slice(0,-4) : n, readFileSync(dir+n).toString('base64')]));
 const engine = process.env.ENGINE ?? 'chromium';
 const software = process.env.SOFTWARE === '1';
 const browser = await ({ chromium, webkit, firefox })[engine].launch({
