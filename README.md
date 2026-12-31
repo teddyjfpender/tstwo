@@ -19,6 +19,8 @@ WebAssembly SIMD acceleration is optional. The standalone Cairo path executes co
 proves in TypeScript. Rust provides a separate interoperability oracle. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
 for measured results and limitations.
 
+See [browser builds, WebGPU usage and paired measurements](BROWSER.md).
+
 ## Prove a constraint
 
 This small example checks that each row satisfies `a * b + a = c`. Its parameters
