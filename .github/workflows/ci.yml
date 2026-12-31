@@ -48,6 +48,8 @@ jobs:
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage/lcov.info,coverage/simd/lcov.info
+          disable_search: true
           slug: teddyjfpender/tstwo
 
   browser-parity:

@@ -19,7 +19,7 @@
     "bench:proof": "bun run bench/proof.bench.ts",
     "parity": "cd test-equivalence/stark && cargo run --locked --release && git diff --exit-code -- vectors && bun run emit.ts && cargo run --locked --release -- target/typescript",
     "build:kernels": "bun kernels/build.ts",
-    "test:kernels": "bun run build:kernels && bun test --preload ./kernels/enable.ts test-equivalence/stark packages/cairo",
+    "test:kernels": "bun run build:kernels && bun test --coverage-dir coverage/simd --preload ./kernels/enable.ts test-equivalence/stark packages/cairo",
     "bench:fast": "bun run build:kernels && bun --preload ./kernels/enable.ts bench/proof.bench.ts",
     "cairo:build": "bash packages/cairo/build.sh",
     "cairo:golden": "bun packages/cairo/golden.ts",

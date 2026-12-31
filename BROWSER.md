@@ -52,9 +52,18 @@ in browsers and may exceed browser limits. Existing Cairo hint restrictions appl
 
 The synchronous API and the async prover run the same protocol schedule.
 The async backend uses WebGPU for batches of circle interpolation and extension,
-BLAKE2s commitment trees and FRI trees. Interpolation and extension share one
-submission and readback. Each tree stays on the GPU through its final level.
-The host reads back levels for openings and coefficients for sampling.
+BLAKE2s commitment trees and FRI trees. Interpolation and extension share a
+submission and readback per batch. For a dense tree the GPU returns one digest
+per eight leaves. The host builds the upper levels and reconstructs lower
+siblings on demand from immutable rows. Keep input arrays unchanged until
+proving finishes.
+
+Use `createProver({ lowMemory: true })` to limit tree tiles to 4,096 leaves and
+process transforms one column at a time. This trades extra submissions for a
+smaller buffer pool. `stats.bufferBytes` counts allocated buffer capacity at the
+last dispatch. The pool grows monotonically until close. `stats.readBytes`
+counts cumulative bytes copied to the host. Neither measures total device or
+process memory.
 AIR evaluation, interaction, quotient computation, FRI arithmetic, Poseidon hashing,
 grinding and verification still use CPU or WASM. There is no full-proof GPU residency.
 
@@ -82,7 +91,7 @@ Use an independent verifier with verifier-owned statement data.
   historical baseline with the same SIMD kernel and fixtures. Use a checkout
   containing the base commit. `node bench/size.mjs` reports physical line counts.
 
-## Measurements
+## Initial measurements
 
 [Raw samples](bench/measurements/compact.json) came from a shared AMD EPYC 9V74
 runner using Node 24.24.0. Five warmups, 31 timed proofs per version, alternating
@@ -108,12 +117,78 @@ was available. On Chromium SwiftShader, the 8,192-row benchmark produced 53,400
 identical bytes. Three timed runs after two warmups gave medians of 330.1 ms
 for SIMD and 897.3 ms for hybrid WebGPU. This measures software emulation only.
 
-The compact STARK graph contains 6,575 TypeScript lines. Adding the browser
-Cairo graph brings it to 8,766 unique TypeScript lines, or 8,979 with the 213-line
-AssemblyScript source. Counts include comments, blank lines, WGSL and Hades
-constants. They exclude generated outputs, embedded schedule data, tests, build
-scripts and the optional legacy and GKR surface. The full implementation grew
-from 24,637 to 25,209 lines. Existing APIs and tests remain available.
+## Refactor measurements
+
+[Raw timings](bench/measurements/refactor.json) cover the implementation at
+`23de7f0`. The hardware was a shared EPYC 9V74 with Chromium SwiftShader.
+The Node 24.24.0 SIMD comparison against `b034c82` alternated 21 measured
+proofs per version per fixture after five warmups. Each matched the Rust bytes.
+The geometric mean was **1.17×**. Poseidon improved 1.91×. Wide regressed from
+12.48 to 13.72 ms and fixed from 3.03 to 3.18 ms.
+
+For the GPU comparison, use a checkout containing `c853400`, build the kernels
+and run `SOFTWARE=1 LOG=13 RUNS=10 bash bench/compare-device.sh c853400`.
+Remove `SOFTWARE=1` on a physical adapter. The benchmark reverses execution
+order on successive iterations in one worker and checks all 53,400 proof bytes
+against SIMD outside timing. It includes packing and readback. After two warmups,
+default WebGPU won 7/10 comparisons. Median times were 1,328.55 ms before,
+1,033.60 ms after (1.29×) and 189.15 ms for SIMD.
+
+Separate Chromium runs on the same 8,192-row, eight-column fixture gave the
+following medians after two warmups and seven measured samples per variant.
+Baseline pool and transfer counters were added locally to the old dispatch path.
+Use `LOW_MEMORY=1` with `bun run bench:device` or `bun run test:browser` to
+select tiled mode. The change in timing direction between paired and separate
+runs makes speed conclusions tentative. The memory counts were stable.
+
+| Mode | GPU ms | SIMD ms | Pooled bytes | Bytes read per proof |
+|---|---:|---:|---:|---:|
+| Previous PR | 1,084.0 | 127.6 | 9,968,128 | 10,747,904 |
+| Default | 1,408.2 | 279.8 | 7,084,544 | 2,883,584 |
+| Low memory | 1,694.1 | 136.8 | 793,088 | 2,883,584 |
+
+## Scope and compatibility
+
+Run `node bench/core-metrics.mjs c853400` and `node bench/core-metrics.mjs`.
+Physical lines include comments and blanks. Decisions count conditional expressions,
+if statements, cases, loops, catch clauses and short circuits in the TypeScript
+syntax tree. They measure source complexity independently of test coverage.
+
+| Core scope | Lines before | Lines after | Decisions before | Decisions after | Explicit any before → after |
+|---|---:|---:|---:|---:|---:|
+| src | 22,352 | 10,944 | 1,999 | 1,221 | 184 → 0 |
+| test | 19,463 | 8,600 | 352 | 144 | 189 → 0 |
+
+`node bench/size.mjs` includes the one-line package entry, standalone Cairo and
+AssemblyScript, giving 13,801 implementation lines, down from 25,209.
+The compact STARK graph includes 6,181 lines with SIMD. Adding browser Cairo
+brings that to 8,372. These counts exclude generated data, tools and tests.
+
+The package entry keeps all 98 named exports, including types. Callers using
+private source paths may need to migrate. Use the package entry for proving,
+verification, circle domains and cosets. Use `enableProverKernels` for SIMD.
+The old internal PCS, FRI and prover wrappers, duplicate CPU twiddle generator
+and JavaScript SIMD emulator were retired with their exclusive tests. The
+example fixture adapter only provides lane layout. Row expressions and
+evaluation order now have concrete types. Custom subclasses relying on
+untyped hooks may need signature changes. MLE evaluation now requires a point
+of the correct dimension.
+
+## Assurance
+
+`bun run lint` checks typed core promise handling, exhaustive switches, unsafe
+operations and type imports. Core implementation and tests prohibit explicit
+`any`. Run `SEED=731 RUNS=512 bun test --timeout 60000 packages/core/test/model.test.ts`
+to replay the extended query state machine and independent BLAKE2s tree checks.
+The default is 32 trials each. Other tests compare FFT with direct point evaluation,
+mixed-domain aggregation with coefficient addition, domain and point constraint
+quotients, in-place inverses with scalar inverses and GKR with direct products.
+
+Default Bun LCOV on core source files reported 6,126/6,922 lines (88.5%) and
+932/1,046 functions (89.1%). On the same 66 paths before refactoring, coverage
+was 7,126/8,147 lines (87.5%) and 1,056/1,220 functions (86.6%). These
+denominators changed as code was removed. Counts exclude the separate browser
+and kernel runs. CI preserves the SIMD LCOV separately in `coverage/simd`.
 
 ## Cairo memory
 
