@@ -1,3 +1,4 @@
+import { run, tryArithmetic, type Plan } from './plan';
 import type { Program } from './air';
 import type { Transcript } from './fri';
 import { P } from '../fields/m31';
@@ -92,7 +93,11 @@ export function circleIndex(i: number, log: number) {
   return reverse(j, log);
 }
 export function interaction(p: Program, el: Elements, columns: Uint32Array[]) {
-  if (isMultiplicityTable(p)) return tableInteraction(p, el, columns);
+  return run(interactionPlan(p, el, columns));
+}
+type Generated = { columns: Uint32Array[]; claim: Q };
+export function* interactionPlan(p: Program, el: Elements, columns: Uint32Array[]): Plan<Generated> {
+  if (isMultiplicityTable(p)) return yield* tableInteraction(p, el, columns);
   const n = 2 ** p.log,
     out: Uint32Array[] = [];
   const sums = Array<Q>(n).fill(zero);
@@ -209,7 +214,7 @@ export function tableCoefficients(p: Program, el: Elements) {
 
 // Only occupied entries contribute to the running sum. This avoids
 // allocating an extension-field fraction and inverse per unused entry.
-function tableInteraction(p: Program, el: Elements, cols: Uint32Array[]) {
+function* tableInteraction(p: Program, el: Elements, cols: Uint32Array[]): Plan<Generated> {
   const n = 2 ** p.log,
     out: Uint32Array[] = [],
     acc = [0, 1, 2, 3].map(() => new Uint32Array(n));
@@ -250,6 +255,11 @@ function tableInteraction(p: Program, el: Elements, cols: Uint32Array[]) {
     if (indices.length) flush();
     if (k === p.relations.length - 1) {
       const shift = scale(claim, inv(n));
+      const scanned: Uint32Array[] = [];
+      if (yield* tryArithmetic({ kind: 'scan', n, shift, cols: acc, out: scanned })) {
+        out.push(...scanned);
+        return { columns: out, claim };
+      }
       const prev = [0, 0, 0, 0];
       for (let i = 0; i < n; i++) {
         const j = circleIndex(i, p.log);

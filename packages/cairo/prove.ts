@@ -5,7 +5,7 @@ import { grind, mix, draw, type LayerStore } from '../core/src/stark/fri';
 import { batches, interactionMasks, type drawRelations } from '../core/src/stark/logup';
 import { box, randomPoint, one, check, unbox, times, type Q } from '../core/src/stark/math';
 import { executeCairo } from './vm';
-import { adaptCairo } from './adapter';
+import { adaptCairo, type VmOutput } from './adapter';
 import { expandWitness } from './witness';
 import { type Preprocessing, publicColumns, ranges, preprocess } from './public';
 import { mixCairoClaim, checkNativeCairo } from './check';
@@ -139,8 +139,8 @@ export interface ProvingOptions {
 export function proveCairoStandalone(program: Uint8Array, opts: ProvingOptions = {}) {
   return run(cairoPlan(program, opts));
 }
-export function* cairoPlan(program: Uint8Array, opts: ProvingOptions = {}) {
-  const w = expandWitness(adaptCairo(executeCairo(program)));
+export function* cairoPlan(program: Uint8Array | VmOutput, opts: ProvingOptions = {}) {
+  const w = expandWitness(adaptCairo(program instanceof Uint8Array ? executeCairo(program) : program));
   opts.progress?.('witness');
   const needsPoints = w.claim.pedersen_context.claim !== null;
   const cached = opts.preprocessed ?? preprocess({ pedersen: needsPoints });

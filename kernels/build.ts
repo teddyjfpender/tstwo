@@ -21,13 +21,17 @@ function transpose4(v: string[], name: string, word: number) {
   for (let i = 0; i < 4; i++) {
     const k = 2 * (i % 2),
       j = i < 2 ? 0 : 2;
-    emit(`let ${name}t${word}_${i}=i32x4.shuffle(${v[j]},${v[j + 1]},${k},${k + 1},${k + 4},${k + 5});`);
+    emit(
+      `let ${name}t${word}_${i}=i32x4.shuffle(${v[j]},${v[j + 1]},${k},${k + 1},${k + 4},${k + 5});`,
+    );
   }
   for (let i = 0; i < 4; i++) {
     const t = name + 't' + word + '_',
       j = i >> 1,
       k = i % 2;
-    emit(`let ${name}${word + i}=i32x4.shuffle(${t}${j},${t}${j + 2},${k},${k + 2},${k + 4},${k + 6});`);
+    emit(
+      `let ${name}${word + i}=i32x4.shuffle(${t}${j},${t}${j + 2},${k},${k + 2},${k + 4},${k + 6});`,
+    );
   }
 }
 function mix(a: number, b: number, c: number, d: number, x: number, y: number) {
@@ -50,8 +54,16 @@ for (const n of [7, 12])
   emit(
     `@inline function rot${n}(v:v128):v128 {return v128.or(i32x4.shr_u(v,${n}),i32x4.shl(v,${32 - n}));}`,
   );
-for (const width of [1, 4, 8, 10, 16, 17, 20, 32, 73]) {
-  emit(`export function hash${width}(src:usize,dst:usize,n:u32):void {
+for (const size of [1, 4, 8, 10, 16, 17, 20, 21, 24, 32, 48, 73, -10]) {
+  const width = Math.abs(size);
+  const grind = size < 0;
+  if (grind)
+    emit(`export function grindRange(first:u32,last:u32,src:usize,hi:u32,lo:u32,mask:u32):u32 {
+    const slot=src+32+4*(first/(last-first));
+    store<u32>(slot,0xffffffff);
+    for(let row:u32=first;row<last;row+=4){`);
+  else
+    emit(`export function hash${width}(src:usize,dst:usize,n:u32):void {
    for(let row:u32=0;row<n;row+=4){`);
   const init = IV.map((x, i) => (x ^ (i === 0 ? 0x1010020 : 0)) | 0);
   init.forEach((v, i) => emit(`let h${i}=i32x4.splat(${v});`));
@@ -59,12 +71,17 @@ for (const width of [1, 4, 8, 10, 16, 17, 20, 32, 73]) {
     const count = Math.min(16, width - block);
     const final = block + count === width;
     emit('{');
-    for (let j = 0; j + 4 <= count; j += 4) transpose('src+' + 4 * block, j, width);
-    for (let j = count - (count % 4); j < count; j++) {
-      const word = (lane: number) => `load<i32>(src+${(lane * width + block + j) * 4})`;
-      emit(`let m${j}=i32x4.splat(${word(0)});`);
-      for (let lane = 1; lane < 4; lane++)
-        emit(`m${j}=i32x4.replace_lane(m${j},${lane},${word(lane)});`);
+    if (grind) {
+      for (let j = 0; j < 8; j++) emit(`let m${j}=i32x4.splat(load<u32>(src+${4 * j}));`);
+      emit('let m8=i32x4.add(i32x4.splat(lo+row),i32x4(0,1,2,3)); let m9=i32x4.splat(hi);');
+    } else {
+      for (let j = 0; j + 4 <= count; j += 4) transpose('src+' + 4 * block, j, width);
+      for (let j = count - (count % 4); j < count; j++) {
+        const word = (lane: number) => `load<i32>(src+${(lane * width + block + j) * 4})`;
+        emit(`let m${j}=i32x4.splat(${word(0)});`);
+        for (let lane = 1; lane < 4; lane++)
+          emit(`m${j}=i32x4.replace_lane(m${j},${lane},${word(lane)});`);
+      }
     }
     for (let j = count; j < 16; j++) emit(`const m${j}=i32x4.splat(0);`);
     const iv = IV.map((x, i) => x ^ (i === 4 ? 4 * (block + count) : i === 6 && final ? -1 : 0));
@@ -86,6 +103,12 @@ for (const width of [1, 4, 8, 10, 16, 17, 20, 32, 73]) {
     }
     init.forEach((_, i) => emit(`h${i}=v128.xor(h${i},v128.xor(v${i},v${i + 8}));`));
     emit('}');
+  }
+  if (grind) {
+    emit(`const matches=i32x4.bitmask(i32x4.eq(v128.and(h0,i32x4.splat(mask)),i32x4.splat(0)));
+      if(matches!=0){store<u32>(slot,row+ctz<u32>(matches));break;}
+    }return 1;}`);
+    continue;
   }
   for (let j = 0; j < 8; j += 4) {
     transpose4(
@@ -114,3 +137,26 @@ execFileSync(
   ],
   { stdio: 'inherit' },
 );
+if (process.env.STWO_THREADS) {
+  execFileSync(
+    'node_modules/.bin/asc',
+    [
+      'kernels/target/assembly.ts',
+      '--enable',
+      'simd',
+      '--enable',
+      'threads',
+      '--sharedMemory',
+      '--importMemory',
+      '--maximumMemory',
+      '8192',
+      '--runtime',
+      'stub',
+      '--optimize',
+      '--noAssert',
+      '-o',
+      'kernels/target/threads.wasm',
+    ],
+    { stdio: 'inherit' },
+  );
+}

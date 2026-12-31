@@ -73,12 +73,15 @@ export function publicRows(ext: Uint32Array[], pedersen = false) {
 }
 export type PointColumns = { raw: Uint32Array[]; polys: Uint32Array[]; ext: Uint32Array[] };
 export interface Preparation {
+  /** Optional level 17 of the public commitment. The prover checks the canonical root. */
+  frontier?: Uint8Array;
   pointColumns?: PointColumns;
   pedersen?: boolean;
   store?: (name: string, data: Uint8Array) => Uint8Array;
 }
 export function preprocess({
   pedersen = false,
+  frontier,
   pointColumns,
   store = (_, v) => v,
 }: Preparation = {}) {
@@ -114,9 +117,10 @@ export function preprocess({
     ext.push(save('x' + i, e!.transform(a, false)));
   }
   const rows = publicRows(ext, pedersen);
-  const roots = new Uint8Array(32 * 2 ** keep);
-  Tree.fillFrontier(25, keep, rows, roots);
-  const tree = Tree.fromFrontier(25, keep, rows, roots);
+  const depth = frontier ? 17 : keep;
+  const roots = frontier?.slice() ?? new Uint8Array(32 * 2 ** depth);
+  if (!frontier) Tree.fillFrontier(25, depth, rows, roots);
+  const tree = Tree.fromFrontier(25, depth, rows, roots);
   return { tree, polys, ext, pedersen, points };
 }
 export type Preprocessing = ReturnType<typeof preprocess>;

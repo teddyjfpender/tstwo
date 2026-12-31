@@ -1,10 +1,10 @@
-import { commitTree, run, type Plan, extend } from './plan';
+import { tryArithmetic, commitTree, run, type Plan, extend } from './plan';
 import {
   type PublicTerm,
   batches,
   bindClaims,
   drawRelations,
-  interaction,
+  interactionPlan,
   interactionMasks,
   lookupConstraints,
   isMultiplicityTable,
@@ -17,7 +17,16 @@ import { P, mulM31, addM31 } from '../fields/m31';
 import { Blake2sChannel } from '../channel/blake2';
 import { type Air, type Program, compile } from './air';
 import { type Proof, type Config, encode, decode } from './codec';
-import { type FriColumn, type LayerStore, packedColumn, type Transcript, draw, mix, proveFriPlan, verifyFri } from './fri';
+import {
+  type FriColumn,
+  packedColumn,
+  type LayerStore,
+  type Transcript,
+  draw,
+  mix,
+  proveFriPlan,
+  verifyFri,
+} from './fri';
 import {
   type Q,
   type Point,
@@ -34,6 +43,7 @@ import {
   one,
   plus,
   randomPoint,
+  reverse,
   sample,
   scale,
   shiftedIndex,
@@ -42,7 +52,7 @@ import {
   zero,
 } from './math';
 import { type Hash, Tree, emptyRoot, verifyTree } from './merkle';
-import { quotients } from './quotients';
+import { prepareGroups, quotients } from './quotients';
 
 export type { Air, Row, Expr } from './air';
 export type { Config } from './codec';
@@ -111,7 +121,10 @@ function setup(airs: readonly Air[], c: Options) {
       c.powBits <= 32,
     'invalid PCS config',
   );
-  check(c.hash === undefined || c.hash === 'blake2s' || c.hash === 'poseidon252', 'unsupported channel');
+  check(
+    c.hash === undefined || c.hash === 'blake2s' || c.hash === 'poseidon252',
+    'unsupported channel',
+  );
   const ch = c.hash === 'poseidon252' ? Poseidon252Channel.create() : Blake2sChannel.create();
   const hasLookup = programs.some((p) => p.relations.length);
   check(hasLookup || !c.publicLookups?.length, 'unexpected public lookups');
@@ -216,10 +229,13 @@ export function checkSamples(
       for (const v of lookupConstraints(p, el, regs, shift, read)) push(v);
     }
   }
-  check(equal(sum, combine(samples[layout.last]!.map((v) => v[0]!))), 'AIR constraints not satisfied');
+  check(
+    equal(sum, combine(samples[layout.last]!.map((v) => v[0]!))),
+    'AIR constraints not satisfied',
+  );
 }
 
-function composition(
+function* composition(
   layout: Layout,
   el: Elements,
   claims: Q[],
@@ -227,11 +243,14 @@ function composition(
   evalAt: (col: Col, log: number) => Uint32Array,
   get: (log: number) => Domain,
   progress?: (s: string) => void,
-) {
+): Plan<Uint32Array[]> {
   const weights: Q[] = [one];
   while (weights.length < layout.total) weights.push(times(weights[weights.length - 1]!, alpha));
   weights.reverse();
   const result = units.map(() => new Uint32Array(2 ** layout.comp));
+  // Interpolation is linear. Sum the evaluations at one height before
+  // transforming, then merge their coefficient prefixes in canonical order.
+  const buckets = new Map<number, Uint32Array[]>();
   let start = 0,
     ci = 0;
   for (const { p, input, lookup } of layout.components) {
@@ -262,20 +281,42 @@ function composition(
       start += batches(p);
       continue;
     }
+    const delta = (block - 1) * 2 ** (p.comp - p.log - 1),
+      bits = p.comp - 1,
+      mask = (1 << bits) - 1;
+    const previous = (i: number) =>
+      2 * reverse((reverse(i >>> 1, bits) + (i & 1 ? -delta : delta)) & mask, bits) + (i & 1);
+    const coefficients = table ? tableCoefficients(p, el) : [];
     const accelerated =
       table &&
-      fastTable(
-        p,
-        base,
-        extra,
-        weights,
-        start,
-        cols,
-        shift,
-        tableCoefficients(p, el),
-        reciprocalAt,
-        (i) => shiftedIndex(i, p.comp, p.log, block - 1),
-      );
+      ((block >= 32768 &&
+        p.batchSize <= 2 &&
+        (yield {
+          kind: 'air',
+          n: d.x.length,
+          block,
+          fixed: p.fixed,
+          step: p.batchSize,
+          coefficients,
+          weights: weights.slice(start, start + batches(p)),
+          shift,
+          cols: base.concat(extra),
+          out: cols,
+          inverse: reciprocalAt,
+          previous,
+        }) === true) ||
+        fastTable(
+          p,
+          base,
+          extra,
+          weights,
+          start,
+          cols,
+          shift,
+          coefficients,
+          reciprocalAt,
+          previous,
+        ));
     if (!accelerated && !fastComposition(p, base, weights, start, cols, reciprocalAt))
       for (let i = 0; i < d.x.length; i += block) {
         const reciprocal = reciprocalAt(i);
@@ -308,12 +349,21 @@ function composition(
       }
     if (p.log >= 22) progress?.('evaluated');
     start += p.constraints.length + batches(p);
-    for (let k = 0; k < 4; k++) {
-      const poly = d.transform(cols[k]!, true),
-        dest = result[k]!;
-      for (let i = 0; i < poly.length; i++) dest[i] = addM31(dest[i]!, poly[i]!);
-    }
+    const prior = buckets.get(p.comp);
+    if (!prior) buckets.set(p.comp, cols);
+    else
+      for (let k = 0; k < 4; k++) {
+        const dst = prior[k]!,
+          src = cols[k]!;
+        for (let i = 0; i < src.length; i++) dst[i] = addM31(dst[i]!, src[i]!);
+      }
   }
+  for (const [log, columns] of buckets)
+    for (let k = 0; k < 4; k++) {
+      const poly = get(log).transform(columns[k]!, true),
+        dst = result[k]!;
+      for (let i = 0; i < poly.length; i++) dst[i] = addM31(dst[i]!, poly[i]!);
+    }
   return result;
 }
 
@@ -379,8 +429,9 @@ export function* layoutPlan(
     const t = roots.length,
       cols = trees[t]!;
     check(cols.length === values.length, 'trace width mismatch');
-    const coefficients: Uint32Array[] = [], evals: Uint32Array[] = [];
-    for (let i = 0; i < values.length;) {
+    const coefficients: Uint32Array[] = [],
+      evals: Uint32Array[] = [];
+    for (let i = 0; i < values.length; ) {
       const l = cols[i]!.log;
       let j = i;
       while (j < values.length && cols[j]!.log === l) {
@@ -388,7 +439,9 @@ export function* layoutPlan(
         j++;
       }
       const part = yield* extend({
-        columns: values.slice(i, j), from: isPoly ? undefined : get(l), to: get(l + c.logBlowup),
+        columns: values.slice(i, j),
+        from: isPoly ? undefined : get(l),
+        to: get(l + c.logBlowup),
       });
       for (let k = 0; k < j - i; k++) {
         coefficients.push(part.coefficients[k]!);
@@ -401,7 +454,13 @@ export function* layoutPlan(
     if (protocol.store) protocol.progress?.('extended ' + t);
     const rows = rowsBySize(cols, evals, c.logBlowup);
     const tree = cols.length
-      ? yield* commitTree(Math.max(...rows.keys()), rows, c.hash, Math.max(...rows.keys()), protocol.store)
+      ? yield* commitTree(
+          Math.max(...rows.keys()),
+          rows,
+          c.hash,
+          Math.max(...rows.keys()),
+          protocol.store,
+        )
       : undefined;
     commitments.push(tree);
     const digest = tree?.root ?? emptyRoot(c.hash);
@@ -418,13 +477,14 @@ export function* layoutPlan(
     roots.push(tree.root);
   } else yield* commit(preprocessed);
   yield* commit(trace);
+  protocol.progress?.('trace committed');
   const el = protocol.draw();
   const claimedSums: Q[] = [];
   if (hasLookup) {
     const cols: Uint32Array[] = [];
     for (const { p, input, lookup } of layout.components)
       if (lookup.length) {
-        const generated = interaction(
+        const generated = yield* interactionPlan(
           p,
           el,
           input.map((col) => (col.tree === 0 ? preprocessed : trace)[col.idx]!),
@@ -439,7 +499,7 @@ export function* layoutPlan(
   protocol.progress?.('interaction');
   const alpha = draw(ch);
   yield* commit(
-    composition(
+    yield* composition(
       layout,
       el,
       claimedSums,
@@ -509,20 +569,32 @@ export function* layoutPlan(
       continue;
     }
     const packed = packedColumn(d.x.length, protocol.store);
-    for (let i = 0; i < d.x.length; i += 32768) {
-      const chunk = quotients(
-        values,
-        masks,
-        ps,
-        random,
-        d.x.subarray(i, i + 32768),
-        d.y.subarray(i, i + 32768),
-        (j) => row(i + j),
-        packed.subarray(i * 4, (i + 32768) * 4),
-        sources.map((col) => col.subarray(i, i + 32768)),
-      );
-      for (let k = 0; k < chunk.length; k++) packed.set(chunk[k]!, 4 * (i + k));
-    }
+    const prepared = prepareGroups(values, masks, ps, random);
+    const handled = yield* tryArithmetic({
+      kind: 'quotient',
+      n: d.x.length,
+      groups: prepared,
+      x: d.x,
+      y: d.y,
+      cols: sources,
+      out: packed,
+    });
+    if (handled !== true)
+      for (let i = 0; i < d.x.length; i += 32768) {
+        const chunk = quotients(
+          values,
+          masks,
+          ps,
+          random,
+          d.x.subarray(i, i + 32768),
+          d.y.subarray(i, i + 32768),
+          (j) => row(i + j),
+          packed.subarray(i * 4, (i + 32768) * 4),
+          sources.map((col) => col.subarray(i, i + 32768)),
+          prepared,
+        );
+        for (let k = 0; k < chunk.length; k++) packed.set(chunk[k]!, 4 * (i + k));
+      }
     if (l > 16) {
       foldTables.set(l, { backward: d.backward.slice(0, 2) });
       domains.delete(l);

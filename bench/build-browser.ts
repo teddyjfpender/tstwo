@@ -2,7 +2,7 @@ import { brotliDecompressSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 
 const build = await Bun.build({
-  entrypoints: ['packages/cairo/browser.ts', 'packages/core/index.ts', 'packages/core/src/compact.ts'],
+  entrypoints: ['packages/core/src/stark/lane-worker.ts', 'packages/cairo/browser.ts', 'packages/core/index.ts', 'packages/core/src/compact.ts'],
   outdir: 'kernels/target/browser',
   target: 'browser',
   format: 'esm',

@@ -1,3 +1,4 @@
+import { tryArithmetic } from './plan';
 import { commitTree, run, type Plan } from './plan';
 import { fastGrind, fastFold } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
@@ -25,8 +26,17 @@ import {
   unbox,
   zero,
 } from './math';
-import type { Tree, LayerStore } from './merkle';
-import { type Hash, type Positions, type Rows, foldPositions, pairs, verifyTree } from './merkle';
+
+import {
+  Tree,
+  type LayerStore,
+  type Hash,
+  type Positions,
+  type Rows,
+  foldPositions,
+  pairs,
+  verifyTree,
+} from './merkle';
 
 export type Transcript = Blake2sChannel | Poseidon252Channel;
 export function mix(ch: Transcript, root: Hash) {
@@ -171,8 +181,13 @@ export function* commitFriPlan(
   const max = Math.max(...columns.keys());
   const trees = [yield* commit(ch, max, columns, store)];
   let line: FriColumn = [];
+  let pending: Tree | undefined;
   for (let l = max; l > c.logBlowup + c.logLast; l--) {
-    if (l < max) trees.push(yield* commit(ch, l, new Map([[l, line]]), store));
+    if (pending) {
+      mix(ch, pending.root);
+      trees.push({ tree: pending, columns: new Map([[l, line]]) });
+      pending = undefined;
+    } else if (l < max) trees.push(yield* commit(ch, l, new Map([[l, line]]), store));
     const alpha = draw(ch),
       alpha2 = times(alpha, alpha),
       circle = columns.get(l);
@@ -181,6 +196,38 @@ export function* commitFriPlan(
     const yt = circle?.length ? domain(l).backward[0]! : undefined;
     const n = 2 ** (l - 1);
     const next: FriColumn = l >= 15 ? packedColumn(n, store) : new Array<Q>(n);
+    if (
+      !store &&
+      !(ch instanceof Poseidon252Channel) &&
+      l - 1 > c.logBlowup + c.logLast &&
+      n >= 65536 &&
+      next instanceof Uint32Array
+    ) {
+      const frontier = new Uint8Array(n * 4);
+      const used = yield* tryArithmetic({
+        kind: 'fold',
+        n,
+        alpha,
+        alpha2,
+        hasCircle: !!circle,
+        line: line instanceof Uint32Array ? line : new Uint32Array(),
+        circle: circle instanceof Uint32Array ? circle : new Uint32Array(),
+        x: xt ?? new Uint32Array(),
+        y: yt ?? new Uint32Array(),
+        out: next,
+        frontier,
+      });
+      if (used === true) {
+        pending = Tree.fromFrontier(
+          l - 1,
+          l - 4,
+          new Map([[l - 1, (i: number) => next.subarray(4 * i, 4 * i + 4)]]),
+          frontier,
+        );
+        line = next;
+        continue;
+      }
+    }
     for (let offset = 0; offset < n; offset += 65536) {
       const count = Math.min(n - offset, 65536);
       const part = (v: FriColumn) =>
@@ -303,9 +350,13 @@ export function verifyLayers(
       circle = circles.get(l);
     for (const j of qs) {
       const i = j * 2;
-      let v = k === 0 ? zero : fold(line.get(i)!, line.get(i + 1)!, alpha, inv(at(l + 1, 2 * i)[0]));
+      let v =
+        k === 0 ? zero : fold(line.get(i)!, line.get(i + 1)!, alpha, inv(at(l + 1, 2 * i)[0]));
       if (circle)
-        v = plus(times(v, alpha2), fold(circle.get(i)!, circle.get(i + 1)!, alpha, inv(at(l, i)[1])));
+        v = plus(
+          times(v, alpha2),
+          fold(circle.get(i)!, circle.get(i + 1)!, alpha, inv(at(l, i)[1])),
+        );
       next.set(j, v);
     }
     line = next;

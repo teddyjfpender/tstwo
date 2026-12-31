@@ -48,6 +48,59 @@ for an execution, replay and complete bincode comparison. The ordinary profile
 requires several GiB. The much larger canonical Pedersen profile remains untested
 in browsers and may exceed browser limits. Existing Cairo hint restrictions apply.
 
+## Cairo browser acceleration
+
+The [Cairo VM C harness](https://github.com/teddyjfpender/cairo-vm-c/pull/50)
+uses the same verifier and accepts VmOutput directly at the proving boundary.
+Supply compiled JSON to the independent verifier. Only accept a proof after
+checking it against the intended program and public statement.
+
+Build with `STWO_THREADS=1 bun run build:kernels` and `bun run build:browser`.
+Serve threads.wasm and the browser directory from an isolated origin
+(COOP same-origin, COEP require-corp). In a dedicated worker use
+
+```js
+import { createCairoProver, enableParallelKernels, disableProverKernels } from './cairo/browser.js';
+const bytes = new Uint8Array(await (await fetch('./threads.wasm')).arrayBuffer());
+await enableParallelKernels(bytes, './core/src/stark/lane-worker.js', 4);
+const prover = await createCairoProver(false);
+try {
+  for (const vm of executions) await prover.prove(vm);
+} finally {
+  prover.close();
+  disableProverKernels();
+}
+```
+
+The count includes the coordinator. Choose 2, 4 or 8. The coordinator
+blocks on Atomics.wait and must run off the UI thread. Use stwo.wasm on
+non-isolated origins. The parallel arena starts at 4,097 pages. Workers
+share scratch space, so give each independent session its own coordinator.
+Discard a failed session. Reusable memory can contain prior inputs.
+Terminate workers between trust domains.
+
+### Decisions informed by Stwo-zig
+
+- [Metal sessions](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_metal/README.md)
+  keep public resources across requests. Here one worker retains the public
+  columns and device. The optional 4 MiB level-17 public frontier skips
+  construction of the lower tree. Cairo checks its root before proving.
+  Each call generates new trace, lookup, transcript and proof state.
+- [CUDA quotient work](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_cuda/executor/quotient/research.md)
+  informed the per-domain descriptors. One invocation applies every sample
+  group to a row in protocol order. The CPU uses the same descriptors.
+- [CUDA backend](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_cuda/README.md)
+  motivated bounded device workspaces and fewer round trips. Each packed
+  FRI fold and its first four BLAKE2s levels share one submission. The
+  host receives the folded line and a frontier. The table scan keeps
+  carries on device across three passes. Table AIR combines each pair
+  in registers. Equal-height contributions share interpolation.
+
+Inspect deltas of scan, air, quotient, fold, trees, transforms, failures
+and readBytes for each proof. A submission count alone says nothing about
+speed. Measure hardware WebGPU separately from SwiftShader. Compare
+cold with cold and repeat with repeat, with identical proof parameters.
+
 ## Dispatch and limits
 
 The synchronous API and the async prover run the same protocol schedule.
@@ -64,8 +117,11 @@ smaller buffer pool. `stats.bufferBytes` counts allocated buffer capacity at the
 last dispatch. The pool grows monotonically until close. `stats.readBytes`
 counts cumulative bytes copied to the host. Neither measures total device or
 process memory.
-AIR evaluation, interaction, quotient computation, FRI arithmetic, Poseidon hashing,
-grinding and verification still use CPU or WASM. There is no full-proof GPU residency.
+The new GPU jobs cover multiplicity-table running sums, paired table AIR,
+grouped quotients and packed FRI folds. The host still generates sparse
+fractions, handles general AIR, Poseidon hashing, grinding and verification.
+It also owns coefficients, the transcript and openings. Expect transfers
+between stages. There is no full-proof GPU residency.
 
 The default threshold is 65,536 leaves or extended words. This is a heuristic.
 Adjust `threshold` after measuring the device. Known software adapters, unsupported
