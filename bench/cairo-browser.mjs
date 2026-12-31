@@ -1,6 +1,6 @@
 // Exercise the shipped modules inside a real dedicated worker with no Node globals.
 import { chromium } from 'playwright-core';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readSync, fstatSync, openSync, closeSync, writeFileSync } from 'node:fs';
 import { brotliDecompressSync } from 'node:zlib';
 
 const fixtures = 'packages/cairo/vectors/';
@@ -36,13 +36,22 @@ onmessage = async ({ data }) => {
     if (data.lanes > 1) await enableParallelKernels(bytes, '/lane.js', data.lanes);
     else enableProverKernels(bytes);
     console.log('kernels ready');
-    const prover = await createCairoProver(false, { threshold: data.threshold, required: data.gpu });
+    let publicBytes = 0;
+    const readPublic = data.paged ? async (offset, length) => {
+      const response = await fetch('/public.bin', {headers:{Range:'bytes='+offset+'-'+(offset+length-1)}});
+      if (response.status !== 206) throw Error('public archive requires range support');
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      publicBytes += bytes.length;
+      return bytes;
+    } : undefined;
+    const prover = await createCairoProver(false, { readPublic, threshold: data.threshold, required: data.gpu });
     if (data.hardware && (!adapter || adapter.fallback !== false ||
         /swiftshader|llvmpipe|software/i.test(JSON.stringify(adapter))))
       throw Error('expected a non-fallback hardware adapter');
     const program = new TextEncoder().encode(JSON.stringify(data.program));
     for (let i = 0; i < data.runs; i++) {
       const stages = [];
+      publicBytes = 0;
       const start = performance.now();
       let previous = start;
       const { bincode, json } = await prover.prove(program, {
@@ -59,10 +68,11 @@ onmessage = async ({ data }) => {
       const digest = await crypto.subtle.digest('SHA-256', bincode);
       const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
       if (i + 1 === data.runs) prover.close();
-      postMessage({ ms, stages, cold: i === 0, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
+      postMessage({ ms, publicBytes, stages, cold: i === 0, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
     }
   } catch (e) { postMessage({ error: String(e) + ' ' + e.stack }); }
 };`;
+const archive = process.env.PUBLIC_ARCHIVE ? openSync(process.env.PUBLIC_ARCHIVE, 'r') : undefined;
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, args: process.env.SOFTWARE === '1' ? ['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-vulkan-surface'] : [] });
 try {
   const page = await browser.newPage();
@@ -75,6 +85,14 @@ try {
   };
   if (lanes > 1) routes['/lane.js'] = ['text/javascript', readFileSync(build + '/core/src/stark/lane-worker.js')];
   await page.route('**/*', route => {
+    if (archive !== undefined && new URL(route.request().url()).pathname === '/public.bin') {
+      const range = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range);
+      const first = Number(range?.[1]), last = Number(range?.[2]), size = fstatSync(archive).size;
+      if (!(first <= last && last < size && last - first < 4194304)) return route.fulfill({status:416});
+      const body = Buffer.alloc(last + 1 - first);
+      if (readSync(archive, body, 0, body.length, first) !== body.length) throw Error('short archive');
+      return route.fulfill({status:206,body,headers:{'Content-Range':'bytes '+first+'-'+last+'/'+size}});
+    }
     const [contentType, body] = routes[new URL(route.request().url()).pathname] ?? ['text/html', '<body></body>'];
     return route.fulfill({ contentType, body, headers: {
       'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
@@ -93,7 +111,7 @@ try {
       if (results.length === data.runs) { worker.terminate(); resolve(results); }
     };
     worker.postMessage(data);
-  }), { program, gpu, hardware, lanes, trace: process.env.TRACE === '1', threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs });
+  }), { program, paged: archive !== undefined, gpu, hardware, lanes, trace: process.env.TRACE === '1', threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs });
   let previousRead = 0;
   for (const result of results) {
     if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
@@ -110,4 +128,4 @@ try {
     }
     previousRead = result.stats.readBytes;
   }
-} finally { await browser.close(); }
+} finally { if (archive !== undefined) closeSync(archive); await browser.close(); }

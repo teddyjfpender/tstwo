@@ -14,7 +14,8 @@ COVERAGE_JOB=limits node coverage/failures.mjs
 if COVERAGE_JOB=usage node packages/cairo/target/coverage.mjs 2>coverage/usage.log; then exit 1; fi
 grep -q 'Expected params.json' coverage/usage.log
 COVERAGE_JOB=node bun run cairo:golden
-COVERAGE_FILE=coverage/runs/cairo-browser.json node bench/cairo-browser.mjs
+bun run build:public
+PUBLIC_ARCHIVE=kernels/target/public.bin COVERAGE_FILE=coverage/runs/cairo-browser.json node bench/cairo-browser.mjs
 CASE=all_opcode_components SOFTWARE=1 LANES=4 GPU=1 RUNS=1 COVERAGE_FILE=coverage/runs/cairo-gpu.json node bench/cairo-browser.mjs
 COVERAGE_JOB=mapped CAIRO_WORKERS=2 bun run cairo:golden pedersen
 node bench/assurance/report.mjs --strict

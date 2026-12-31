@@ -180,3 +180,46 @@ test.skipIf(!usingKernels())('SIMD splits a wide quotient at the scratch limit w
     expect(fastQuotient(one, y, zero, zero, [one], [0], small, small, () => row)).toBeUndefined();
   } finally { enableProverKernels(readFileSync(new URL('../../kernels/target/stwo.wasm', import.meta.url))); }
 }, 30000);
+
+import { frontierBytes, loadPages, pageBytes, publicRows } from './public';
+import { Tree } from '../core/src/stark/merkle';
+import { createCairoProver } from './browser';
+
+test('paged openings authenticate the requested subtree once per distinct index', async () => {
+  const roots = new Uint8Array(frontierBytes);
+  const ext = [25, 24, 23, 22].map(log => new Uint32Array(2 ** log));
+  const rows = publicRows(ext);
+  ext[0]![256] = 7;
+  Tree.fillFrontier(25, 17, rows, roots, 1, 2);
+  const p = { ext, tree: Tree.fromFrontier(25, 17, rows, roots) };
+  ext[0]![256] = 0;
+  const page = new Uint8Array(pageBytes);
+  page[0] = 7;
+  let reads = 0;
+  const open = () => loadPages(p, (offset, length) => {
+    expect([offset, length]).toEqual([frontierBytes + pageBytes, pageBytes]);
+    reads++;
+    return Promise.resolve(page);
+  }, [256, 511], 25);
+  await open();
+  expect(reads).toBe(1);
+  expect(ext[0]![256]).toBe(7);
+  page[1] = 1;
+  expect(open()).rejects.toThrow('incorrect public page');
+  expect(loadPages(p, () => Promise.resolve(page.subarray(1)), [0], 25))
+    .rejects.toThrow('invalid public page length');
+});
+
+test('public index reads exclude concurrent proofs and recover after failure', async () => {
+  const readPublic = () => Promise.resolve(new Uint8Array());
+  expect(createCairoProver(true, { readPublic })).rejects.toThrow('incompatible');
+  const prover = await createCairoProver(false, { readPublic });
+  const prove = () => prover.prove(new Uint8Array());
+  const first = prove().catch((e: Error) => e.message);
+  const second = prove().catch((e: Error) => e.message);
+  expect(() => prover.close()).toThrow('busy');
+  expect(await second).toBe('prover busy');
+  expect(await first).toBe('invalid public index');
+  expect(prove()).rejects.toThrow('invalid public index');
+  prover.close();
+});

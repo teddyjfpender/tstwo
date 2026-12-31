@@ -389,10 +389,10 @@ export async function createProver({
 
   let busy = false,
     closed = false;
-  async function schedule<T>(plan: Plan<T>, residency = false): Promise<T> {
+  async function schedule<T>(plan: Plan<T>, residency = false, open?: (qs: number[], max: number) => Promise<void>): Promise<T> {
     if (closed || busy) throw Error(closed ? 'prover closed' : 'prover busy');
     if (!device && required) throw Error('WebGPU device lost');
-    if (!device) return run(plan);
+    if (!device && !open) return run(plan);
     busy = true;
     retain = residency && !lowMemory;
     try {
@@ -451,7 +451,10 @@ export async function createProver({
         }
         if (job.kind === 'host' || job.kind === 'open') {
           if (job.kind === 'host') await download(job.cols);
-          else await download([...saved.keys()], job);
+          else {
+            await open?.(job.qs, job.max);
+            await download([...saved.keys()], job);
+          }
           step = plan.next(true);
           continue;
         }

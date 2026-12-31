@@ -35,6 +35,7 @@
     "bench:node:plain": "bun build bench/proof.bench.ts --target node --format esm --outfile kernels/target/plain.mjs && node kernels/target/plain.mjs",
     "test:browser": "bun build bench/smoke.ts --target browser --format iife --outfile kernels/target/smoke.js && node bench/browser.mjs",
     "build:browser": "bun bench/build-browser.ts",
+    "build:public": "bun bench/build-public.ts",
     "test:browser:cairo": "bun run build:kernels && bun run build:browser && node bench/cairo-browser.mjs",
     "bench:device": "bun run build:kernels && bun build bench/device.ts --target browser --outfile kernels/target/device.js && node bench/device.mjs",
     "bench:compare": "bun run build:kernels && bash bench/compare.sh"

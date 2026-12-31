@@ -123,7 +123,7 @@ function layout(w: Witness, root: Uint8Array, powBits: number, queries: number, 
   };
 }
 
-const publicRoot = (pedersen: boolean) =>
+export const publicRoot = (pedersen: boolean) =>
   pedersen
     ? 'ef02228a59997c478853657909348a95fd09ec87abf834708503721ed40af070'
     : 'bb1af3e6a51ad4390f6a24f8637c2e2a6f1d5dd8e6933cd1b2e22230125e93c2';
@@ -152,6 +152,7 @@ export function* cairoPlan(program: Uint8Array | VmOutput, opts: ProvingOptions 
   const { ch } = l;
   const pp = publicColumns(cached.pedersen, cached.points).map((col, i) => {
     if (!l.trees[0]![i]!.mask.length) return new Uint32Array();
+    check(cached.polys[i]!.length, 'large active sequence requires full preprocessing');
     if (col.name.startsWith('pedersen_points_')) return cached.points[Number(col.name.slice(16))]!;
     const v = new Uint32Array(2 ** col.log);
     for (let j = 0; j < v.length; j++) v[j] = col.value(j);
