@@ -29,7 +29,13 @@ try {
       worker.postMessage(params);
     });
   }, {log, runs, lowMemory: process.env.LOW_MEMORY === '1'});
-  const median = a => [...a].sort((x,y) => x-y)[Math.floor(a.length/2)];
-  console.log(JSON.stringify({ software, ...result, simdMs: median(result.times.simd), gpuMs: median(result.times.webgpu),
+  function median(samples) {
+    if (!samples.length) return undefined;
+    const sorted = [...samples].sort((x, y) => x - y);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid-1] + sorted[mid]) / 2;
+  }
+  const baselineMs = median(result.times.baseline);
+  console.log(JSON.stringify({ software, ...result, baselineMs, simdMs: median(result.times.simd), gpuMs: median(result.times.webgpu),
     readBytesPerProof: result.stats.readBytes / (runs + 2), speedup: median(result.times.simd)/median(result.times.webgpu) }));
 } finally { await browser.close(); }
