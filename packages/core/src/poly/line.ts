@@ -264,15 +264,7 @@ export class LineEvaluation<B extends Backend = CpuBackend> {
 
     // Normalize the coefficients.
     const lenInv = M31.from(values.length).inverse();
-    for (let i = 0; i < values.length; i++) {
-      const value = values[i];
-      if (!value) {
-        throw new Error(`Undefined value at index ${i}`);
-      }
-      values[i] = value.mulM31(lenInv);
-    }
-
-    return LinePoly.new(values);
+    return LinePoly.new(values.map(value => value.mulM31(lenInv)));
   }
 }
 

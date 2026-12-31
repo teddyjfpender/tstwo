@@ -80,6 +80,8 @@ describe('GKR Verifier', () => {
       expect(o.tryIntoMask().columns()).toEqual([[o.inputLayer.type === 'LogUpSingles' ? one : zero, one], [one, one]]);
     }
     const short = new Mle([one]);
+    expect(() => oracle({ type: "LogUpMultiplicities", numerators: new Mle([BaseField.one()]), denominators }).tryIntoMask()).toThrow("multiplicities");
+    expect(() => Reflect.apply(Layer.nextLayer, Layer, [{ type: "LogUpGeneric", numerators: { at: () => 1 }, denominators }])).toThrow("Unsupported field");
     expect(() => oracle({ type: 'LogUpGeneric', numerators: short, denominators }).tryIntoMask()).toThrow('evaluations');
     expect(() => oracle({ type: 'GrandProduct', data: new Mle([one, one, one, one]) }).fixFirstVariable(one)).toThrow('y vector');
     expect(() => proveBatch(Blake2sChannel.create(), [{type:'GrandProduct', data:short}])).toThrow('at least two');
@@ -98,6 +100,7 @@ describe('GKR Verifier', () => {
   });
 
   test('GkrError types', () => {
+    expect(Reflect.construct(GkrError, ["unknown"])).toHaveProperty("message", "Unknown GKR error: unknown");
     const malformedError = new GkrError(GkrErrorType.MalformedProof);
     expect(malformedError.type).toBe(GkrErrorType.MalformedProof);
     expect(malformedError.message).toBe('proof data is invalid');

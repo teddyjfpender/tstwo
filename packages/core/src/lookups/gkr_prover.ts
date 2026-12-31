@@ -1,3 +1,4 @@
+import { check } from "../stark/math";
 import type { SumcheckProof } from "./sumcheck";
 import type { MultivariatePolyOracle } from './sumcheck';
 import { Mle } from './mle';
@@ -312,49 +313,24 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
       throw new NotConstantPolyError();
     }
 
-    let columns: Array<[SecureField, SecureField]>;
-
-    switch (this.inputLayer.type) {
-      case 'GrandProduct': {
-        const col = this.inputLayer.data.intoEvals();
-        if (col.length < 2) {
-          throw new Error('GrandProduct layer must have at least 2 evaluations');
-        }
-        columns = [[col[0]!, col[1]!]];
-        break;
-      }
-      case 'LogUpGeneric': {
-        const numerators = this.inputLayer.numerators.intoEvals();
-        const denominators = this.inputLayer.denominators.intoEvals();
-        if (numerators.length < 2 || denominators.length < 2) {
-          throw new Error('LogUpGeneric layer must have at least 2 evaluations per column');
-        }
-        columns = [
-          [numerators[0]!, numerators[1]!],
-          [denominators[0]!, denominators[1]!]
-        ];
-        break;
-      }
+    const pair = (column: Mle<SecureField>): [SecureField, SecureField] => {
+      if (column.len() !== 2) throw Error('Expected two evaluations per mask column');
+      return [column.at(0), column.at(1)];
+    };
+    const layer = this.inputLayer;
+    if (layer.type === 'GrandProduct') return GkrMask.new([pair(layer.data)]);
+    const denominators = pair(layer.denominators);
+    switch (layer.type) {
+      case 'LogUpSingles':
+        return GkrMask.new([[SecureField.one(), SecureField.one()], denominators]);
+      case 'LogUpGeneric':
+        return GkrMask.new([pair(layer.numerators), denominators]);
       case 'LogUpMultiplicities': {
-        const {numerators:n, denominators:d}=this.inputLayer;
-        columns=[[SecureField.from(n.at(0)),SecureField.from(n.at(1))],[d.at(0),d.at(1)]];
-        break;
-      }
-      case 'LogUpSingles': {
-        const denominators = this.inputLayer.denominators.intoEvals();
-        if (denominators.length < 2) {
-          throw new Error('LogUpSingles layer must have at least 2 evaluations');
-        }
-        const numerators: [SecureField, SecureField] = [SecureField.one(), SecureField.one()];
-        columns = [
-          numerators,
-          [denominators[0]!, denominators[1]!]
-        ];
-        break;
+        const n = layer.numerators;
+        if (n.len() !== 2) throw Error('Expected two multiplicities');
+        return GkrMask.new([[SecureField.from(n.at(0)), SecureField.from(n.at(1))], denominators]);
       }
     }
-
-    return GkrMask.new(columns);
   }
 
   /** Returns a copy of this oracle converted to use simple arrays (CPU backend equivalent). */
@@ -394,12 +370,12 @@ export function proveBatch(
   inputLayerByInstance: Layer[]
 ): [GkrBatchProof, GkrArtifact] {
   const nInstances = inputLayerByInstance.length;
-  const nLayersByInstance = inputLayerByInstance.map(l => Layer.nVariables(l));
+  const layersByInstance = inputLayerByInstance.map(genLayers);
+  const nLayersByInstance = layersByInstance.map(layers => layers.length - 1);
   const nLayers = Math.max(...nLayersByInstance);
 
   // Evaluate all instance circuits and collect the layer values.
   if (nLayersByInstance.includes(0)) throw Error('GKR requires at least two evaluations');
-  const layersByInstance = inputLayerByInstance.map(genLayers);
   const outputClaimsByInstance = layersByInstance.map(layers =>
     Layer.tryIntoOutputLayerValues(layers[layers.length - 1]!));
   const layerMasksByInstance: GkrMask[][] = Array.from({ length: nInstances }, () => []);
@@ -431,7 +407,7 @@ export function proveBatch(
 
     const masks = constantPolyOracles.map(oracle => oracle.tryIntoMask());
 
-    if (masks.length !== active.length) throw Error('Expected one mask per active instance');
+    check(masks.length === active.length, 'Expected one mask per active instance');
     for (const [j, mask] of masks.entries()) {
       channel.mix_felts(mask.columns().flat());
       layerMasksByInstance[active[j]!]!.push(mask);
@@ -449,17 +425,12 @@ export function proveBatch(
 
 /** Executes the GKR circuit on the input layer and returns all the circuit's layers. */
 function genLayers(inputLayer: Layer): Layer[] {
-  const nVariables = Layer.nVariables(inputLayer);
   const layers: Layer[] = [];
 
   let currentLayer: Layer | null = inputLayer;
   while (currentLayer !== null) {
     layers.push(currentLayer);
     currentLayer = Layer.nextLayer(currentLayer);
-  }
-
-  if (layers.length !== nVariables + 1) {
-    throw new Error(`Expected ${nVariables + 1} layers, got ${layers.length}`);
   }
 
   return layers;

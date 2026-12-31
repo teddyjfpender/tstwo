@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { M31, CM31, QM31, CirclePoint, CirclePointIndex, Coset, M31_CIRCLE_GEN,
   LineDomain, LinePoly, LineEvaluation, lineDomainFromCircleDomain, CanonicCoset,
   CircleEvaluation, SecureEvaluation, SecureCirclePoly, CirclePoly, fold, CpuMleOps,
-  fibonacciConstraintEvaluator, WideFibonacciEval, FrameworkComponent, greet, sum } from '../index';
+  fibonacciConstraintEvaluator, WideFibonacciEval, FrameworkComponent, prove, verify, greet, sum } from '../index';
 import { TreeVec } from '../src/pcs/utils';
 import { CpuBackend, CpuColumn } from '../src/backend/cpu';
 import { DefaultColumnOps } from '../src/poly/circle/evaluation';
@@ -10,6 +10,7 @@ import { SecureColumnByCoords } from '../src/fields/secure_columns';
 import { Expr } from '../src/stark/air';
 
 test('TreeVec operations follow a plain array model, including snapshot isolation', () => {
+  expect(() => Reflect.construct(TreeVec, [null])).toThrow("must be an array");
   const tree = TreeVec.empty<number>(), model: number[] = [];
   expect(tree.isEmpty()).toBeTrue();
   for (let i = 0; i < 13; i++) {
@@ -55,6 +56,12 @@ test('line coefficients round trip between orderings and agree with constant int
   const p = LinePoly.from_ordered_coefficients(ordered);
   expect(p.into_ordered_coefficients()).toEqual(ordered);
   expect(p.getCoeffs()).toEqual([0,4,2,6,1,5,3,7].map(i => ordered[i]!));
+  const short = SecureColumnByCoords.from(ordered);
+  const borrowed = LineEvaluation.new(line, short);
+  short.columns.forEach(c => { c.length = 4; });
+  expect(() => borrowed.interpolate()).toThrow("length");
+  const sparse = Object.assign(SecureColumnByCoords.from(ordered), { to_vec: () => new Array<QM31>(8) });
+  expect(() => LineEvaluation.new(line, sparse).interpolate()).toThrow("Undefined");
   const z = LineEvaluation.new_zero(line).to_cpu();
   expect(z.len()).toEqual(line.size());
   expect(z.domain()).toEqual(line);
@@ -114,3 +121,10 @@ test('framework exposes evaluator, claims and preprocessing without sharing muta
   expect(() => Reflect.apply(FrameworkComponent.create, null, [air, null])).toThrow('claimedSum');
   expect(greet(String(sum(2,3)))).toBe('Hello, 5!');
 });
+
+test('packed quotient and final FRI layer verify at the packing threshold', () => {
+  const air = WideFibonacciEval.create(12, 4);
+  const trace = Array.from({ length: 4 }, () => new Uint32Array(4096));
+  const cfg = { powBits: 0, logLast: 10, logBlowup: 4, queries: 3 };
+  expect(verify(air, prove(air, trace, cfg), cfg)).toBeTrue();
+}, 60000);

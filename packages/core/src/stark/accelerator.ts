@@ -399,14 +399,14 @@ export function fastComposition(
 }
 
 // BLAKE2s(digest || nonce.to_le_bytes()) in increasing nonce order.
-export function fastGrind(bytes: Uint8Array, bits: number) {
+export function fastGrind(bytes: Uint8Array, bits: number, highWords = 2 ** 32) {
   if (!active?.hash10 || bits < 14) return;
   const n = 8192,
     data = new Uint32Array(scratch(72 * n), base, 18 * n);
   const digest = new Uint32Array(bytes.slice().buffer);
   for (let i = 0; i < n; i++) data.set(digest, i * 10);
   const mask = 2 ** bits - 1;
-  for (let hi = 0; hi < 2 ** 32; hi++) {
+  for (let hi = 0; hi < highWords; hi++) {
     for (let i = 0; i < n; i++) data[10 * i + 9] = hi;
     for (let start = 0; start < 2 ** 32; start += n) {
       for (let i = 0; i < n; i++) data[10 * i + 8] = start + i;

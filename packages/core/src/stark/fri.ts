@@ -35,9 +35,11 @@ export function mix(ch: Transcript, root: Hash) {
 }
 export const draw = (ch: Transcript) => unbox(ch.draw_felt());
 
-export function grind(ch: Transcript, bits: number): bigint {
+// A caller can bound a search by high nonce words. The default covers all u64 values.
+export function grind(ch: Transcript, bits: number, highWords = 2 ** 32): bigint {
+  check(Number.isSafeInteger(highWords) && highWords >= 0 && highWords <= 2 ** 32, 'invalid nonce range');
   if (ch instanceof Poseidon252Channel) {
-    for (let i = 0n; i < 1n << 64n; i++) {
+    for (let i = 0n, end = BigInt(highWords) << 32n; i < end; i++) {
       const candidate = ch.clone();
       candidate.mix_u64(i);
       if (candidate.trailing_zeros() >= bits) return i;
@@ -46,14 +48,14 @@ export function grind(ch: Transcript, bits: number): bigint {
   }
   const block = new Block();
   const bytes = ch.digestBytes();
-  const nonce = fastGrind(bytes, bits);
+  const nonce = fastGrind(bytes, bits, highWords);
   if (nonce !== undefined) return nonce;
   const input = new DataView(bytes.buffer, bytes.byteOffset);
   for (let j = 0; j < 8; j++) block.words[j] = input.getUint32(4 * j, true);
   const digest = new Uint8Array(32),
     view = new DataView(digest.buffer);
   const mask = 2 ** bits - 1;
-  for (let hi = 0; hi < 2 ** 32; hi++) {
+  for (let hi = 0; hi < highWords; hi++) {
     block.words[9] = hi;
     for (let lo = 0; lo < 2 ** 32; lo++) {
       block.words[8] = lo;

@@ -143,3 +143,36 @@ test('bounded public tree reproduces every dense opening across partition bounda
     expect(small.levels.length).toBe(keep + 1);
   }
 });
+
+import { disableProverKernels, enableProverKernels, fastQuotient } from '../core/src/stark/accelerator';
+import { Poseidon252Channel } from '../core/src/channel/poseidon';
+import { grind } from '../core/src/stark/fri';
+
+test('empty nonce ranges leave both transcripts unchanged', () => {
+  for (const channel of [Blake2sChannel.create(), Poseidon252Channel.create()]) {
+    const expected = channel.clone();
+    for (const bits of [1, 14]) expect(() => grind(channel, bits, 0)).toThrow('exhausted');
+    expect(channel.draw_random_bytes()).toEqual(expected.draw_random_bytes());
+  }
+});
+
+test.skipIf(!usingKernels())('SIMD splits a wide quotient at the scratch limit without restarting row indices', () => {
+  const one: Q = [1, 0, 0, 0], y: Q = [0, 0, 1, 0];
+  const input = new Uint32Array(32768);
+  const weights = Array<Q>(1024).fill(zero);
+  weights[0] = one;
+  const ids = weights.map((_, i) => i);
+  const row = new Uint32Array(weights.length);
+  const got = fastQuotient(one, y, zero, zero, weights, ids, input, input, i => {
+    row[0] = i;
+    return row;
+  });
+  expect(got?.length).toBe(input.length);
+  for (const i of [0, 16383, 16384, 32767]) expect(got![i]).toEqual([i, 0, 0, 0]);
+  const small = input.subarray(0, 128);
+  expect(() => fastQuotient(zero, y, zero, zero, [one], [0], small, small, () => row)).toThrow('zero denominator');
+  disableProverKernels();
+  try {
+    expect(fastQuotient(one, y, zero, zero, [one], [0], small, small, () => row)).toBeUndefined();
+  } finally { enableProverKernels(readFileSync(new URL('../../kernels/target/stwo.wasm', import.meta.url))); }
+}, 30000);
