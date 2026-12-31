@@ -42,14 +42,24 @@ onmessage = async ({ data }) => {
       throw Error('expected a non-fallback hardware adapter');
     const program = new TextEncoder().encode(JSON.stringify(data.program));
     for (let i = 0; i < data.runs; i++) {
+      const stages = [];
       const start = performance.now();
-      const { bincode, json } = await prover.prove(program, { progress: stage => console.log(stage, Math.round(performance.now() - start), JSON.stringify(prover.stats.readByStage)) });
-      const ms = performance.now() - start;
+      let previous = start;
+      const { bincode, json } = await prover.prove(program, {
+        progress(stage) {
+          const now = performance.now();
+          stages.push([stage, now - previous]);
+          previous = now;
+          if (data.trace) console.log(stage, Math.round(now - start), JSON.stringify(prover.stats.readByStage));
+        },
+      });
+      const end = performance.now(), ms = end - start;
+      stages.push(['finish', end - previous]);
       checkCairoExecution(program, json, { powBits: 8, queries: 18, pedersen: false });
       const digest = await crypto.subtle.digest('SHA-256', bincode);
       const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
       if (i + 1 === data.runs) prover.close();
-      postMessage({ ms, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
+      postMessage({ ms, stages, cold: i === 0, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
     }
   } catch (e) { postMessage({ error: String(e) + ' ' + e.stack }); }
 };`;
@@ -83,7 +93,7 @@ try {
       if (results.length === data.runs) { worker.terminate(); resolve(results); }
     };
     worker.postMessage(data);
-  }), { program, gpu, hardware, lanes, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs });
+  }), { program, gpu, hardware, lanes, trace: process.env.TRACE === '1', threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs });
   let previousRead = 0;
   for (const result of results) {
     if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
