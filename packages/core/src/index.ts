@@ -25,3 +25,4 @@ export { Mle } from './lookups/mle';
 export type { Layer as GkrLayer } from './lookups/gkr_prover';
 export { proveGkr,verifyGkr,verifyGkrOrThrow,encodeGkr,decodeGkr } from './lookups/batch';
 export { enableProverKernels,disableProverKernels } from './stark/accelerator';
+export { createProver, type DeviceOptions } from './stark/webgpu';

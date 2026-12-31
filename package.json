@@ -31,7 +31,8 @@
     "cairo:prove": "bun packages/cairo/cli.ts",
     "bench:node": "bun run build:kernels && bun build bench/fast.ts --target node --format esm --outfile kernels/target/bench.mjs && node kernels/target/bench.mjs",
     "parity:fast": "bun run build:kernels && cd test-equivalence/stark && bun --preload ../../kernels/enable.ts emit.ts target/fast && cargo run --locked --release -- target/fast",
-    "bench:node:plain": "bun build bench/proof.bench.ts --target node --format esm --outfile kernels/target/plain.mjs && node kernels/target/plain.mjs"
+    "bench:node:plain": "bun build bench/proof.bench.ts --target node --format esm --outfile kernels/target/plain.mjs && node kernels/target/plain.mjs",
+    "test:browser": "bun build bench/smoke.ts --target browser --format iife --outfile kernels/target/smoke.js && node bench/browser.mjs"
   },
   "devDependencies": {
     "@noble/hashes": "^1.8.0",
@@ -46,6 +47,7 @@
     "assemblyscript": "0.28.8",
     "eslint": "^9.27.0",
     "markdownlint-cli": "^0.39.0",
+    "playwright-core": "1.56.1",
     "typescript": "^5",
     "vite": "^6.3.5",
     "vitest": "^3.1.3"

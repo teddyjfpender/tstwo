@@ -50,3 +50,20 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           slug: teddyjfpender/tstwo
+
+  browser-parity:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: node_modules/.bin/playwright-core install --with-deps ${{ matrix.engine }}
+      - run: bun run test:browser
+        env:
+          ENGINE: ${{ matrix.engine }}
+          SOFTWARE: ${{ matrix.engine == 'chromium' && '1' || '0' }}
+          CPU_ONLY: ${{ matrix.engine == 'chromium' && '0' || '1' }}
