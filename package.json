@@ -32,7 +32,9 @@
     "bench:node": "bun run build:kernels && bun build bench/fast.ts --target node --format esm --outfile kernels/target/bench.mjs && node kernels/target/bench.mjs",
     "parity:fast": "bun run build:kernels && cd test-equivalence/stark && bun --preload ../../kernels/enable.ts emit.ts target/fast && cargo run --locked --release -- target/fast",
     "bench:node:plain": "bun build bench/proof.bench.ts --target node --format esm --outfile kernels/target/plain.mjs && node kernels/target/plain.mjs",
-    "test:browser": "bun build bench/smoke.ts --target browser --format iife --outfile kernels/target/smoke.js && node bench/browser.mjs"
+    "test:browser": "bun build bench/smoke.ts --target browser --format iife --outfile kernels/target/smoke.js && node bench/browser.mjs",
+    "build:browser": "bun bench/build-browser.ts",
+    "test:browser:cairo": "bun run build:kernels && bun run build:browser && node bench/cairo-browser.mjs"
   },
   "devDependencies": {
     "@noble/hashes": "^1.8.0",

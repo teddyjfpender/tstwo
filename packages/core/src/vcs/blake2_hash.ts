@@ -28,7 +28,7 @@ export class Blake2sHash implements HashLike {
   }
 
   toString(): string {
-    return Buffer.from(this.bytes).toString('hex');
+    return Array.from(this.bytes, b => b.toString(16).padStart(2, '0')).join('');
   }
 
   equals(other: HashLike): boolean {

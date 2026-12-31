@@ -30,11 +30,7 @@ export class Blake3Hash implements HashLike {
   }
 
   toString(): string {
-    // Node.js Buffer is often available in test environments like Vitest.
-    // For broader compatibility (browsers), a manual hex conversion might be needed
-    // if Buffer is not polyfilled or available.
-    // For this project, assuming a Node.js-like environment for tests is acceptable.
-    return Buffer.from(this.bytes).toString('hex');
+    return Array.from(this.bytes, b => b.toString(16).padStart(2, '0')).join('');
   }
 
   equals(other: HashLike): boolean {

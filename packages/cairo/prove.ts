@@ -1,5 +1,6 @@
+import { run } from '../core/src/stark/plan';
 import { Blake2sChannel } from '../core/src/channel/blake2';
-import { proveLayout, checkSamples, type Col } from '../core/src/stark';
+import { layoutPlan, checkSamples, type Col } from '../core/src/stark';
 import { grind, mix, draw } from '../core/src/stark/fri';
 import { batches, interactionMasks, type drawRelations } from '../core/src/stark/logup';
 import { box, randomPoint, one, check, unbox, times, type Q } from '../core/src/stark/math';
@@ -136,13 +137,16 @@ export interface ProvingOptions {
 /** Generate an all_cairo_stwo proof without a Rust runtime. The default
  * parameters match the low-security interoperability suite. */
 export function proveCairoStandalone(program: Uint8Array, opts: ProvingOptions = {}) {
+  return run(cairoPlan(program, opts));
+}
+export function* cairoPlan(program: Uint8Array, opts: ProvingOptions = {}) {
   const w = expandWitness(adaptCairo(executeCairo(program)));
   opts.progress?.('witness');
   const needsPoints = w.claim.pedersen_context.claim !== null;
   const cached = opts.preprocessed ?? preprocess({ pedersen: needsPoints });
   check(!needsPoints || cached.pedersen, 'Pedersen execution needs canonical preprocessing');
   const root = publicRoot(cached.pedersen);
-  check(Buffer.from(cached.tree.root).toString('hex') === root, 'unexpected Cairo preprocessed root');
+  check(Array.from(cached.tree.root, b => b.toString(16).padStart(2, '0')).join('') === root, 'unexpected Cairo preprocessed root');
   opts.progress?.('preprocessing');
   const l = layout(w, cached.tree.root, opts.powBits ?? 8, opts.queries ?? 18, cached.pedersen);
   const { ch } = l;
@@ -154,7 +158,7 @@ export function proveCairoStandalone(program: Uint8Array, opts: ProvingOptions =
     return v;
   });
   let interaction_pow = 0;
-  const { proof, claimedSums } = proveLayout(
+  const { proof, claimedSums } = yield* layoutPlan(
     l,
     w.components.flatMap((v) => v.cols),
     pp,
@@ -201,9 +205,9 @@ export function checkCairoExecution(
   const raw = JSON.parse(new TextDecoder().decode(json));
   const p = parseStark(raw.stark_proof);
   check(JSON.stringify(raw.claim) === JSON.stringify(w.claim), 'unexpected Cairo execution');
-  const root = Buffer.from(publicRoot(params.pedersen), 'hex');
+  const root = Uint8Array.from(publicRoot(params.pedersen).match(/../g)!, b => parseInt(b, 16));
   check(
-    root.equals(p.roots[0]!) &&
+    p.roots[0]?.length === root.length && root.every((v, i) => p.roots[0]![i] === v) &&
       p.roots.length === 4 &&
       p.config.logBlowup === 1 &&
       p.config.logLast === 0 &&

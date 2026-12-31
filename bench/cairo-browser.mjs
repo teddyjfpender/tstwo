@@ -1,0 +1,61 @@
+// Exercise the shipped modules inside a real dedicated worker with no Node globals.
+import { chromium } from 'playwright-core';
+import { readFileSync } from 'node:fs';
+import { brotliDecompressSync } from 'node:zlib';
+
+const fixtures = 'packages/cairo/vectors/';
+const cases = JSON.parse(brotliDecompressSync(readFileSync(fixtures + 'executions.json.br')));
+const expected = JSON.parse(readFileSync(fixtures + 'proofs.json')).bitwise;
+const program = cases.find(c => c.name === 'bitwise').program;
+const worker = `
+import { createCairoProver, enableProverKernels, checkCairoExecution } from './browser.js';
+onmessage = async ({ data }) => {
+  try {
+    enableProverKernels(new Uint8Array(await (await fetch('/stwo.wasm')).arrayBuffer()));
+    const prover = await createCairoProver(false, { threshold: data.threshold, required: data.gpu });
+    const program = new TextEncoder().encode(JSON.stringify(data.program));
+    for (let i = 0; i < data.runs; i++) {
+      const start = performance.now();
+      const { bincode, json } = await prover.prove(program, { progress: stage => console.log(stage) });
+      const ms = performance.now() - start;
+      checkCairoExecution(program, json, { powBits: 8, queries: 18, pedersen: false });
+      const digest = await crypto.subtle.digest('SHA-256', bincode);
+      const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
+      postMessage({ ms, sha256, bytes: bincode.length, stats: prover.stats });
+    }
+    prover.close();
+  } catch (e) { postMessage({ error: String(e) + ' ' + e.stack }); }
+};`;
+const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+try {
+  const page = await browser.newPage();
+  page.on("console", msg => console.log(msg.text()));
+  page.on("pageerror", console.error);
+  const routes = {
+    '/worker.js': ['text/javascript', worker],
+    '/browser.js': ['text/javascript', readFileSync('kernels/target/browser/cairo/browser.js')],
+    '/stwo.wasm': ['application/wasm', readFileSync('kernels/target/stwo.wasm')],
+  };
+  await page.route('**/*', route => {
+    const [contentType, body] = routes[new URL(route.request().url()).pathname] ?? ['text/html', '<body></body>'];
+    return route.fulfill({ contentType, body });
+  });
+  await page.goto('http://localhost/');
+  const gpu = process.env.GPU === '1';
+  const results = await page.evaluate(data => new Promise((resolve, reject) => {
+    const worker = new Worker('/worker.js', { type: 'module' }), results = [];
+    setTimeout(() => { worker.terminate(); reject(Error("Cairo worker timed out")); }, 300000);
+    worker.onerror = e => reject(Error(e.message));
+    worker.onmessage = ({ data: value }) => {
+      if (value.error) return reject(Error(value.error));
+      results.push(value);
+      if (results.length === data.runs) { worker.terminate(); resolve(results); }
+    };
+    worker.postMessage(data);
+  }), { program, gpu, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs: 2 });
+  for (const result of results) {
+    console.log(JSON.stringify(result));
+    if (result.bytes !== expected.bytes || result.sha256 !== expected.sha256) throw Error('Rust proof mismatch');
+    if (gpu && !result.stats.trees) throw Error('GPU unused');
+  }
+} finally { await browser.close(); }
