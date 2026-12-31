@@ -65,7 +65,11 @@ export async function createLanes(bytes: Uint8Array, workerURL: string, count: n
   const exports = new WebAssembly.Instance(module, { env: { memory } }).exports;
   const c = new Int32Array(new SharedArrayBuffer(128));
   const workers: Worker[] = [];
-  const close = () => workers.forEach((w) => w.terminate());
+  let state: 'idle' | 'busy' | 'closed' = 'idle';
+  function close() {
+    state = 'closed';
+    for (const w of workers.splice(0)) w.terminate();
+  }
   try {
     await Promise.all(
       Array.from(
@@ -91,20 +95,26 @@ export async function createLanes(bytes: Uint8Array, workerURL: string, count: n
     close();
     throw e;
   }
-  let broken = false;
   function dispatch(op: Op, n: number, ...args: number[]) {
-    if (broken || n % (4 * count) || args.length > 25 || typeof exports[op] !== 'function')
+    if (
+      state !== 'idle' ||
+      !Number.isSafeInteger(n) ||
+      n <= 0 ||
+      n % (4 * count) ||
+      args.length > 25 ||
+      typeof exports[op] !== 'function'
+    )
       throw Error('invalid lane job');
     c.set([ops.indexOf(op), count, n, args.length, ...args], 2);
     Atomics.store(c, 1, count - 1);
     Atomics.add(c, 0, 1);
     Atomics.notify(c, 0);
-    broken = true;
+    state = 'busy';
     runLane(exports as unknown as Functions, c, 0);
     for (let left = Atomics.load(c, 1); left; left = Atomics.load(c, 1))
       if (Atomics.wait(c, 1, left, 30000) === 'timed-out') throw Error('kernel timeout');
     if (Atomics.load(c, 31)) throw Error('kernel failed');
-    broken = false;
+    state = 'idle';
   }
   return { exports, dispatch, count, close };
 }

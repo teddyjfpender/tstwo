@@ -1,0 +1,97 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { rejects } from 'node:assert/strict';
+import { test, expect } from 'bun:test';
+import { createLanes, type serveLane } from '../src/stark/lanes';
+import { blake2s } from '../src/vcs/digests';
+
+const wasm = new URL('../../../kernels/target/threads.wasm', import.meta.url);
+type Start = Parameters<typeof serveLane>[0];
+
+// Deliver one worker command at each coordinator wait. The real shared WASM
+// instance, atomic counters and message handler run under a deterministic clock.
+test.skipIf(!existsSync(wasm))(
+  'lane model partitions work, retires failed pools and releases each worker once',
+  async () => {
+    const bytes = readFileSync(wasm);
+    const undo: (() => void)[] = [];
+    function replace(obj: object, key: string, value: unknown) {
+      const original = Object.getOwnPropertyDescriptor(obj, key);
+      undo.push(() =>
+        original ? Object.defineProperty(obj, key, original) : Reflect.deleteProperty(obj, key),
+      );
+      Object.defineProperty(obj, key, { value, configurable: true });
+    }
+    const port = { onmessage: (_event: { data: Start }) => {} };
+    let mode = 'ok',
+      closed = 0,
+      start: Start;
+    const suspend = Error('parked');
+    try {
+      replace(globalThis, 'self', port);
+      replace(globalThis, 'postMessage', () => {});
+      await import('../src/stark/lane-worker');
+      replace(
+        globalThis,
+        'Worker',
+        class {
+          onmessage!: () => void;
+          onerror!: () => void;
+          postMessage(message: Start) {
+            start = message;
+            if (mode === 'startup') this.onerror();
+            else if (mode !== 'silent') this.onmessage();
+          }
+          terminate() {
+            closed++;
+          }
+        },
+      );
+      replace(Atomics, 'wait', (c: Int32Array, index: number, previous: number) => {
+        if (!index) {
+          if (previous) throw suspend;
+          return 'not-equal';
+        }
+        if (mode === 'stall') return 'timed-out';
+        expect(c[1]).toBe(1);
+        if (mode === 'error') c[2] = -1;
+        expect(() => port.onmessage({ data: start })).toThrow(suspend);
+        expect(c[1]).toBe(0);
+        return 'ok';
+      });
+      for (const count of [1, 3, 16]) await rejects(createLanes(bytes, 'worker', count), /expected/);
+      for (const outcome of ['ok', 'error', 'stall']) {
+        mode = outcome;
+        const pool = await createLanes(bytes, 'worker', 2);
+        const send = (n: number) => pool.dispatch('hash1', n, 65536, 65792, 1);
+        for (const n of [0, -8, 4, 7, NaN]) expect(() => send(n)).toThrow('invalid');
+        expect(() => pool.dispatch('hash1', 8, ...Array<number>(26).fill(0))).toThrow('invalid');
+        if (mode === 'ok') {
+          const words = new Uint32Array(start!.memory.buffer, 65536, 16);
+          const output = new Uint8Array(start!.memory.buffer, 65792, 512);
+          for (const n of [8, 16, 8]) {
+            for (let i = 0; i < n; i++) words[i] = i + n;
+            send(n);
+            for (let i = 0; i < n; i++)
+              expect(output.slice(i * 32, i * 32 + 32)).toEqual(
+                blake2s(new Uint8Array(words.slice(i, i + 1).buffer)),
+              );
+          }
+        } else {
+          expect(() => send(8)).toThrow(mode === 'stall' ? 'timeout' : 'failed');
+          expect(() => send(8)).toThrow('invalid');
+        }
+        pool.close();
+        pool.close();
+        expect(() => send(8)).toThrow('invalid');
+      }
+      mode = 'startup';
+      await rejects(createLanes(bytes, 'worker', 2), /startup failed/);
+      mode = 'silent';
+      replace(globalThis, 'setTimeout', (callback: () => void) => queueMicrotask(callback));
+      await rejects(createLanes(bytes, 'worker', 2), /startup timeout/);
+      expect(closed).toBe(5);
+    } finally {
+      for (const restore of undo.reverse()) restore();
+    }
+  },
+);

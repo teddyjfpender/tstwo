@@ -30,6 +30,12 @@ jobs:
       - name: Test with coverage
         run: bun run coverage
 
+      - name: Check the browser build and lane model
+        run: |
+          node bench/assurance/rebuild.mjs
+          STWO_THREADS=1 bun run build:kernels
+          bun bench/assurance/mutations.mjs
+
       - name: Prove Cairo bitwise and check the full Rust proof digest
         run: |
           bun run cairo:build
