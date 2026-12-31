@@ -8,12 +8,16 @@ const cases = JSON.parse(brotliDecompressSync(readFileSync(fixtures + 'execution
 const fixture = process.env.CASE ?? 'bitwise';
 const expected = JSON.parse(readFileSync(fixtures + 'proofs.json'))[fixture];
 const program = cases.find(c => c.name === fixture).program;
+const lanes = Number(process.env.LANES ?? 1);
 const worker = `
-import { createCairoProver, enableProverKernels, checkCairoExecution } from './browser.js';
+import { createCairoProver, enableProverKernels, enableParallelKernels, checkCairoExecution } from './browser.js';
 onmessage = async ({ data }) => {
   try {
     if (!data.gpu) Object.defineProperty(navigator, "gpu", { value: undefined });
-    enableProverKernels(new Uint8Array(await (await fetch('/stwo.wasm')).arrayBuffer()));
+    const bytes = new Uint8Array(await (await fetch('/stwo.wasm')).arrayBuffer());
+    if (data.lanes > 1) await enableParallelKernels(bytes, '/lane.js', data.lanes);
+    else enableProverKernels(bytes);
+    console.log('kernels ready');
     const prover = await createCairoProver(false, { threshold: data.threshold, required: data.gpu });
     const program = new TextEncoder().encode(JSON.stringify(data.program));
     for (let i = 0; i < data.runs; i++) {
@@ -36,17 +40,21 @@ try {
   const routes = {
     '/worker.js': ['text/javascript', worker],
     '/browser.js': ['text/javascript', readFileSync(process.env.COVERAGE_FILE ? 'coverage/cairo.js' : 'kernels/target/browser/cairo/browser.js')],
-    '/stwo.wasm': ['application/wasm', readFileSync('kernels/target/stwo.wasm')],
+    '/stwo.wasm': ['application/wasm', readFileSync(lanes > 1 ? 'kernels/target/threads.wasm' : 'kernels/target/stwo.wasm')],
   };
+  if (lanes > 1) routes['/lane.js'] = ['text/javascript', readFileSync('kernels/target/browser/core/src/stark/lane-worker.js')];
   await page.route('**/*', route => {
     const [contentType, body] = routes[new URL(route.request().url()).pathname] ?? ['text/html', '<body></body>'];
-    return route.fulfill({ contentType, body });
+    return route.fulfill({ contentType, body, headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
+    } });
   });
   await page.goto('http://localhost/');
   const gpu = process.env.GPU === '1';
   const results = await page.evaluate(data => new Promise((resolve, reject) => {
     const worker = new Worker('/worker.js', { type: 'module' }), results = [];
     setTimeout(() => { worker.terminate(); reject(Error("Cairo worker timed out")); }, 900000);
+    worker.onmessageerror = () => reject(Error("worker message failed"));
     worker.onerror = e => reject(Error(e.message));
     worker.onmessage = ({ data: value }) => {
       if (value.error) return reject(Error(value.error));
@@ -54,7 +62,7 @@ try {
       if (results.length === data.runs) { worker.terminate(); resolve(results); }
     };
     worker.postMessage(data);
-  }), { program, gpu, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs: Number(process.env.RUNS ?? 2) });
+  }), { program, gpu, lanes, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs: Number(process.env.RUNS ?? 2) });
   for (const result of results) {
     if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
     delete result.coverage;

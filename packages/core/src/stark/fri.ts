@@ -132,10 +132,12 @@ function* commit(
   store?: LayerStore,
 ): Plan<FullLayer> {
   const rows: Rows = new Map();
+  rows.columns = new Map();
   let dense = -1;
   for (const [l, v] of columns) {
     if (v.length) dense = Math.max(dense, l);
     if (v instanceof Uint32Array) {
+      rows.columns.set(l, [v]);
       const row = new Uint32Array(4);
       rows.set(l, (i) => {
         for (let j = 0; j < 4; j++) row[j] = v[4 * i + j]!;
@@ -228,6 +230,7 @@ export function* commitFriPlan(
         continue;
       }
     }
+    yield { kind: 'host' as const, cols: [line, circle].filter((v): v is Uint32Array => v instanceof Uint32Array) };
     for (let offset = 0; offset < n; offset += 65536) {
       const count = Math.min(n - offset, 65536);
       const part = (v: FriColumn) =>
@@ -288,6 +291,7 @@ export function* proveFriPlan(
   const { trees, last, max } = yield* commitFriPlan(ch, c, columns, domain, store);
   const nonce = grind(ch, c.powBits);
   const qs = queries(ch, c, max, nonce);
+  yield { kind: 'open' as const, qs, max };
   return { layers: openFri(trees, qs), last, nonce, qs };
 }
 

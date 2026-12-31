@@ -277,6 +277,8 @@ function* composition(
       return reciprocals.get(x)!;
     };
     const table = isMultiplicityTable(p);
+    const gpuTable = table && block >= 32768 && p.batchSize <= 2;
+    yield { kind: 'host', cols: gpuTable ? [...base.slice(p.fixed), ...extra.slice(-4)] : base.concat(extra) };
     if (table && base.slice(p.fixed).every((col) => col.every((x) => x === 0))) {
       start += batches(p);
       continue;
@@ -289,8 +291,7 @@ function* composition(
     const coefficients = table ? tableCoefficients(p, el) : [];
     const accelerated =
       table &&
-      ((block >= 32768 &&
-        p.batchSize <= 2 &&
+      ((gpuTable &&
         (yield {
           kind: 'air',
           n: d.x.length,
@@ -379,6 +380,7 @@ function rowsBySize(cols: Col[], values: Uint32Array[], blowup: number) {
     grouped.get(l)!.push(values[col.idx]!);
   }
   const rows: Rows = new Map();
+  rows.columns = grouped;
   for (const [l, group] of grouped) rows.set(l, rowReader(group));
   return rows;
 }

@@ -53,6 +53,8 @@ export interface SampleGroup {
 }
 export type Job =
   | Arithmetic
+  | { kind: 'host'; cols: Uint32Array[] }
+  | { kind: 'open'; max: number; qs: number[] }
   | { kind: 'tree'; args: TreeArgs }
   | { kind: 'transform'; args: Transform };
 export type Plan<T> = Generator<Job, T, Tree | Extended | boolean>;
@@ -69,6 +71,8 @@ export function* extend(args: Transform): Plan<Extended> {
 }
 export function execute(job: Job) {
   switch (job.kind) {
+    case 'open':
+    case 'host':
     case 'scan':
     case 'air':
     case 'quotient':

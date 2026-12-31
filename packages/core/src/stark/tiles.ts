@@ -1,5 +1,6 @@
 import type { Arithmetic } from './plan';
 export type Pass = [number, number, number, number];
+export type Copy = [Uint32Array, number, number, number];
 type Submit = (
   kind: number,
   out: Uint32Array,
@@ -7,11 +8,19 @@ type Submit = (
   passes: Pass[],
   count: number,
   arena?: number,
+  inputs?: Copy[],
+  save?: Copy,
 ) => Promise<void>;
 
 // Tile along rows, never across sample groups. Each tile is independent.
 // Read back only the four output limbs and (for FRI) the opening frontier.
-export async function compute(job: Arithmetic, limit: number, lowMemory: boolean, submit: Submit) {
+export async function compute(
+  job: Arithmetic,
+  limit: number,
+  lowMemory: boolean,
+  submit: Submit,
+  resident?: (col: Uint32Array) => boolean,
+) {
   if (job.kind === 'scan') {
     const n = job.n,
       blocks = n / 128;
@@ -64,9 +73,11 @@ export async function compute(job: Arithmetic, limit: number, lowMemory: boolean
   input.set(header);
   const output = new Uint32Array(n * (job.kind === 'fold' ? 5 : 4));
   for (let start = 0; start < job.n; start += n) {
+    const inputs: Copy[] = [];
     let at = header.length;
     const put = (v: Uint32Array, stride = 1) => {
-      input.set(v.subarray(start * stride, (start + n) * stride), at);
+      if (resident?.(v)) inputs.push([v, start * stride, at, n * stride]);
+      else input.set(v.subarray(start * stride, (start + n) * stride), at);
       at += n * stride;
     };
     switch (job.kind) {
@@ -75,10 +86,17 @@ export async function compute(job: Arithmetic, limit: number, lowMemory: boolean
         for (const col of job.cols) put(col);
         for (let i = 0; i < n; i++) {
           const prev = job.previous(start + i);
-          for (let h = 0; h < 4; h++)
-            input[at + n * h + i] = job.cols[job.cols.length - 4 + h]![prev]!;
+          for (let h = 0; h < 4; h++) input[at + n * h + i] = job.cols[job.cols.length - 4 + h]![prev]!;
         }
-        await submit(2, output, input, [[n, job.fixed, job.coefficients.length, job.step]], 1);
+        await submit(
+          2,
+          output,
+          input,
+          [[n, job.fixed, job.coefficients.length, job.step]],
+          1,
+          undefined,
+          inputs,
+        );
         job.out.forEach((col, h) => col.set(output.subarray(n * h, n * (h + 1)), start));
         break;
       }
@@ -86,7 +104,17 @@ export async function compute(job: Arithmetic, limit: number, lowMemory: boolean
         put(job.x);
         put(job.y);
         for (const col of job.cols) put(col);
-        await submit(3, output, input, [[n, job.groups.length, header.length, 0]], 1);
+        await submit(
+          3,
+          output,
+          input,
+          [[n, job.groups.length, header.length, 0]],
+          1,
+          output.byteLength + 4,
+          inputs,
+          [job.out, 4 * start, 0, 4 * n],
+        );
+        if (resident?.(job.out)) break;
         for (let k = 0; k < output.length; k += 4)
           if (output[k] === 2147483647) throw Error('zero denominator');
         job.out.set(output, 4 * start);
@@ -98,10 +126,9 @@ export async function compute(job: Arithmetic, limit: number, lowMemory: boolean
         put(job.x);
         put(job.y);
         const passes: Pass[] = [[n, +!!job.line.length, +job.hasCircle, +!!job.circle.length]];
-        for (let k = 0; k < 4; k++)
-          passes.push([n >> k, k ? 0 : 4, k ? 16 : 0, 0x80000000 + 3 * n]);
-        await submit(4, output, input, passes, 1, 19 * n * 4);
-        job.out.set(output.subarray(0, 4 * n), 4 * start);
+        for (let k = 0; k < 4; k++) passes.push([n >> k, k ? 0 : 4, k ? 16 : 0, 0x80000000 + 3 * n]);
+        await submit(4, output, input, passes, 1, 19 * n * 4, inputs, [job.out, 4 * start, 0, 4 * n]);
+        if (!resident?.(job.out)) job.out.set(output.subarray(0, 4 * n), 4 * start);
         job.frontier.set(new Uint8Array(output.buffer, 16 * n, 4 * n), 4 * start);
         break;
       }

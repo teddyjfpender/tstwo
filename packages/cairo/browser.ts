@@ -29,7 +29,7 @@ export async function createCairoProver(
         cached = preprocess({ pedersen, frontier: options?.frontier });
         opts.progress?.('public data ready');
       }
-      return prover.schedule(cairoPlan(program, { ...opts, preprocessed: cached }));
+      return prover.schedule(cairoPlan(program, { ...opts, preprocessed: cached }), true);
     },
     close() {
       prover.close();

@@ -61,16 +61,21 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   let fused = (p.w & 0x80000000u)!=0u;
   let skip=select(0u,p.w&0x7fffffffu,fused);
   let base=skip+8u*(p.x+i);
-  let width=p.y+p.z;
+  let children=min(16u,p.z);
+  let width=p.y+children;
   var l=A^vec4u(0x01010020u,0u,0u,0u);
   var r=B;
   for(var k=0u;k<max(width,1u);k+=16u){
     var m:array<u32,16>;
     for(var j=0u;j<16u;j++){
       m[j]=0u; let w=j+k;
-      if(w<p.z){m[j]=data[2u*base-skip+w];}
+      if(p.z==32u && w<16u){m[j]=aux[w%8u];}
+      else if(w<children){m[j]=data[2u*base-skip+w];}
       else if(fused && w<width){m[j]=data[4u*i+w];}
-      else if(w<width){m[j]=aux[p.w+i*p.y+w-p.z];}
+      else if(w<width){
+        let col=w-children;
+        m[j]=aux[select(p.w+i*p.y+col,(p.w&0x3fffffffu)+col*p.x+i,(p.w&0x40000000u)!=0u)];
+      }
     }
     var a=l;var b=r;var c=A;
     var d=B^vec4u(4u*min(width,k+16u),0u,select(0u,0xffffffffu,k+16u>=width),0u);
@@ -121,7 +126,9 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
  writeQ(i,v);
 }`;
 
-export const quotientShader = extension + `
+export const quotientShader = extension
+  .replace('data: array<u32>', 'data: array<atomic<u32>>')
+  .replace('data[4u*i+h]=v[h]', 'atomicStore(&data[4u*i+h],v[h])') + `
 fn inv(x:u32)->u32{
  var v=x;for(var k=29;k>=0;k--){v=mul(v,v);if(k!=1){v=mul(v,x);}}return v;
 }
@@ -135,7 +142,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
    let r=sub(sub(mul(a,y.z),mul(x.y,y.w)),sub(mul(b,x.z),mul(y.y,x.w)));
    let s=sub(add(mul(a,y.w),mul(x.y,y.z)),add(mul(b,x.w),mul(y.y,x.z)));
    let norm=add(mul(r,r),mul(s,s));
-   if(norm==0u){writeQ(i,vec4u(P));return;}
+   if(norm==0u){atomicStore(&data[4u*p.x],1u);return;}
    let d=inv(norm);
    let slope=q(off+8u);let intercept=q(off+12u);
    let power=q(off+16u);let width=aux[off+20u];off+=21u;

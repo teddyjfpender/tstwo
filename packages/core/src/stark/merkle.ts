@@ -12,7 +12,9 @@ export type LayerStore = ((log: number, data: Uint8Array) => Uint8Array) |
 export type HashKind = 'blake2s' | 'poseidon252';
 export type Hash = Uint8Array;
 export type Positions = Map<number, number[]>;
-export type Rows = Map<number, (i: number) => ArrayLike<number>>;
+export type Rows = Map<number, (i: number) => ArrayLike<number>> & {
+  columns?: Map<number, Uint32Array[]>;
+};
 export const foldPositions = (qs: number[]) => [...new Set(qs.map((i) => i >>> 1))];
 export const pairs = (qs: number[]) => foldPositions(qs).flatMap((i) => [2 * i, 2 * i + 1]);
 export const emptyRoot = (kind?: HashKind) =>
@@ -65,6 +67,15 @@ export class Tree {
     for (let l = keep - 1; l >= 0; l--)
       levels[l] = hashLevel(2 ** l, levels[l + 1], rows.get(l));
     return Object.assign(Tree.fromLevels(levels), { log, source: rows });
+  }
+  // An empty high FRI column has the same subtree under every position.
+  static uniform(log: number, dense: number, rows: Rows) {
+    const levels: Uint8Array[] = [];
+    for (let l = log; l > dense; l--) {
+      const child = levels[l + 1];
+      levels[l] = node(child, child, rows.get(l)?.(0));
+    }
+    return levels;
   }
   private source?: Rows;
   private digest(l: number, i: number): Hash {
