@@ -1,4 +1,4 @@
-import { commitTree, run, type Plan, type Extended } from './plan';
+import { commitTree, run, type Plan, extend } from './plan';
 import {
   type PublicTerm,
   batches,
@@ -390,9 +390,9 @@ export function* layoutPlan(
         if (!isPoly) validate(values[j]!, l);
         j++;
       }
-      const part = (yield {
+      const part = yield* extend({
         columns: values.slice(i, j), from: isPoly ? undefined : get(l), to: get(l + c.logBlowup),
-      }) as Extended;
+      });
       for (let k = 0; k < j - i; k++) {
         coefficients.push(part.coefficients[k]!);
         evals.push(part.evals[k]!);

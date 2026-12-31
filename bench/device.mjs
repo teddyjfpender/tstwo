@@ -28,7 +28,7 @@ try {
       worker.onerror = e => reject(Error(e.message));
       worker.postMessage(params);
     });
-  }, {log, runs});
+  }, {log, runs, lowMemory: process.env.LOW_MEMORY === '1'});
   const median = a => [...a].sort((x,y) => x-y)[Math.floor(a.length/2)];
   console.log(JSON.stringify({ software, ...result, speedup: median(result.times.simd)/median(result.times.webgpu) }));
 } finally { await browser.close(); }

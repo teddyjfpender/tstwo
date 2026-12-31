@@ -8,7 +8,7 @@ onmessage = async ({data}) => {
     const { air, trace, config } = fib('device', log, 8,
       { powBits: 8, logLast: 3, logBlowup: 2, queries: 18 });
     enableProverKernels(new Uint8Array(await (await fetch('../stwo.wasm')).arrayBuffer()));
-    const gpu = await createProver({ required: true });
+    const gpu = await createProver({ required: true, lowMemory: data.lowMemory });
     const times = { simd: [] as number[], webgpu: [] as number[] };
     try {
       const reference = prove(air, trace, config);
