@@ -1,4 +1,4 @@
-import { poseidonHash, poseidonHashMany } from '@scure/starknet';
+import { poseidonHash, poseidonHashMany } from '../channel/hades';
 import type { MerkleHasher } from './ops';
 import type { HashLike } from './hash';
 import { FieldElement252, Poseidon252Channel } from '../channel/poseidon';

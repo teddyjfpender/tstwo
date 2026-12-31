@@ -8,7 +8,7 @@ test('streaming digests agree with independent implementations across block and 
     const input = Uint8Array.from({ length: n }, (_, i) => (i * 181 + (i >> 8)) & 255);
     for (const [stream, ref] of [[new Blake2Stream(), blake2s], [new Blake3Stream(), blake3]] as const) {
       for (let i = 0; i < n; i += 37) stream.update(input.subarray(i, i + 37));
-      expect(stream.digest()).toEqual(ref(input));
+      expect(stream.digest()).toEqual(new Uint8Array(ref(input)));
     }
   }
 });

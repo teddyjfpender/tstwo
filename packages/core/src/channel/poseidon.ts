@@ -1,4 +1,4 @@
-import { poseidonHashMany, poseidonHash } from '@scure/starknet';
+import { poseidonHashMany, poseidonHash } from './hades';
 import type { Channel } from './index';
 import { ChannelTime, MutableChannelTime, ChannelUtils } from './index';
 import { M31 as BaseField } from '../fields/m31';

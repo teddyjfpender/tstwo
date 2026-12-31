@@ -1,10 +1,11 @@
-import { pedersen, poseidonSmall } from '@scure/starknet';
+import { pedersen } from './pedersen';
+import { poseidonSmall } from '../core/src/channel/hades';
 import { compress } from '../core/src/vcs/blake2s_ref';
 import { type Q, plus, times, minus, inverse, check } from '../core/src/stark/math';
 import type { VmOutput } from './adapter';
 
-export const prime = 2n ** 251n + 17n * 2n ** 192n + 1n;
-export const mod = (a: bigint) => (a < 0n || a >= prime ? ((a % prime) + prime) % prime : a);
+import { prime, mod, inv } from './felt';
+export { prime, mod, inv };
 type Address = { segment_index: number; offset: number };
 type Value = Address | bigint;
 const ptr = (segment_index: number, offset: number): Address => {
@@ -42,19 +43,6 @@ function add(a: Value, b: Value, sub = false): Value {
   if (typeof b === 'bigint') return step(address(a), signed(b) * (sub ? -1 : 1));
   check(!sub, 'cannot subtract pointer from integer');
   return step(b, signed(int(a)));
-}
-export function inv(v: bigint) {
-  check(v !== 0n, 'division by zero');
-  let a = prime,
-    b = v,
-    x = 0n,
-    y = 1n;
-  while (b) {
-    const q = a / b;
-    [a, b] = [b, a % b];
-    [x, y] = [y, x - q * y];
-  }
-  return mod(x);
 }
 function qm(v: Value): Q {
   let n = int(v);

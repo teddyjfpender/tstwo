@@ -9,11 +9,5 @@
     "build": "vite build && tsc -p tsconfig.build.json --noEmit false --declaration --emitDeclarationOnly --outDir dist",
     "test": "bun test --coverage",
     "lint": "eslint . --max-warnings=0"
-  },
-  "peerDependencies": {
-    "typescript": "^5"
-  },
-  "dependencies": {
-    "@scure/starknet": "^1.1.0"
   }
 }
