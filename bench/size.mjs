@@ -17,7 +17,7 @@ console.log({ ...counts, total: Object.values(counts).reduce((a,b) => a+b) });
 // Count entire .ts inputs, even if the bundler drops some functions. Replace
 // the Node-only schedule loader with data just as the browser build does.
 import { buildSync } from 'esbuild';
-for (const entryPoints of [['packages/core/src/compact.ts'], ['packages/core/src/compact.ts', 'packages/cairo/browser.ts']]) {
+for (const entryPoints of [['packages/core/src/compact.ts'], ['packages/core/src/compact.ts', 'packages/cairo/browser.ts', 'packages/core/src/stark/lane-worker.ts']]) {
   const { metafile } = buildSync({ entryPoints, bundle: true, write: false, metafile: true,
     platform: 'browser', outdir: 'out', format: 'esm', external: ['./components'] });
   const files = Object.keys(metafile.inputs).filter(f => f.endsWith('.ts'));

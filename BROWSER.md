@@ -91,8 +91,8 @@ Terminate workers between trust domains.
   group to a row in protocol order. The CPU uses the same descriptors.
 - [CUDA backend](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_cuda/README.md)
   motivated bounded device workspaces and fewer round trips. Each packed
-  FRI fold and its first four BLAKE2s levels share one submission. The
-  host receives the folded line and a frontier. The table scan keeps
+  FRI fold and its first four BLAKE2s levels share one submission. Large
+  folded lines stay on the device and the host receives a frontier. The table scan keeps
   carries on device across three passes. Table AIR combines each pair
   in registers. Equal-height contributions share interpolation.
 
@@ -104,24 +104,29 @@ cold with cold and repeat with repeat, with identical proof parameters.
 ## Dispatch and limits
 
 The synchronous API and the async prover run the same protocol schedule.
-The async backend uses WebGPU for batches of circle interpolation and extension,
-BLAKE2s commitment trees and FRI trees. Interpolation and extension share a
-submission and readback per batch. For a dense tree the GPU returns one digest
-per eight leaves. The host builds the upper levels and reconstructs lower
-siblings on demand from immutable rows. Keep input arrays unchanged until
-proving finishes.
+The async backend keeps large extended columns on the device. It reuses them
+for BLAKE2s commitments, table AIR, sampling, grouped quotients and FRI.
+Scan results feed transforms directly. The AIR pass gathers previous rows
+on device. Folding continues down to 128 rows when inputs are resident.
+A commitment returns a digest per 64 leaves in resident mode, or per eight
+leaves in streaming mode. The host constructs the upper tree. After drawing
+queries it fetches aligned 128-row blocks to reconstruct missing siblings.
+Keep inputs immutable until the proof finishes.
 
-Use `createProver({ lowMemory: true })` to limit tree tiles to 4,096 leaves and
-process transforms one column at a time. This trades extra submissions for a
-smaller buffer pool. `stats.bufferBytes` counts allocated buffer capacity at the
-last dispatch. The pool grows monotonically until close. `stats.readBytes`
-counts cumulative bytes copied to the host. Neither measures total device or
-process memory.
-The new GPU jobs cover multiplicity-table running sums, paired table AIR,
-grouped quotients and packed FRI folds. The host still generates sparse
-fractions, handles general AIR, Poseidon hashing, grinding and verification.
-It also owns coefficients, the transcript and openings. Expect transfers
-between stages. There is no full-proof GPU residency.
+The CPU handles the public data, witness, sparse fractions, general AIR,
+Poseidon hashing, transcript, grinding, final small layers, openings and
+verification. Ineligible jobs download their required columns before CPU use.
+A device failure with live buffers aborts the proof. Discard that session.
+
+Use `createProver({ lowMemory: true })` to disable retention, cap tree tiles
+at 4,096 leaves and process transforms one column at a time. The default
+trades more live device memory for fewer transfers. `stats.bufferBytes` counts
+pool capacity. `peakResident` is the high-water mark of separately retained
+column bytes. Neither measures driver allocations, host RSS or total VRAM.
+`readBytes` counts bytes copied to the host. The nine `readByStage` counters
+cover trees, transforms, AIR, quotients, folds, scans, CPU fallback, openings
+and samples in order. `deviceCopies` counts device-side input and save copies.
+Use deltas for cumulative counters across proofs.
 
 The default threshold is 65,536 leaves or extended words. This is a heuristic.
 Adjust `threshold` after measuring the device. Known software adapters, unsupported
@@ -205,30 +210,27 @@ runs makes speed conclusions tentative. The memory counts were stable.
 
 ## Scope and compatibility
 
-Run `node bench/core-metrics.mjs c853400` and `node bench/core-metrics.mjs`.
+Run `node bench/core-metrics.mjs 61c5766` and `node bench/core-metrics.mjs`.
 Physical lines include comments and blanks. Decisions count conditional expressions,
 if statements, cases, loops, catch clauses and short circuits in the TypeScript
-syntax tree. They measure source complexity independently of test coverage.
+syntax tree. The baseline is the merge of #70 into #69.
 
-| Core scope | Lines before | Lines after | Decisions before | Decisions after | Explicit any before → after |
-|---|---:|---:|---:|---:|---:|
-| src | 22,352 | 10,760 | 1,999 | 1,200 | 184 → 0 |
-| test | 19,463 | 8,899 | 352 | 163 | 189 → 0 |
+| Core scope | Lines at merge | Lines now | Decisions at merge | Decisions now |
+|---|---:|---:|---:|---:|
+| src | 11,486 | 8,722 | 1,312 | 1,212 |
+| test | 9,020 | 6,617 | 168 | 140 |
 
-`node bench/size.mjs` includes the one-line package entry, standalone Cairo and
-AssemblyScript, giving 13,619 implementation lines, down from 25,209.
-The compact STARK graph includes 6,140 lines with SIMD. Adding browser Cairo
-brings that to 8,331. These counts exclude generated data, tools and tests.
+`node bench/size.mjs` counts 8,723 lines including the core entry point,
+2,663 standalone Cairo lines and 256 AssemblyScript lines. The total fell
+from 14,406 to 11,642. With SIMD the compact STARK graph is 6,644 lines.
+Adding browser Cairo and its separate lane worker brings this to 8,857.
+This excludes generated data, tools and tests. The 8,000-line target for
+the whole implementation remains open.
 
-The package entry keeps all 98 named exports, including types. Callers using
-private source paths may need to migrate. Use the package entry for proving,
-verification, circle domains and cosets. Use `enableProverKernels` for SIMD.
-The old internal PCS, FRI and prover wrappers, duplicate CPU twiddle generator
-and JavaScript SIMD emulator were retired with their exclusive tests. The
-example fixture adapter only provides lane layout. Row expressions and
-evaluation order now have concrete types. Custom subclasses relying on
-untyped hooks may need signature changes. MLE evaluation now requires a point
-of the correct dimension.
+This branch breaks compatibility. Replace framework and polynomial wrappers
+with typed `Air` evaluators and `Uint32Array` columns. The separate generic
+backends are gone. The field, Fibonacci and GKR interfaces remain. See the
+[migration example](README.md#migration-on-the-compact-prover-branch).
 
 ## Assurance
 
@@ -272,6 +274,18 @@ from the JSON token text. Replay the query state machine and independent
 BLAKE2s tree model with
 `SEED=731 RUNS=512 bun test --timeout 60000 packages/core/test/model.test.ts`.
 The default is 32 trials per model.
+
+Run `node bench/assurance/rebuild.mjs` to compare two builds of the four
+browser entries and both WASM modules, check the WASM imports and enforce
+the empty runtime dependency set in core. Then run
+`bun bench/assurance/mutations.mjs` to check 15 targeted scheduler changes.
+This is a bounded mutation suite for the worker lifecycle only.
+
+`lean assurance/Arithmetic.lean` checks the nearest-even integer model for
+M31 multiplication, limb reduction, encoding and the opening-block bound.
+It does not prove source-level refinement or the full protocol. The Quint
+model samples worker completion and failure orderings. Reproduce with
+`npx --yes @informalsystems/quint@0.35.1 run assurance/Pool.qnt --backend=typescript --invariant=safe --max-samples=1000 --max-steps=30 --seed=69`.
 
 ## Cairo memory
 

@@ -11,15 +11,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       
       - name: Lint
         run: bun run lint
@@ -33,7 +36,6 @@ jobs:
       - name: Check the browser build and lane model
         run: |
           node bench/assurance/rebuild.mjs
-          STWO_THREADS=1 bun run build:kernels
           bun bench/assurance/mutations.mjs
 
       - name: Prove Cairo bitwise and check the full Rust proof digest
