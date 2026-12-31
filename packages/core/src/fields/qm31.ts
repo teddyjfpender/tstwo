@@ -1,4 +1,5 @@
-import type { ComplexConjugate, ExtensionOf, Field, FieldExpOps } from './fields';
+import { power } from './fields';
+import type { ExtensionOf, Field } from './fields';
 import { CM31 } from './cm31';
 import { M31, P } from './m31';
 
@@ -25,38 +26,18 @@ export class FieldError extends Error {
  */
 export class QM31 implements Field<QM31>, ExtensionOf<CM31, QM31> {
   readonly EXTENSION_DEGREE = 4;
-
   // Static constants mirroring the Rust API. These help integrate with code
   // that expects `SecureField.ZERO` and `SecureField.ONE` without calling the
   // corresponding methods.
   static readonly ZERO: QM31 = new QM31(CM31.zero(), CM31.zero());
   static readonly ONE: QM31 = new QM31(CM31.one(), CM31.zero());
-
-  /**
-   * Private constructor to force all construction through static factory methods.
-   * This ensures proper validation and type safety.
-   */
   private constructor(public readonly c0: CM31, public readonly c1: CM31) {}
-
-  clone(): QM31 {
-    return new QM31(this.c0.clone(), this.c1.clone());
-  }
-
-  /**
-   * Validates a component value for use in QM31 construction.
-   * @throws FieldError if value is not a valid component
-   */
+  clone(): QM31 { return new QM31(this.c0.clone(), this.c1.clone()); }
   private static validateComponent(value: number, componentName: string): void {
     if (!Number.isInteger(value) || value < 0 || value >= P) {
       throw new FieldError(`QM31.from_u32_unchecked: ${componentName} must be an integer in [0, P)`);
     }
   }
-
-  /**
-   * Constructs a QM31 element from raw u32 components with validation.
-   * Values must be integers in the range [0, P) where P = 2^31 - 1.
-   * @throws FieldError if values are not integers or outside valid range
-   */
   static from_u32_unchecked(a: number, b: number, c: number, d: number): QM31 {
     QM31.validateComponent(a, 'first component');
     QM31.validateComponent(b, 'second component');
@@ -64,59 +45,20 @@ export class QM31 implements Field<QM31>, ExtensionOf<CM31, QM31> {
     QM31.validateComponent(d, 'fourth component');
     return new QM31(CM31.from_u32_unchecked(a, b), CM31.from_u32_unchecked(c, d));
   }
-
   static from_m31(a: M31, b: M31, c: M31, d: M31): QM31 {
     return new QM31(CM31.from_m31(a, b), CM31.from_m31(c, d));
   }
-
   static from_m31_array(array: [M31, M31, M31, M31]): QM31 {
     return QM31.from_m31(array[0], array[1], array[2], array[3]);
   }
-
-  /**
-   * Creates a QM31 element from an array of four M31 elements.
-   * Alias for from_m31_array to match camelCase naming convention.
-   */
-  static fromM31Array(array: [M31, M31, M31, M31]): QM31 {
-    return QM31.from_m31_array(array);
-  }
-
-  /**
-   * Constructs a QM31 element from raw u32 components without validation.
-   * Alias for from_u32_unchecked to match camelCase naming convention.
-   */
-  static fromUnchecked(a: number, b: number, c: number, d: number): QM31 {
-    return QM31.from_u32_unchecked(a, b, c, d);
-  }
-
-  /** Converts this QM31 element to an array of four M31 elements. */
+  static fromM31Array(array: [M31, M31, M31, M31]): QM31 { return QM31.from_m31_array(array); }
+  static fromUnchecked(a: number, b: number, c: number, d: number): QM31 { return QM31.from_u32_unchecked(a, b, c, d); }
   to_m31_array(): [M31, M31, M31, M31] {
     return [this.c0.real, this.c0.imag, this.c1.real, this.c1.imag];
   }
-
-  /**
-   * Converts this QM31 element to an array of four M31 elements.
-   * Alias for to_m31_array to match camelCase naming convention.
-   */
   toM31Array(): [M31, M31, M31, M31] {
     return this.to_m31_array();
   }
-
-  /**
-   * Returns the combined value, given the values of its composing base field polynomials at that point.
-   * Mirrors the Rust `from_partial_evals` method exactly.
-   *
-   * References Rust implementation:
-   * ```rust
-   * let mut res = evals[0];
-   * res += evals[1] * Self::from_u32_unchecked(0, 1, 0, 0);
-   * res += evals[2] * Self::from_u32_unchecked(0, 0, 1, 0);
-   * res += evals[3] * Self::from_u32_unchecked(0, 0, 0, 1);
-   * ```
-   *
-   * @param evals Array of exactly 4 QM31 elements representing partial evaluations
-   * @returns Combined QM31 element
-   */
   static from_partial_evals(evals: [QM31, QM31, QM31, QM31]): QM31 {
     let res = evals[0];
     res = res.add(evals[1].mul(QM31.from_u32_unchecked(0, 1, 0, 0)));
@@ -124,95 +66,16 @@ export class QM31 implements Field<QM31>, ExtensionOf<CM31, QM31> {
     res = res.add(evals[3].mul(QM31.from_u32_unchecked(0, 0, 0, 1)));
     return res;
   }
-
-  /**
-   * Adds two field elements componentwise.
-   * (a + bu) + (c + du) = (a + c) + (b + d)u
-   */
   add(rhs: QM31): QM31 {
-    const c0Sum = this.c0.add(rhs.c0);
-    const c1Sum = this.c1.add(rhs.c1);
-
-    // Performance optimization: reuse static constants for common results
-    if (c0Sum.isZero() && c1Sum.isZero()) {
-      return QM31.ZERO;
-    }
-
-    return new QM31(c0Sum, c1Sum);
+    return new QM31(this.c0.add(rhs.c0), this.c1.add(rhs.c1));
   }
-
-  /**
-   * Adds an M31 element to the real part (treated as a + 0i + 0u).
-   * (a + bu) + c = (a + c) + bu
-   */
-  addM31(rhs: M31): QM31 {
-    return new QM31(this.c0.addM31(rhs), this.c1);
-  }
-
-  /**
-   * Returns twice this field element.
-   * Equivalent to adding the element to itself: 2 * (a + bu) = (2a) + (2b)u
-   */
-  double(): QM31 {
-    return this.add(this);
-  }
-
-  /**
-   * Subtracts rhs from this element componentwise.
-   * (a + bu) - (c + du) = (a - c) + (b - d)u
-   */
+  addM31(rhs: M31): QM31 { return new QM31(this.c0.addM31(rhs), this.c1); }
+  double(): QM31 { return new QM31(this.c0.double(), this.c1.double()); }
   sub(rhs: QM31): QM31 {
-    const c0Diff = this.c0.sub(rhs.c0);
-    const c1Diff = this.c1.sub(rhs.c1);
-
-    // Performance optimization: reuse static constants for common results
-    if (c0Diff.isZero() && c1Diff.isZero()) {
-      return QM31.ZERO;
-    }
-
-    return new QM31(c0Diff, c1Diff);
+    return new QM31(this.c0.sub(rhs.c0), this.c1.sub(rhs.c1));
   }
-
-  /**
-   * Subtracts an M31 element from the real part (treated as a + 0i + 0u).
-   * (a + bu) - c = (a - c) + bu
-   */
-  subM31(rhs: M31): QM31 {
-    return new QM31(this.c0.subM31(rhs), this.c1);
-  }
-
-  /**
-   * Returns the additive inverse of this element.
-   * -(a + bu) = (-a) + (-b)u
-   */
-  neg(): QM31 {
-    const c0Neg = this.c0.neg();
-    const c1Neg = this.c1.neg();
-
-    // Performance optimization: reuse static constants for common results
-    if (c0Neg.isZero() && c1Neg.isZero()) {
-      return QM31.ZERO;
-    }
-
-    return new QM31(c0Neg, c1Neg);
-  }
-
-  /**
-   * Multiplies two field elements using the irreducible polynomial x^2 - (2 + i).
-   * (a + bu) * (c + du) = (ac + rbd) + (ad + bc)u
-   * where r = 2 + i is the constant R.
-   *
-   * References exact Rust implementation:
-   * ```rust
-   * Self(
-   *     self.0 * rhs.0 + R * self.1 * rhs.1,
-   *     self.0 * rhs.1 + self.1 * rhs.0,
-   * )
-   * ```
-   *
-   * @param rhs Right-hand side element (QM31 or M31)
-   * @returns Product of this and rhs
-   */
+  subM31(rhs: M31): QM31 { return new QM31(this.c0.subM31(rhs), this.c1); }
+  neg(): QM31 { return new QM31(this.c0.neg(), this.c1.neg()); }
   mul(rhs: QM31): QM31;
   mul(rhs: M31): QM31;
   mul(rhs: QM31 | M31): QM31 {
@@ -220,182 +83,50 @@ export class QM31 implements Field<QM31>, ExtensionOf<CM31, QM31> {
     if (rhs instanceof M31) {
       return this.mulM31(rhs);
     }
-
     // Handle QM31 multiplication
     // Special case optimizations for common values
-    if (this.isZero() || rhs.isZero()) {
-      return QM31.ZERO;
-    }
-    if (this.equals(QM31.ONE)) {
-      return rhs;
-    }
-    if (rhs.equals(QM31.ONE)) {
-      return this;
-    }
-
     // (a + bu) * (c + du) = (ac + rbd) + (ad + bc)u
     // Exact port of Rust: self.0 * rhs.0 + R * self.1 * rhs.1, self.0 * rhs.1 + self.1 * rhs.0
     const ac_plus_rbd = this.c0.mul(rhs.c0).add(R.mul(this.c1).mul(rhs.c1));
     const ad_plus_bc = this.c0.mul(rhs.c1).add(this.c1.mul(rhs.c0));
     return new QM31(ac_plus_rbd, ad_plus_bc);
   }
-
-  /**
-   * Multiplies by an M31 element (treated as c + 0i + 0u).
-   * (a + bu) * c = (ac) + (bc)u
-   */
   mulM31(rhs: M31): QM31 {
     // Special case optimizations
-    if (this.isZero() || rhs.isZero()) {
-      return QM31.ZERO;
-    }
-    if (rhs.equals(M31.ONE)) {
-      return this;
-    }
-
     return new QM31(this.c0.mulM31(rhs), this.c1.mulM31(rhs));
   }
-
-  /** Multiplies this QM31 element by a CM31 element. */
-  mul_cm31(rhs: CM31): QM31 {
-    return new QM31(this.c0.mul(rhs), this.c1.mul(rhs));
-  }
-
-  /**
-   * Multiplies this QM31 element by a CM31 element.
-   * Alias for mul_cm31 to match camelCase naming convention.
-   */
-  mulCM31(rhs: CM31): QM31 {
-    return this.mul_cm31(rhs);
-  }
-
-  /** Divides by another field element */
-  div(rhs: QM31): QM31 {
-    return this.mul(rhs.inverse());
-  }
-
-  /** Divides by an M31 element (treated as c + 0i + 0u) */
-  divM31(rhs: M31): QM31 {
-    return this.mulM31(rhs.inverse());
-  }
-
-  /** Squares this field element using optimized multiplication. */
-  square(): QM31 {
-    return this.mul(this);
-  }
-
-  /**
-   * Exponentiates this field element to the given power.
-   * Matches the Rust FieldExpOps::pow implementation using binary exponentiation.
-   */
-  pow(exponent: number): QM31 {
-    if (!Number.isInteger(exponent) || exponent < 0) {
-      throw new FieldError("Exponent must be a non-negative integer");
-    }
-
-    let result = QM31.ONE;
-    let base = this.clone();
-    let exp = BigInt(exponent);
-
-    while (exp > 0n) {
-      if (exp & 1n) {
-        result = result.mul(base);
-      }
-      base = base.square();
-      exp >>= 1n;
-    }
-
-    return result;
-  }
-
-  /**
-   * Computes the multiplicative inverse of this element.
-   * Uses the formula: (a + bu)^-1 = (a - bu) / (a^2 - (2+i)b^2)
-   *
-   * References exact Rust FieldExpOps::inverse implementation:
-   * ```rust
-   * let b2 = self.1.square();
-   * let ib2 = CM31(-b2.1, b2.0);
-   * let denom = self.0.square() - (b2 + b2 + ib2);
-   * let denom_inverse = denom.inverse();
-   * Self(self.0 * denom_inverse, -self.1 * denom_inverse)
-   * ```
-   *
-   * @returns Multiplicative inverse of this element
-   * @throws FieldError if attempting to invert zero
-   */
+  mul_cm31(rhs: CM31): QM31 { return new QM31(this.c0.mul(rhs), this.c1.mul(rhs)); }
+  mulCM31(rhs: CM31): QM31 { return this.mul_cm31(rhs); }
+  div(rhs: QM31): QM31 { return this.mul(rhs.inverse()); }
+  divM31(rhs: M31): QM31 { return this.mulM31(rhs.inverse()); }
+  square(): QM31 { return this.mul(this); }
+  pow(exponent: number): QM31 { return power<QM31>(this, exponent, QM31.ONE, FieldError); }
   inverse(): QM31 {
     if (this.isZero()) {
       throw new FieldError("0 has no inverse");
     }
-
     // Special case optimization: inverse of one is one
-    if (this.equals(QM31.ONE)) {
-      return QM31.ONE;
-    }
-
     // (a + bu)^-1 = (a - bu) / (a^2 - (2+i)b^2)
     // Exact port of Rust implementation
-    const b2 = this.c1.square();
-    const ib2 = CM31.from_u32_unchecked(b2.imag.neg().value, b2.real.value); // CM31(-b2.1, b2.0)
-    const denom = this.c0.square().sub(b2.add(b2).add(ib2));
+    const denom = this.c0.square().sub(R.mul(this.c1.square()));
     const denomInverse = denom.inverse();
     return new QM31(this.c0.mul(denomInverse), this.c1.neg().mul(denomInverse));
   }
-
-  complexConjugate(): QM31 {
-    return new QM31(this.c0, this.c1.neg());
-  }
-
+  complexConjugate(): QM31 { return new QM31(this.c0, this.c1.neg()); }
   equals(other: QM31): boolean {
     return this.c0.equals(other.c0) && this.c1.equals(other.c1);
   }
-
-  /** Returns 1 as a field element (reuses static constant) */
-  static one(): QM31 {
-    return QM31.ONE;
-  }
-
-  /** Returns 0 as a field element (reuses static constant) */
-  static zero(): QM31 {
-    return QM31.ZERO;
-  }
-
-  /** Checks if this element is zero */
-  isZero(): boolean {
-    return this.c0.isZero() && this.c1.isZero();
-  }
-
-  /** Alias for isZero() using snake_case naming to mirror the Rust API. */
-  is_zero(): boolean {
-    return this.isZero();
-  }
-
-  /**
-   * Converts from an M31 element to this field (a + 0u).
-   * This embeds the base field M31 into the extension field QM31.
-   */
-  static from(x: M31): QM31 {
-    return new QM31(CM31.from(x), CM31.zero());
-  }
-
-  /**
-   * Attempts to convert a QM31 to an M31 element.
-   * Only succeeds if c1 is zero and c0 can be converted to M31.
-   * This mirrors the Rust TryInto<M31> implementation and provides safe
-   * conversion from the extension field back to the base field.
-   */
+  static one(): QM31 { return QM31.ONE; }
+  static zero(): QM31 { return QM31.ZERO; }
+  isZero(): boolean { return this.c0.isZero() && this.c1.isZero(); }
+  is_zero(): boolean { return this.isZero(); }
+  static from(x: M31): QM31 { return new QM31(CM31.from(x), CM31.zero()); }
   tryIntoM31(): M31 | null {
     if (!this.c1.isZero()) {
       return null;
     }
     return this.c0.tryIntoM31();
   }
-
-  /**
-   * Serializes a list of QM31 elements to bytes.
-   * Exact port of the Rust IntoSlice implementation.
-   */
   static into_slice(elements: QM31[]): Uint8Array {
     const result = new Uint8Array(elements.length * 16);
     for (let i = 0; i < elements.length; i++) {
@@ -408,11 +139,7 @@ export class QM31 implements Field<QM31>, ExtensionOf<CM31, QM31> {
     }
     return result;
   }
-
-  /** String representation matching the Rust Display implementation */
-  toString(): string {
-    return `(${this.c0}) + (${this.c1})u`;
-  }
+  toString(): string { return `(${this.c0}) + (${this.c1})u`; }
 }
 
 // Type alias to match Rust naming convention

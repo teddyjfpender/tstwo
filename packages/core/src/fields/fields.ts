@@ -9,6 +9,15 @@ export interface FieldExpOps<T> {
   clone(): T;
 }
 
+export function power<T extends FieldExpOps<T>>(base: T, exp: number, result: T, Failure: new (message:string) => Error = Error): T {
+  if (!Number.isInteger(exp) || exp < 0) throw new Failure("Exponent must be a non-negative integer");
+  for (let bits = BigInt(exp); bits; bits >>= 1n) {
+    if (bits & 1n) result = result.mul(base);
+    base = base.square();
+  }
+  return result;
+}
+
 /** Interface for field operations */
 export interface Field<T> extends FieldExpOps<T> {
   add(other: T): T;
