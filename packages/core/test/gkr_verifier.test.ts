@@ -1,7 +1,7 @@
 import { EqEvals, GkrMultivariatePolyOracle, Layer, proveBatch, correctSumAsPolyInFirstVariable } from '../src/lookups/gkr_prover';
 import { Fraction, UnivariatePoly, eq, lift } from '../src/lookups/utils';
 import { describe, test, expect } from 'vitest';
-import { partiallyVerifyBatch, Gate, GkrBatchProof, GkrArtifact, GkrMask, GkrError, GkrErrorType } from '../src/lookups/gkr_verifier';
+import { partiallyVerifyBatch, Gate, GkrBatchProof, GkrMask, GkrError, GkrErrorType } from '../src/lookups/gkr_verifier';
 import { QM31 as SecureField } from '../src/fields/qm31';
 import { M31 as BaseField } from '../src/fields/m31';
 import { SumcheckProof, partiallyVerify, proveBatch as sumcheck } from '../src/lookups/sumcheck';
@@ -17,6 +17,11 @@ describe('GKR Verifier', () => {
       inputs.push({ type: 'GrandProduct', data: new Mle(data) });
       return [data.reduce((a, b) => a.mul(b))];
     });
+    const [proof, artifact] = proveBatch(Blake2sChannel.create(), inputs);
+    expect(proof.outputClaimsByInstance).toEqual(outputs);
+    expect(artifact.nVariablesByInstance).toEqual([3, 2, 4]);
+    expect(artifact.oodPoint).toHaveLength(4);
+    expect(partiallyVerifyBatch(inputs.map(() => Gate.GrandProduct), proof, Blake2sChannel.create())).toEqual(artifact);
     const bytes = proveGkr(inputs);
     expect(verifyGkr(inputs, bytes, outputs)).toBe(true);
     expect(() => verifyGkrOrThrow(inputs, bytes, outputs.slice().reverse())).toThrow('output mismatch');
@@ -80,8 +85,10 @@ describe('GKR Verifier', () => {
       expect(o.tryIntoMask().columns()).toEqual([[o.inputLayer.type === 'LogUpSingles' ? one : zero, one], [one, one]]);
     }
     const short = new Mle([one]);
-    expect(() => oracle({ type: "LogUpMultiplicities", numerators: new Mle([BaseField.one()]), denominators }).tryIntoMask()).toThrow("multiplicities");
-    expect(() => Reflect.apply(Layer.nextLayer, Layer, [{ type: "LogUpGeneric", numerators: { at: () => 1 }, denominators }])).toThrow("Unsupported field");
+    const malformed = oracle({ type: 'LogUpMultiplicities', numerators: new Mle([BaseField.one()]), denominators });
+    expect(() => malformed.tryIntoMask()).toThrow('multiplicities');
+    const foreign = { type: 'LogUpGeneric', numerators: { at: () => 1 }, denominators };
+    expect(() => Reflect.apply(Layer.nextLayer, Layer, [foreign])).toThrow('Unsupported field');
     expect(() => oracle({ type: 'LogUpGeneric', numerators: short, denominators }).tryIntoMask()).toThrow('evaluations');
     expect(() => oracle({ type: 'GrandProduct', data: new Mle([one, one, one, one]) }).fixFirstVariable(one)).toThrow('y vector');
     expect(() => proveBatch(Blake2sChannel.create(), [{type:'GrandProduct', data:short}])).toThrow('at least two');
@@ -126,36 +133,4 @@ describe('GKR Verifier', () => {
       partiallyVerifyBatch([Gate.GrandProduct], malformedProof, Blake2sChannel.create());
     }).toThrow(GkrError);
   });
-
-  test('GkrBatchProof construction', () => {
-    const sumcheckProofs: SumcheckProof[] = [];
-    const layerMasksByInstance: GkrMask[][] = [[]];
-    const outputClaimsByInstance: SecureField[][] = [[]];
-    
-    const proof = new GkrBatchProof(
-      sumcheckProofs,
-      layerMasksByInstance,
-      outputClaimsByInstance
-    );
-    
-    expect(proof.sumcheckProofs).toBe(sumcheckProofs);
-    expect(proof.layerMasksByInstance).toBe(layerMasksByInstance);
-    expect(proof.outputClaimsByInstance).toBe(outputClaimsByInstance);
-  });
-
-  test('GkrArtifact construction', () => {
-    const oodPoint = [SecureField.from(BaseField.from(1)), SecureField.from(BaseField.from(2))];
-    const claimsToVerifyByInstance = [[SecureField.from(BaseField.from(3))], [SecureField.from(BaseField.from(4))]];
-    const nVariablesByInstance = [5, 7];
-    
-    const artifact = new GkrArtifact(
-      oodPoint,
-      claimsToVerifyByInstance,
-      nVariablesByInstance
-    );
-    
-    expect(artifact.oodPoint).toBe(oodPoint);
-    expect(artifact.claimsToVerifyByInstance).toBe(claimsToVerifyByInstance);
-    expect(artifact.nVariablesByInstance).toBe(nVariablesByInstance);
-  });
-}); 
+});

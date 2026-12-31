@@ -156,13 +156,13 @@ syntax tree. They measure source complexity independently of test coverage.
 
 | Core scope | Lines before | Lines after | Decisions before | Decisions after | Explicit any before → after |
 |---|---:|---:|---:|---:|---:|
-| src | 22,352 | 10,944 | 1,999 | 1,221 | 184 → 0 |
-| test | 19,463 | 8,600 | 352 | 144 | 189 → 0 |
+| src | 22,352 | 10,742 | 1,999 | 1,193 | 184 → 0 |
+| test | 19,463 | 8,894 | 352 | 163 | 189 → 0 |
 
 `node bench/size.mjs` includes the one-line package entry, standalone Cairo and
-AssemblyScript, giving 13,801 implementation lines, down from 25,209.
-The compact STARK graph includes 6,181 lines with SIMD. Adding browser Cairo
-brings that to 8,372. These counts exclude generated data, tools and tests.
+AssemblyScript, giving 13,596 implementation lines, down from 25,209.
+The compact STARK graph includes 6,122 lines with SIMD. Adding browser Cairo
+brings that to 8,313. These counts exclude generated data, tools and tests.
 
 The package entry keeps all 98 named exports, including types. Callers using
 private source paths may need to migrate. Use the package entry for proving,

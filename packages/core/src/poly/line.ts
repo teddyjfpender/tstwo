@@ -328,4 +328,3 @@ function lineIfft(values: QM31[], domain: LineDomain): void {
     currentDomain = currentDomain.double();
   }
 }
-
