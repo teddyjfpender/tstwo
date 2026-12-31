@@ -2,7 +2,8 @@ import { M31 as BaseField } from '../../../fields/m31';
 import { QM31 as SecureField } from '../../../fields/qm31';
 import { Mle } from '../../../lookups/mle';
 import type { GkrOps, Layer, EqEvals, GkrMultivariatePolyOracle } from '../../../lookups/gkr_prover';
-import { UnivariatePoly, eq, Fraction, Reciprocal } from '../../../lookups/utils';
+import type { UnivariatePoly} from '../../../lookups/utils';
+import { eq, Fraction, Reciprocal } from '../../../lookups/utils';
 import { correctSumAsPolyInFirstVariable } from '../../../lookups/gkr_prover';
 import type { Field } from '../../../fields/fields';
 
@@ -10,14 +11,12 @@ import type { Field } from '../../../fields/fields';
  * MLE expression enum for handling constant or MLE numerators in LogUp layers.
  * This is a discriminated union type equivalent to the Rust MleExpr enum.
  */
-type MleExpr = 
+type MleExpr =
   | { type: 'Constant'; value: BaseField }
   | { type: 'MleSecure'; value: Mle<SecureField> }
   | { type: 'MleBase'; value: Mle<BaseField> };
 
-/**
- * Index accessor for MleExpr to get values at specific indices.
- */
+/** Index accessor for MleExpr to get values at specific indices. */
 function indexMleExpr(expr: MleExpr, index: number): BaseField | SecureField {
   switch (expr.type) {
     case 'Constant':
@@ -31,14 +30,12 @@ function indexMleExpr(expr: MleExpr, index: number): BaseField | SecureField {
 
 /**
  * CPU backend implementation of GKR operations.
- * 
  * This class provides CPU-specific implementations for GKR protocol operations,
  * essential for lookup arguments and other advanced STARK components.
  */
 export class CpuGkrOps implements GkrOps {
   /**
    * Returns evaluations `eq(x, y) * v` for all `x` in `{0, 1}^n`.
-   * 
    * Evaluations are returned in bit-reversed order.
    */
   genEqEvals(y: SecureField[], v: SecureField): Mle<SecureField> {
@@ -58,9 +55,7 @@ export class CpuGkrOps implements GkrOps {
     return new Mle(evals);
   }
 
-  /**
-   * Generates the next GKR layer from the current one.
-   */
+  /** Generates the next GKR layer from the current one. */
   nextLayer(layer: Layer): Layer | null {
     // Check if this is an output layer (0 variables)
     const nVariables = (() => {
@@ -74,7 +69,7 @@ export class CpuGkrOps implements GkrOps {
           return layer.denominators.nVariables();
       }
     })();
-    
+
     if (nVariables === 0) {
       return null;
     }
@@ -93,7 +88,6 @@ export class CpuGkrOps implements GkrOps {
 
   /**
    * Returns univariate polynomial `f(t) = sum_x h(t, x)` for all `x` in the boolean hypercube.
-   * 
    * `claim` equals `f(0) + f(1)`.
    */
   sumAsPolyInFirstVariable(
@@ -104,7 +98,7 @@ export class CpuGkrOps implements GkrOps {
     if (nVariables === 0) {
       throw new Error('Number of variables must not be zero');
     }
-    
+
     const nTerms = 1 << (nVariables - 1);
     const eqEvals = h.eqEvals;
     // Vector used to generate evaluations of `eq(x, y)` for `x` in the boolean hypercube.
@@ -126,14 +120,13 @@ export class CpuGkrOps implements GkrOps {
 
     evalAt0 = evalAt0.mul(h.eqFixedVarCorrection);
     evalAt2 = evalAt2.mul(h.eqFixedVarCorrection);
-    
+
     return correctSumAsPolyInFirstVariable(evalAt0, evalAt2, claim, y, nVariables);
   }
 }
 
 /**
  * Evaluates `sum_x eq(({0}^|r|, 0, x), y) * inp(r, t, x, 0) * inp(r, t, x, 1)` at `t=0` and `t=2`.
- * 
  * Output of the form: `(eval_at_0, eval_at_2)`.
  */
 function evalGrandProductSum(
@@ -150,7 +143,7 @@ function evalGrandProductSum(
     const inpAtR0i1 = inputLayer.at(i * 2 + 1);
     const inpAtR1i0 = inputLayer.at((nTerms + i) * 2);
     const inpAtR1i1 = inputLayer.at((nTerms + i) * 2 + 1);
-    
+
     // Note `inp(r, t, x) = eq(t, 0) * inp(r, 0, x) + eq(t, 1) * inp(r, 1, x)`
     //   => `inp(r, 2, x) = 2 * inp(r, 1, x) - inp(r, 0, x)`
     // TODO(andrew): Consider evaluation at `1/2` to save an addition operation since
@@ -175,7 +168,6 @@ function evalGrandProductSum(
  * Evaluates `sum_x eq(({0}^|r|, 0, x), y) * (inp_numer(r, t, x, 0) * inp_denom(r, t, x, 1) +
  * inp_numer(r, t, x, 1) * inp_denom(r, t, x, 0) + lambda * inp_denom(r, t, x, 0) * inp_denom(r, t,
  * x, 1))` at `t=0` and `t=2`.
- * 
  * Output of the form: `(eval_at_0, eval_at_2)`.
  */
 function evalLogupSum<F extends Field<F>>(
@@ -198,7 +190,7 @@ function evalLogupSum<F extends Field<F>>(
     const inpDenomAtR1i0 = inputDenominators.at((nTerms + i) * 2);
     const inpNumerAtR1i1 = inputNumerators.at((nTerms + i) * 2 + 1);
     const inpDenomAtR1i1 = inputDenominators.at((nTerms + i) * 2 + 1);
-    
+
     // Note `inp_denom(r, t, x) = eq(t, 0) * inp_denom(r, 0, x) + eq(t, 1) * inp_denom(r, 1, x)`
     //   => `inp_denom(r, 2, x) = 2 * inp_denom(r, 1, x) - inp_denom(r, 0, x)`
     const inpNumerAtR2i0 = convertToSecureField(inpNumerAtR1i0).double().sub(convertToSecureField(inpNumerAtR0i0));
@@ -226,7 +218,6 @@ function evalLogupSum<F extends Field<F>>(
 /**
  * Evaluates `sum_x eq(({0}^|r|, 0, x), y) * (inp_denom(r, t, x, 1) + inp_denom(r, t, x, 0) +
  * lambda * inp_denom(r, t, x, 0) * inp_denom(r, t, x, 1))` at `t=0` and `t=2`.
- * 
  * Output of the form: `(eval_at_0, eval_at_2)`.
  */
 function evalLogupSinglesSum(
@@ -244,7 +235,7 @@ function evalLogupSinglesSum(
     const inpDenomAtR0i1 = inputDenominators.at(i * 2 + 1);
     const inpDenomAtR1i0 = inputDenominators.at((nTerms + i) * 2);
     const inpDenomAtR1i1 = inputDenominators.at((nTerms + i) * 2 + 1);
-    
+
     // Note `inp_denom(r, t, x) = eq(t, 0) * inp_denom(r, 0, x) + eq(t, 1) * inp_denom(r, 1, x)`
     //   => `inp_denom(r, 2, x) = 2 * inp_denom(r, 1, x) - inp_denom(r, 0, x)`
     const inpDenomAtR2i0 = inpDenomAtR1i0.double().sub(inpDenomAtR0i0);
@@ -265,12 +256,10 @@ function evalLogupSinglesSum(
   return [evalAt0, evalAt2];
 }
 
-/**
- * Generates the next grand product layer.
- */
+/** Generates the next grand product layer. */
 function nextGrandProductLayer(layer: Mle<SecureField>): Layer {
   const nextLayerLen = Math.floor(layer.len() / 2);
-  const data: SecureField[] = new Array(nextLayerLen);
+  const data: SecureField[] = new Array<SecureField>(nextLayerLen);
 
   for (let i = 0; i < nextLayerLen; i++) {
     const a = layer.at(i * 2);
@@ -281,16 +270,14 @@ function nextGrandProductLayer(layer: Mle<SecureField>): Layer {
   return { type: 'GrandProduct', data: new Mle(data) };
 }
 
-/**
- * Generates the next logup layer.
- */
+/** Generates the next logup layer. */
 function nextLogupLayer(
   numerators: MleExpr,
   denominators: Mle<SecureField>
 ): Layer {
   const nextLayerLen = Math.floor(denominators.len() / 2);
-  const nextNumerators: SecureField[] = new Array(nextLayerLen);
-  const nextDenominators: SecureField[] = new Array(nextLayerLen);
+  const nextNumerators: SecureField[] = new Array<SecureField>(nextLayerLen);
+  const nextDenominators: SecureField[] = new Array<SecureField>(nextLayerLen);
 
   for (let i = 0; i < nextLayerLen; i++) {
     const numerEven = convertToSecureField(indexMleExpr(numerators, i * 2));

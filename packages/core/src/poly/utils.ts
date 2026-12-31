@@ -28,7 +28,6 @@ import type { CircleDomain } from "./circle";
 /**
  * Folds values recursively in `O(n)` by a hierarchical application of folding
  * factors.
- *
  * Panics in Rust when the number of values is not a power of two or if an
  * incorrect number of folding factors is provided. In TypeScript we throw an
  * `Error` in these cases.
@@ -58,9 +57,7 @@ export function fold<F extends Field<F>, E extends ExtensionOf<F, E>>(
   return lhsVal.add(rhsVal.mul(foldingFactor));
 }
 
-/**
- * Repeats each value sequentially `duplicity` many times.
- */
+/** Repeats each value sequentially `duplicity` many times. */
 export function repeatValue<T>(values: readonly T[], duplicity: number): T[] {
   const res: T[] = [];
   for (const v of values) {

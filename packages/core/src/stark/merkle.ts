@@ -31,7 +31,7 @@ export class Tree {
   readonly levels: Uint8Array[] = [];
   static fromLevels(levels: Uint8Array[]): Tree {
     check(levels.length > 0 && levels.every((v, i) => v.length === 32 * 2 ** i), 'invalid tree levels');
-    return Object.assign(Object.create(Tree.prototype), {
+    return Object.assign(Object.create(Tree.prototype) as Tree, {
       log: levels.length - 1,
       root: levels[0]!,
       levels,

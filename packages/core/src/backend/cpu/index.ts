@@ -1,11 +1,8 @@
-/*
-This is the Rust code from backend/cpu/mod.rs that needs to be ported to Typescript in this backend/cpu/index.ts file:
-*/
 import { bitReverseIndex } from "../../utils";
 import type { Backend, Column } from "../index";
 import type { BaseField } from "../../fields/m31";
 import type { SecureField } from "../../fields/qm31";
-import { Coset } from "../../circle";
+import type { Coset } from "../../circle";
 import { M31 } from "../../fields/m31";
 import { batchInverseInPlace } from "../../fields/fields";
 import { TwiddleTree } from "../../poly/twiddles";
@@ -18,7 +15,7 @@ import { CirclePoly, CircleEvaluation } from "../../poly/circle";
 export class CpuBackend implements Backend {
   /** Backend identifier for debugging */
   readonly name = "CpuBackend";
-  
+
   /**
    * Bit reverse a column in place.
    * This is required for FRI operations and ColumnOps interface.
@@ -37,16 +34,10 @@ export class CpuBackend implements Backend {
     }
   }
 
-  /**
-   * Create a BaseField column from data array
-   */
   createBaseFieldColumn(data: BaseField[]): Column<BaseField> {
     return new CpuColumn(data);
   }
 
-  /**
-   * Create a SecureField column from data array
-   */
   createSecureFieldColumn(data: SecureField[]): Column<SecureField> {
     return new CpuColumn(data);
   }
@@ -94,13 +85,11 @@ export class CpuColumn<T> implements Column<T> {
     return new CpuColumn(Array.from({ length: len }, defaultFactory));
   }
 
-  /** Creates an uninitialized column. Mirrors `Vec::uninitialized`. */
   static uninitialized<T>(len: number, defaultFactory: () => T): CpuColumn<T> {
     // In TypeScript, we can't have truly uninitialized memory, so we fill with defaults
     return new CpuColumn(Array.from({ length: len }, defaultFactory));
   }
 
-  /** Creates a column from an existing array. */
   static fromArray<T>(data: T[]): CpuColumn<T> {
     return new CpuColumn(data);
   }
@@ -160,10 +149,6 @@ export class CpuColumn<T> implements Column<T> {
 export type CpuColumnOps<T> = CpuColumn<T>;
 
 // Type aliases that correspond to Rust type definitions
-// TODO(Sonnet4): Fix type constraints when Circle types are properly ported
-// export type CpuCirclePoly = CirclePoly<CpuBackend>;
-// export type CpuCircleEvaluation<F, EvalOrder = unknown> = CircleEvaluation<CpuBackend, F, EvalOrder>;
-// TODO(Sonnet4): when lookups/mle.ts is ported, replace with: export type CpuMle<F> = Mle<CpuBackend, F>;
 export type CpuMle<F> = unknown;
 
 /**
@@ -173,12 +158,12 @@ export type CpuMle<F> = unknown;
 export function slowPrecomputeTwiddles(coset: Coset): M31[] {
   let c = coset;
   const twiddles: M31[] = [];
-  
+
   for (let i = 0; i < coset.log_size; i++) {
     const i0 = twiddles.length;
     const points = Array.from(c.iter()).slice(0, c.size() / 2).map((p) => p.x);
     twiddles.push(...points);
-    
+
     // Bit reverse the slice we just added
     const slice = twiddles.slice(i0);
     bitReverse(slice);
@@ -188,23 +173,20 @@ export function slowPrecomputeTwiddles(coset: Coset): M31[] {
         twiddles[i0 + j] = sliceValue;
       }
     }
-    
+
     c = c.double();
   }
-  
+
   // Pad with an arbitrary value to make the length a power of 2
   twiddles.push(M31.one());
   return twiddles;
 }
 
-/**
- * Precomputes twiddle and inverse twiddle tables for the provided coset.
- * Mirrors the Rust `precompute_twiddles` function with optimized batch inversion.
- */
+/** Precomputes twiddle and inverse twiddle tables for the provided coset. */
 export function precomputeTwiddles(coset: Coset): TwiddleTree<CpuBackend, M31[]> {
   const CHUNK_LOG_SIZE = 12;
   const CHUNK_SIZE = 1 << CHUNK_LOG_SIZE;
-  
+
   const rootCoset = coset;
   const twiddles = slowPrecomputeTwiddles(coset);
 
@@ -216,20 +198,20 @@ export function precomputeTwiddles(coset: Coset): TwiddleTree<CpuBackend, M31[]>
   }
 
   // Use chunked batch inversion for better performance on large datasets
-  const itwiddles: M31[] = new Array(twiddles.length);
-  
+  const itwiddles = new Array<M31>(twiddles.length);
+
   for (let i = 0; i < twiddles.length; i += CHUNK_SIZE) {
     const end = Math.min(i + CHUNK_SIZE, twiddles.length);
     const src = twiddles.slice(i, end);
-    const dst: M31[] = new Array(src.length);
-    
+    const dst = new Array<M31>(src.length);
+
     // Initialize dst array with zeros
     for (let k = 0; k < dst.length; k++) {
       dst[k] = M31.zero();
     }
-    
+
     batchInverseInPlace(src, dst);
-    
+
     for (let j = 0; j < dst.length; j++) {
       const dstValue = dst[j];
       if (dstValue !== undefined) {
@@ -241,9 +223,7 @@ export function precomputeTwiddles(coset: Coset): TwiddleTree<CpuBackend, M31[]>
   return new TwiddleTree(rootCoset, twiddles, itwiddles);
 }
 
-/**
- * Default CPU backend instance.
- */
+/** Default CPU backend instance. */
 export const cpuBackend = new CpuBackend();
 
 // Export everything needed for the CPU backend

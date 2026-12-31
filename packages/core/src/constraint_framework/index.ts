@@ -30,10 +30,7 @@ export class FrameworkComponent<E extends FrameworkEval> implements Component, C
     private preprocessedIndices?: number[],
   ) {}
 
-  /**
-   * Creates a new FrameworkComponent with proper validation.
-   * This follows the private constructor pattern for world-leading API hygiene.
-   */
+  /** Creates a new FrameworkComponent with proper validation. */
   static create<E extends FrameworkEval>(
     evaluator: E,
     claimedSum: SecureField,
@@ -123,16 +120,12 @@ export class FrameworkComponent<E extends FrameworkEval> implements Component, C
     }
   }
 
-  /**
-   * Gets the underlying evaluator.
-   */
+  /** Gets the underlying evaluator. */
   getEvaluator(): E {
     return this.evaluator;
   }
 
-  /**
-   * Gets the claimed sum.
-   */
+  /** Gets the claimed sum. */
   getClaimedSum(): SecureField {
     return this.claimedSum;
   }

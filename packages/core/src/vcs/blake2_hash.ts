@@ -51,7 +51,6 @@ export class Blake2sHash implements HashLike {
 export class Blake2sHasher {
   private state = new Blake2Stream();
 
-
   private static toBytes(data: Uint8Array | string): Uint8Array {
     return typeof data === 'string' ? new TextEncoder().encode(data) : data;
   }

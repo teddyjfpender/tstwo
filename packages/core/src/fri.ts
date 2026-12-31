@@ -12,7 +12,6 @@ export class FriConfig {
 
     /**
      * Creates a new FRI configuration.
-     * 
      * @throws Error if parameters are out of valid ranges
      */
     constructor(log_last_layer_degree_bound: number, log_blowup_factor: number, n_queries: number) {
@@ -34,7 +33,6 @@ export class FriConfig {
 
     /**
      * Creates a new FRI configuration (Rust-style static constructor).
-     * 
      * @throws Error if parameters are out of valid ranges
      */
     static new(log_last_layer_degree_bound: number, log_blowup_factor: number, n_queries: number): FriConfig {

@@ -1,10 +1,4 @@
-/**
- * Comprehensive tests for the air module index.
- * 
- * This test suite achieves 100% test coverage for the air module,
- * following John Carmack's standards for code quality and testing.
- */
-
+import { CanonicCoset } from "../../src/poly/circle";
 import { describe, it, expect, beforeEach } from 'vitest';
 import { M31 } from '../../src/fields/m31';
 import { QM31 } from '../../src/fields/qm31';
@@ -26,11 +20,7 @@ class MockCirclePoly extends CirclePoly<CpuBackend> {
 
 class MockCircleEvaluation extends CircleEvaluation<CpuBackend, BaseField, BitReversedOrder> {
   constructor() {
-    // Create a mock domain
-    const mockDomain = {
-      size: () => 4,
-      halfCoset: null
-    } as any;
+    const mockDomain = CanonicCoset.new(2).circleDomain();
     
     // Create mock values
     const mockValues = [M31.zero(), M31.one(), M31.zero(), M31.one()];

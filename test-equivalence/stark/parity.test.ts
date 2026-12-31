@@ -200,7 +200,7 @@ test('canonical circle API evaluates a nonconstant polynomial and recovers its c
   expect(recovered.coeffs).toEqual(poly.extend(5).coeffs);
   for (let i = 0; i < 32; i++) {
     const j = Number.parseInt(i.toString(2).padStart(5, '0').split('').reverse().join(''), 2);
-    expect(poly.evalAtPoint(domain.at(j))).toEqual(QM31.from(evals.values[i]));
+    expect(poly.evalAtPoint(domain.at(j))).toEqual(QM31.from(evals.values[i]!));
   }
   expect(evals).toBeInstanceOf(CircleEvaluation);
 });

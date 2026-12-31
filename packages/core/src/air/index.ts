@@ -14,22 +14,15 @@ import type { PointEvaluationAccumulator, DomainEvaluationAccumulator } from './
 
 /**
  * Arithmetic Intermediate Representation (AIR).
- *
  * An Air instance is assumed to already contain all the information needed to evaluate the
  * constraints. For instance, all interaction elements are assumed to be present in it. Therefore,
  * an AIR is generated only after the initial trace commitment phase.
- * 
- * This is a 1:1 port of the Rust Air trait.
  */
 export interface Air {
   components(): Component[];
 }
 
-/**
- * Air prover interface that extends Air with backend-specific functionality.
- * 
- * This is a 1:1 port of the Rust AirProver trait.
- */
+/** Air prover interface that extends Air with backend-specific functionality. */
 export interface AirProver<B extends ColumnOps<BaseField>> extends Air {
   componentProvers(): ComponentProver<B>[];
 }
@@ -37,8 +30,6 @@ export interface AirProver<B extends ColumnOps<BaseField>> extends Air {
 /**
  * A component is a set of trace columns of various sizes along with a set of
  * constraints on them.
- * 
- * This is a 1:1 port of the Rust Component trait.
  */
 export interface Component<B extends ColumnOps<BaseField> = ColumnOps<BaseField>> {
   nConstraints(): number;
@@ -61,9 +52,7 @@ export interface Component<B extends ColumnOps<BaseField> = ColumnOps<BaseField>
 
   preprocessedColumnIndices(): ColumnVec<number>;
 
-  /**
-   * Evaluates the constraint quotients combination of the component at a point.
-   */
+  /** Evaluates the constraint quotients combination of the component at a point. */
   evaluateConstraintQuotientsAtPoint(
     point: CirclePoint<SecureField>,
     mask: TreeVec<ColumnVec<SecureField[]>>,
@@ -71,11 +60,7 @@ export interface Component<B extends ColumnOps<BaseField> = ColumnOps<BaseField>
   ): void;
 }
 
-/**
- * Component prover interface that extends Component with backend-specific functionality.
- * 
- * This is a 1:1 port of the Rust ComponentProver trait.
- */
+/** Component prover interface that extends Component with backend-specific functionality. */
 export interface ComponentProver<B extends ColumnOps<BaseField>> extends Component {
   /**
    * Evaluates the constraint quotients of the component on the evaluation domain.
@@ -89,15 +74,9 @@ export interface ComponentProver<B extends ColumnOps<BaseField>> extends Compone
 
 /**
  * The set of polynomials that make up the trace.
- *
  * Each polynomial is stored both in a coefficients, and evaluations form (for efficiency)
- * 
- * This is a 1:1 port of the Rust Trace struct.
  */
 export class Trace<B extends ColumnOps<BaseField>> {
-  /**
-   * Private constructor for API hygiene - use static factory methods instead
-   */
   private constructor(
     /** Polynomials for each column. */
     public readonly polys: TreeVec<ColumnVec<CirclePoly<B>>>,
@@ -108,7 +87,7 @@ export class Trace<B extends ColumnOps<BaseField>> {
     if (polys.length !== evals.length) {
       throw new Error('Trace: polys and evals must have the same tree structure');
     }
-    
+
     for (let i = 0; i < polys.length; i++) {
       if (polys.at(i)?.length !== evals.at(i)?.length) {
         throw new Error(`Trace: polys and evals must have the same column structure at tree ${i}`);
@@ -118,11 +97,6 @@ export class Trace<B extends ColumnOps<BaseField>> {
 
   /**
    * Create a new Trace instance with proper validation.
-   * 
-   * **World-Leading Improvements:**
-   * - API hygiene with private constructor
-   * - Type safety with structure validation
-   * - Clear factory method naming
    */
   static create<B extends ColumnOps<BaseField>>(
     polys: TreeVec<ColumnVec<CirclePoly<B>>>,

@@ -1,13 +1,7 @@
-
-// TODO: import type { PolyOps } from "./circle/ops";
-// Once `circle/ops.ts` is ported, update this import path and ensure `PolyOps`
-// matches the Rust trait.
-
 import type { Coset } from "../circle";
 
 /**
  * Precomputed twiddles for a specific coset tower.
- *
  * A coset tower is every repeated doubling of a `root_coset`. The largest
  * `CircleDomain` that can be FFTed using these twiddles is one with `root_coset`
  * as its `half_coset`.

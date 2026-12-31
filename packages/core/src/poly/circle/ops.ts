@@ -1,7 +1,5 @@
 import type { CirclePoint, Coset } from "../../circle";
 import type { SecureField } from "../../fields/qm31";
-// Once the secure field implementation is available, replace `unknown` with
-// `SecureField`.
 
 import type { M31 as BaseField } from "../../fields/m31";
 import { CanonicCoset } from "./canonic";
@@ -12,7 +10,6 @@ import type { TwiddleTree } from "../twiddles";
 
 /**
  * Operations on base field polynomials.
- *
  * This interface mirrors the Rust `PolyOps` trait. Implementations should
  * provide efficient FFT and polynomial arithmetic routines specialized for a
  * particular backend `B`.
@@ -27,7 +24,6 @@ export interface PolyOps<B extends ColumnOps<BaseField>, Twiddles = unknown>
 
   /**
    * Computes multiple polynomials by interpolating each evaluation column.
-   *
    * Implementations may override this for efficiency. The default logic is
    * provided by {@link interpolateColumnsDefault}.
    */
@@ -51,7 +47,6 @@ export interface PolyOps<B extends ColumnOps<BaseField>, Twiddles = unknown>
 
   /**
    * Evaluates multiple polynomials on a larger domain with a blowup factor.
-   *
    * Implementations may override this for efficiency. The default logic is
    * provided by {@link evaluatePolynomialsDefault}.
    */
@@ -101,5 +96,3 @@ export function evaluatePolynomialsDefault<B extends ColumnOps<BaseField>, T>(
     ),
   );
 }
-
-

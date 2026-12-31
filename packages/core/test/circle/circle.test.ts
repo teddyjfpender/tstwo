@@ -30,7 +30,7 @@ describe("Coset splitting", () => {
     const coset = Coset.odds(logSize);
     const half = Coset.half_odds(logSize - 1);
     const conj = half.conjugate();
-    const toKey = (p: any) => `${p.x.value},${p.y.value}`;
+    const toKey = (p: CirclePoint<import("../../src/fields").M31>) => `${p.x.value},${p.y.value}`;
     const setHalf = new Set(Array.from(half.iter()).map(toKey));
     const setConj = new Set(Array.from(conj.iter()).map(toKey));
     expect([...setHalf].filter(x=>setConj.has(x)).length).toBe(0);

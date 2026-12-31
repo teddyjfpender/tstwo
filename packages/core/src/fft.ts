@@ -1,11 +1,10 @@
 // FFT implementation - 1:1 port of rust-reference/core/fft.rs
 
 import type { Field } from "./fields";
-import { M31 } from "./fields/m31";
+import type { M31 } from "./fields/m31";
 
 /**
  * Port of `fft.rs` function `butterfly`.
- * 
  * Constraints match Rust: F must support AddAssign, Sub, Mul<BaseField>, and Copy
  * Returns the updated pair `[v0, v1]` since JavaScript lacks mutable references.
  */
@@ -18,7 +17,6 @@ export function butterfly<F extends Field<F> & { mul(rhs: M31): F }>(v0: F, v1: 
 
 /**
  * Port of `fft.rs` function `ibutterfly`.
- * 
  * Constraints match Rust: F must support AddAssign, Add, Sub, Mul<BaseField>, and Copy
  * Returns the updated pair `[v0, v1]` since JavaScript lacks mutable references.
  */
@@ -31,7 +29,6 @@ export function ibutterfly<F extends Field<F> & { mul(rhs: M31): F }>(v0: F, v1:
 
 /**
  * Performs an in-place radix-2 decimation-in-time FFT on `values`.
- *
  * `twiddles` is expected to contain `(n - 1)` twiddle factors arranged by
  * layers: the first layer has `1` twiddle, the next has `2`, etc. The length of
  * `values` must be a power of two.
@@ -66,7 +63,6 @@ export function fft<F extends Field<F> & { mul(rhs: M31): F }>(values: F[], twid
 
 /**
  * Performs an in-place inverse FFT on `values`.
- *
  * `itwiddles` must contain the multiplicative inverses of the twiddles provided
  * to {@link fft} in the same layout. The result is scaled by `values.length`.
  */

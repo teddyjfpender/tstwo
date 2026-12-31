@@ -5,7 +5,7 @@ import { Poseidon252MerkleChannel } from '../vcs/poseidon252_merkle';
 import { felt } from './poseidon';
 import { Queries } from '../queries';
 import { Block } from './hash';
-import { Blake2sChannel } from '../channel/blake2';
+import type { Blake2sChannel } from '../channel/blake2';
 import { Blake2sHash, Blake2sHasher } from '../vcs/blake2_hash';
 import type { Config, Layer, Proof } from './codec';
 import {
@@ -25,7 +25,8 @@ import {
   unbox,
   zero,
 } from './math';
-import { type Hash, type Positions, type Rows, Tree, foldPositions, pairs, verifyTree } from './merkle';
+import type { Tree} from './merkle';
+import { type Hash, type Positions, type Rows, foldPositions, pairs, verifyTree } from './merkle';
 
 export type Transcript = Blake2sChannel | Poseidon252Channel;
 export function mix(ch: Transcript, root: Hash) {

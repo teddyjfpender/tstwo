@@ -91,11 +91,7 @@ describe("CircleDomain Tests", () => {
   describe("CircleDomain iteration", () => {
     it("should support for...of iteration", () => {
       const domain = CanonicCoset.new(2).circleDomain();
-      const points: any[] = [];
-      
-      for (const point of domain) {
-        points.push(point);
-      }
+      const points = Array.from(domain);
       
       expect(points).toHaveLength(4); // 2^2 = 4 points
     });

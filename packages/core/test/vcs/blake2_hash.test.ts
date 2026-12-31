@@ -89,7 +89,7 @@ describe('Blake2sHash', () => {
       bytes: hash1.asBytes(),
       asBytes: () => hash1.asBytes(),
       toString: () => hash1.toString(),
-      equals: (other: any) => false, // to satisfy HashLike if needed by type checker
+      equals: (other: unknown) => false, // to satisfy HashLike if needed by type checker
     };
     expect(hash1.equals(fakeHash as HashLike)).toBe(false);
   });

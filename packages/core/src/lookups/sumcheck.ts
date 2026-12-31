@@ -5,21 +5,16 @@ import { QM31 as SecureField } from '../fields/qm31';
 
 /**
  * Something that can be seen as a multivariate polynomial `g(x_0, ..., x_{n-1})`.
- * 
  * This trait provides methods for evaluating sums and making transformations on
  * `g` in the context of the sumcheck protocol. It is intended to be used in conjunction with
  * `proveBatch()` to generate proofs.
  */
 export interface MultivariatePolyOracle {
-  /**
-   * Returns the number of variables in `g`.
-   */
   nVariables(): number;
 
   /**
    * Computes the sum of `g(x_0, x_1, ..., x_{n-1})` over all `(x_1, ..., x_{n-1})` in
    * `{0, 1}^(n-1)`, effectively reducing the sum over `g` to a univariate polynomial in `x_0`.
-   *
    * `claim` equals the claimed sum of `g(x_0, x_2, ..., x_{n-1})` over all `(x_0, ..., x_{n-1})`
    * in `{0, 1}^n`. Knowing the claim can help optimize the implementation: Let `f` denote the
    * univariate polynomial we want to return. Note that `claim = f(0) + f(1)` so knowing `claim`
@@ -29,33 +24,24 @@ export interface MultivariatePolyOracle {
 
   /**
    * Returns a transformed oracle where the first variable of `g` is fixed to `challenge`.
-   *
    * The returned oracle represents the multivariate polynomial `g'`, defined as
    * `g'(x_1, ..., x_{n-1}) = g(challenge, x_1, ..., x_{n-1})`.
    */
   fixFirstVariable(challenge: SecureField): MultivariatePolyOracle;
 }
 
-/**
- * Sum-check proof containing the round polynomials.
- */
+/** Sum-check proof containing the round polynomials. */
 export class SumcheckProof {
   constructor(public readonly roundPolys: UnivariatePoly<SecureField>[]) {}
 }
 
-/**
- * Max degree of polynomials the verifier accepts in each round of the protocol.
- */
+/** Max degree of polynomials the verifier accepts in each round of the protocol. */
 export const MAX_DEGREE = 3;
 
-/**
- * Sum-check round index where 0 corresponds to the first round.
- */
+/** Sum-check round index where 0 corresponds to the first round. */
 export type RoundIndex = number;
 
-/**
- * Sum-check protocol verification error.
- */
+/** Sum-check protocol verification error. */
 export class SumcheckError extends Error {
   constructor(message: string, public readonly round?: RoundIndex) {
     super(message);
@@ -128,14 +114,14 @@ export function proveBatch<O extends MultivariatePolyOracle>(
 
     const thisRoundPolys = mutablePolys.map((multivariatePolyM, i) => {
       const claim = mutableClaims[i]!;
-      
+
       const roundPoly = nRemainingRounds === multivariatePolyM.nVariables()
         ? multivariatePolyM.sumAsPolyInFirstVariable(claim)
         : UnivariatePoly.from(claim.divM31(M31.from(2)));
 
       const evalAt0 = roundPoly.evalAtPoint(SecureField.zero());
       const evalAt1 = roundPoly.evalAtPoint(SecureField.one());
-      
+
       if (!evalAt0.add(evalAt1).equals(claim)) {
         throw new Error(`Round polynomial check failed: i=${i}, round=${round}`);
       }
@@ -171,9 +157,7 @@ export function proveBatch<O extends MultivariatePolyOracle>(
   return [proof, assignment, mutablePolys, mutableClaims];
 }
 
-/**
- * Returns `p_0 + alpha * p_1 + ... + alpha^(n-1) * p_{n-1}`.
- */
+/** Returns `p_0 + alpha * p_1 + ... + alpha^(n-1) * p_{n-1}`. */
 function randomLinearCombination(
   polys: UnivariatePoly<SecureField>[],
   alpha: SecureField
@@ -186,13 +170,10 @@ function randomLinearCombination(
 
 /**
  * Partially verifies a sum-check proof.
- *
  * Only "partial" since it does not fully verify the prover's claimed evaluation on the variable
  * assignment but checks if the sum of the round polynomials evaluated on `0` and `1` matches the
  * claim for each round. If the proof passes these checks, the variable assignment and the prover's
  * claimed evaluation are returned for the caller to validate otherwise an error is thrown.
- *
- * @returns `[variable_assignment, claimed_eval]`
  * @throws SumcheckError if verification fails
  */
 export function partiallyVerify(

@@ -60,7 +60,7 @@ describe("Queries", () => {
 
   describe("Factory methods and API hygiene", () => {
     it("should prevent direct construction", () => {
-      expect(() => new (Queries as any)()).toThrow('Queries constructor is private');
+      expect(() => Reflect.construct(Queries, [])).toThrow('Queries constructor is private');
     });
 
     it("should create queries via generate factory method", () => {
@@ -299,7 +299,7 @@ describe("Queries", () => {
       });
 
       it("should throw for invalid channels", () => {
-        expect(() => QueryUtils.validateQueryChannel({} as any)).toThrow(TypeError);
+        expect(() => QueryUtils.validateQueryChannel({})).toThrow(TypeError);
       });
     });
 

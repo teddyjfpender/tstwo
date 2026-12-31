@@ -1,4 +1,3 @@
-
 import type { QM31 as SecureField } from '../fields/qm31';
 import type { MerkleHasher } from '../vcs/ops';
 
@@ -6,12 +5,10 @@ export { Blake2sChannel } from './blake2';
 export { Poseidon252Channel } from './poseidon';
 export { LoggingChannel } from './logging_channel';
 
-// Static constants for performance (world-leading improvement)
 export const EXTENSION_FELTS_PER_HASH = 2 as const;
 
 /**
  * Tracks the time spent sending and receiving data through the channel.
- * 
  * **API Hygiene Improvements:**
  * - Private constructor prevents invalid state creation
  * - Controlled mutation through specific methods
@@ -28,7 +25,6 @@ export class ChannelTime {
     if (key !== ChannelTime._constructorKey) {
       throw new Error('ChannelTime constructor is private. Use factory methods.');
     }
-    // Type safety: integer assertions (world-leading improvement)
     if (!Number.isInteger(_n_challenges) || _n_challenges < 0) {
       throw new TypeError('n_challenges must be a non-negative integer');
     }
@@ -108,9 +104,8 @@ export class MutableChannelTime {
   }
 }
 
-/** 
+/**
  * Interface for a random oracle channel.
- * 
  * **Type Safety Improvements:**
  * - Strict typing for number vs bigint parameters
  * - Readonly arrays to prevent mutation
@@ -131,14 +126,12 @@ export interface Channel {
   draw_felts(n_felts: number): SecureField[];
   draw_random_bytes(): Uint8Array;
 
-  // Additional methods for API hygiene
   clone(): Channel;
   getChannelTime(): ChannelTime;
 }
 
-/** 
+/**
  * Interface for Merkle based channels.
- * 
  * **Performance/Purity Improvements:**
  * - Static method to avoid object allocation
  * - Clear separation of concerns
@@ -147,9 +140,7 @@ export interface MerkleChannel<Hash> {
   mix_root(channel: Channel, root: Hash): void;
 }
 
-/**
- * Utility functions for type safety and performance
- */
+/** Utility functions for type safety and performance */
 export namespace ChannelUtils {
   /** Type guard for valid u32 values */
   export function isValidU32(value: number): boolean {

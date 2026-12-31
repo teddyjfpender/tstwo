@@ -1,4 +1,5 @@
-import { Coset, CirclePoint, CirclePointIndex } from "../../circle";
+import type { CirclePoint, CirclePointIndex } from "../../circle";
+import { Coset } from "../../circle";
 import type { M31 as BaseField } from "../../fields/m31";
 import { CircleDomain } from "./domain";
 
@@ -34,8 +35,6 @@ export class CanonicCoset {
 
   /**
    * Constructs a canonic coset of size `2^logSize`.
-   * 
-   * @param logSize - Must be a positive integer
    * @throws {Error} If logSize is not a positive integer
    */
   static new(logSize: number): CanonicCoset {
@@ -43,34 +42,24 @@ export class CanonicCoset {
     if (!Number.isInteger(logSize) || logSize <= 0) {
       throw new Error("log_size must be a positive integer");
     }
-    
+
     return new CanonicCoset(Coset.odds(logSize));
   }
 
-  /**
-   * Gets half of the coset (its conjugate complements to the whole coset), G_{2n} + <G_{n/2}>
-   */
+  /** Gets half of the coset (its conjugate complements to the whole coset), G_{2n} + <G_{n/2}> */
   half_coset(): Coset {
     return Coset.half_odds(this.log_size() - 1);
   }
 
-  /**
-   * Gets the [CircleDomain] representing the same point set (in another order).
-   */
+  /** Gets the [CircleDomain] representing the same point set (in another order). */
   circle_domain(): CircleDomain {
     return CircleDomain.new(this.half_coset());
   }
 
-  /**
-   * Returns the log size of the coset.
-   */
   log_size(): number {
     return this.coset.log_size;
   }
 
-  /**
-   * Returns the size of the coset.
-   */
   size(): number {
     return this.coset.size();
   }
@@ -128,5 +117,3 @@ export class CanonicCoset {
     return this.index_at(index);
   }
 }
-
-

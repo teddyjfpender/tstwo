@@ -1,3 +1,4 @@
+import type { SumcheckProof } from "./sumcheck";
 import type { MultivariatePolyOracle } from './sumcheck';
 import { Mle } from './mle';
 import { UnivariatePoly, eq, randomLinearCombination } from './utils';
@@ -9,7 +10,6 @@ import { QM31 as SecureField } from '../fields/qm31';
 
 import { CpuGkrOps } from '../backend/cpu/lookups/gkr';
 
-
 /**
  * TypeScript interface equivalent to Rust trait GkrOps
  * Provides operations for GKR proving with MLE operations on both BaseField and SecureField
@@ -17,7 +17,6 @@ import { CpuGkrOps } from '../backend/cpu/lookups/gkr';
 export interface GkrOps {
   /**
    * Returns evaluations `eq(x, y) * v` for all `x` in `{0, 1}^n`.
-   * 
    * Note [`Mle`] stores values in bit-reversed order.
    */
   genEqEvals(y: SecureField[], v: SecureField): Mle<SecureField>;
@@ -30,7 +29,6 @@ export interface GkrOps {
 
   /**
    * Returns univariate polynomial `f(t) = sum_x h(t, x)` for all `x` in the boolean hypercube.
-   * 
    * `claim` equals `f(0) + f(1)`.
    */
   sumAsPolyInFirstVariable(h: GkrMultivariatePolyOracle, claim: SecureField): UnivariatePoly<SecureField>;
@@ -39,7 +37,6 @@ export interface GkrOps {
 /**
  * Stores evaluations of [`eq(x, y)`] on all boolean hypercube points of the form
  * `x = (0, x_1, ..., x_{n-1})`.
- *
  * Evaluations are stored in bit-reversed order i.e. `evals[0] = eq((0, ..., 0, 0), y)`,
  * `evals[1] = eq((0, ..., 0, 1), y)`, etc.
  */
@@ -52,9 +49,7 @@ export class EqEvals {
     this.evals = evals;
   }
 
-  /**
-   * Generates EqEvals for the given y vector.
-   */
+  /** Generates EqEvals for the given y vector. */
   static generate(y: SecureField[]): EqEvals {
     const yVec = [...y];
 
@@ -67,23 +62,16 @@ export class EqEvals {
     return new EqEvals(yVec, evals);
   }
 
-  /**
-   * Returns the fixed vector `y` used to generate the evaluations.
-   */
   getY(): SecureField[] {
     return [...this.y];
   }
 
-  /**
-   * Get evaluation at index (delegates to underlying Mle).
-   */
+  /** Get evaluation at index (delegates to underlying Mle). */
   at(index: number): SecureField {
     return this.evals.at(index);
   }
 
-  /**
-   * Get length (delegates to underlying Mle).
-   */
+  /** Get length (delegates to underlying Mle). */
   len(): number {
     return this.evals.len();
   }
@@ -91,36 +79,29 @@ export class EqEvals {
 
 /**
  * Represents a layer in a binary tree structured GKR circuit.
- *
  * Layers can contain multiple columns, for example [LogUp] which has separate columns for
  * numerators and denominators.
- *
  * [LogUp]: https://eprint.iacr.org/2023/1284.pdf
  */
-export type Layer = 
+export type Layer =
   | { type: 'GrandProduct'; data: Mle<SecureField> }
-  | { 
-      type: 'LogUpGeneric'; 
-      numerators: Mle<SecureField>; 
-      denominators: Mle<SecureField> 
+  | {
+      type: 'LogUpGeneric';
+      numerators: Mle<SecureField>;
+      denominators: Mle<SecureField>
     }
-  | { 
-      type: 'LogUpMultiplicities'; 
-      numerators: Mle<BaseField>; 
-      denominators: Mle<SecureField> 
+  | {
+      type: 'LogUpMultiplicities';
+      numerators: Mle<BaseField>;
+      denominators: Mle<SecureField>
     }
-  | { 
-      type: 'LogUpSingles'; 
-      denominators: Mle<SecureField> 
+  | {
+      type: 'LogUpSingles';
+      denominators: Mle<SecureField>
     };
 
-/**
- * Helper functions for Layer operations
- */
+/** Helper functions for Layer operations */
 export namespace Layer {
-  /**
-   * Returns the number of variables used to interpolate the layer's gate values.
-   */
   export function nVariables(layer: Layer): number {
     switch (layer.type) {
       case 'GrandProduct':
@@ -134,9 +115,6 @@ export namespace Layer {
     }
   }
 
-  /**
-   * Checks if this is an output layer (0 variables).
-   */
   export function isOutputLayer(layer: Layer): boolean {
     return nVariables(layer) === 0;
   }
@@ -153,9 +131,7 @@ export namespace Layer {
     return new CpuGkrOps().nextLayer(layer);
   }
 
-  /**
-   * Returns each column output if the layer is an output layer, otherwise throws an error.
-   */
+  /** Returns each column output if the layer is an output layer, otherwise throws an error. */
   export function tryIntoOutputLayerValues(layer: Layer): SecureField[] {
     if (!isOutputLayer(layer)) {
       throw new NotOutputLayerError();
@@ -183,9 +159,6 @@ export namespace Layer {
     }
   }
 
-  /**
-   * Returns a transformed layer with the first variable of each column fixed to `assignment`.
-   */
   export function fixFirstVariable(layer: Layer, x0: SecureField): Layer {
     if (nVariables(layer) === 0) {
       return layer;
@@ -232,9 +205,7 @@ export namespace Layer {
     );
   }
 
-  /**
-   * Returns a copy of this layer converted to use simple arrays (CPU backend equivalent).
-   */
+  /** Returns a copy of this layer converted to use simple arrays (CPU backend equivalent). */
   export function toCpu(layer: Layer): Layer {
     switch (layer.type) {
       case 'GrandProduct':
@@ -260,9 +231,7 @@ export namespace Layer {
   }
 }
 
-/**
- * Error returned when a layer is expected to be an output layer but it is not.
- */
+/** Error returned when a layer is expected to be an output layer but it is not. */
 export class NotOutputLayerError extends Error {
   constructor() {
     super('Layer is not an output layer');
@@ -318,7 +287,7 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
     if (z0 === undefined) {
       throw new Error('Invalid y vector access');
     }
-    
+
     const eqFixedVarCorrection = this.eqFixedVarCorrection.mul(eq([challenge], [z0]));
 
     return new GkrMultivariatePolyOracle(
@@ -329,16 +298,12 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
     );
   }
 
-  /**
-   * Checks if this oracle represents a constant polynomial.
-   */
   isConstant(): boolean {
     return this.nVariables() === 0;
   }
 
   /**
    * Returns all input layer columns restricted to a line.
-   * 
    * If this oracle represents a constant, then each column restricted to line is returned.
    * Otherwise, throws an error.
    */
@@ -392,16 +357,14 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
     return GkrMask.new(columns);
   }
 
-  /**
-   * Returns a copy of this oracle converted to use simple arrays (CPU backend equivalent).
-   */
+  /** Returns a copy of this oracle converted to use simple arrays (CPU backend equivalent). */
   toCpu(): GkrMultivariatePolyOracle {
     const nEqEvals = 1 << (this.nVariables() - 1);
-    const evalArray = new Array(nEqEvals);
+    const evalArray = new Array<SecureField>(nEqEvals);
     for (let i = 0; i < nEqEvals; i++) {
       evalArray[i] = this.eqEvals.at(i);
     }
-    
+
     const cpuEqEvals = new EqEvals(this.eqEvals.getY(), new Mle(evalArray));
 
     return new GkrMultivariatePolyOracle(
@@ -413,9 +376,7 @@ export class GkrMultivariatePolyOracle implements MultivariatePolyOracle {
   }
 }
 
-/**
- * Error returned when a polynomial is expected to be constant but it is not.
- */
+/** Error returned when a polynomial is expected to be constant but it is not. */
 export class NotConstantPolyError extends Error {
   constructor() {
     super('Polynomial is not constant');
@@ -425,7 +386,6 @@ export class NotConstantPolyError extends Error {
 
 /**
  * Batch proves lookup circuits with GKR.
- *
  * The input layers should be committed to the channel before calling this function.
  * GKR algorithm: <https://people.cs.georgetown.edu/jthaler/ProofsArgsAndZK.pdf> (page 64)
  */
@@ -443,12 +403,12 @@ export function proveBatch(
     return layers.reverse()[Symbol.iterator]();
   });
 
-  const outputClaimsByInstance: Array<SecureField[] | null> = new Array(nInstances).fill(null);
+  const outputClaimsByInstance: Array<SecureField[] | null> = new Array<SecureField[] | null>(nInstances).fill(null);
   const layerMasksByInstance: GkrMask[][] = Array.from({ length: nInstances }, () => []);
-  const sumcheckProofs: import("./sumcheck").SumcheckProof[] = [];
+  const sumcheckProofs: SumcheckProof[] = [];
 
   let oodPoint: SecureField[] = [];
-  const claimsToVerifyByInstance: Array<SecureField[] | null> = new Array(nInstances).fill(null);
+  const claimsToVerifyByInstance: Array<SecureField[] | null> = new Array<SecureField[] | null>(nInstances).fill(null);
 
   for (let layer = 0; layer < nLayers; layer++) {
     const nRemainingLayers = nLayers - layer;
@@ -499,14 +459,14 @@ export function proveBatch(
           throw new Error(`No more layers for instance ${instance}`);
         }
         const currentLayer = nextLayerResult.value;
-        
+
         sumcheckOracles.push(Layer.intoMultivariatePolyOracle(currentLayer, instanceLambda, eqEvals));
         sumcheckClaims.push(randomLinearCombination(claimsToVerify as SecureField[], instanceLambda));
         sumcheckInstances.push(instance);
       }
     }
 
-    const [sumcheckProof, sumcheckOodPoint, constantPolyOracles] = 
+    const [sumcheckProof, sumcheckOodPoint, constantPolyOracles] =
       sumcheckProveBatch(sumcheckClaims, sumcheckOracles, sumcheckAlpha, channel);
 
     sumcheckProofs.push(sumcheckProof);
@@ -520,7 +480,7 @@ export function proveBatch(
       if (instance === undefined || mask === undefined) {
         throw new Error(`Invalid instance or mask at index ${i}`);
       }
-      
+
       const flattenedColumns = mask.columns().flat();
       channel.mix_felts(flattenedColumns);
       layerMasksByInstance[instance]!.push(mask);
@@ -569,32 +529,28 @@ export function proveBatch(
   return [proof, artifact];
 }
 
-/**
- * Executes the GKR circuit on the input layer and returns all the circuit's layers.
- */
+/** Executes the GKR circuit on the input layer and returns all the circuit's layers. */
 function genLayers(inputLayer: Layer): Layer[] {
   const nVariables = Layer.nVariables(inputLayer);
   const layers: Layer[] = [];
-  
+
   let currentLayer: Layer | null = inputLayer;
   while (currentLayer !== null) {
     layers.push(currentLayer);
     currentLayer = Layer.nextLayer(currentLayer);
   }
-  
+
   if (layers.length !== nVariables + 1) {
     throw new Error(`Expected ${nVariables + 1} layers, got ${layers.length}`);
   }
-  
+
   return layers;
 }
 
 /**
  * Computes `r(t) = sum_x eq((t, x), y[-k:]) * p(t, x)` from evaluations of
  * `f(t) = sum_x eq(({0}^(n - k), 0, x), y) * p(t, x)`.
- *
  * Note `claim` must equal `r(0) + r(1)` and `r` must have degree <= 3.
- *
  * For more context see `Layer::into_multivariate_poly()` docs.
  * See also <https://ia.cr/2024/108> (section 3.2).
  */
@@ -608,7 +564,7 @@ export function correctSumAsPolyInFirstVariable(
   if (k === 0) {
     throw new Error('k must not be 0');
   }
-  
+
   const n = y.length;
   if (k > n) {
     throw new Error('k must not exceed y.length');
@@ -616,7 +572,7 @@ export function correctSumAsPolyInFirstVariable(
 
   // We evaluated `f(0)` and `f(2)` - the inputs.
   // We want to compute `r(t) = f(t) * eq(t, y[n - k]) / eq(0, y[:n - k + 1])`.
-  const zeros = new Array(n - k + 1).fill(SecureField.zero());
+  const zeros = new Array<SecureField>(n - k + 1).fill(SecureField.zero());
   const aConst = eq(zeros, y.slice(0, n - k + 1)).inverse();
 
   // Find the additional root of `r(t)`, by finding the root of `eq(t, y[n - k])`:
@@ -629,7 +585,7 @@ export function correctSumAsPolyInFirstVariable(
   if (yNMinusK === undefined) {
     throw new Error(`Invalid index ${n - k} for y array of length ${n}`);
   }
-  
+
   const bConst = SecureField.one().sub(yNMinusK).div(SecureField.one().sub(yNMinusK.double()));
 
   // We get that `r(t) = f(t) * eq(t, y[n - k]) * a`.
@@ -648,5 +604,4 @@ export function correctSumAsPolyInFirstVariable(
     ],
     [rAt0, rAt1, rAt2, rAtB]
   );
-} 
-
+}

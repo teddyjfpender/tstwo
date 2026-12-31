@@ -13,7 +13,6 @@ export interface Channel {
 
 /**
  * A point on the complex circle. Treated as an additive group.
- *
  * Port of `circle.rs` struct `CirclePoint`.
  */
 export class CirclePoint<F extends Field<F>> implements ComplexConjugate<CirclePoint<F>> {
@@ -218,17 +217,14 @@ export class Coset {
     return new Coset(initial_index, log_size);
   }
 
-  /** Creates a coset of the form `<G_n>`. */
   static subgroup(log_size: number): Coset {
     return Coset.new(CirclePointIndex.zero(), log_size);
   }
 
-  /** Creates a coset of the form `G_2n + <G_n>`. */
   static odds(log_size: number): Coset {
     return Coset.new(CirclePointIndex.subgroup_gen(log_size + 1), log_size);
   }
 
-  /** Creates a coset of the form `G_4n + <G_n>`. */
   static half_odds(log_size: number): Coset {
     return Coset.new(CirclePointIndex.subgroup_gen(log_size + 2), log_size);
   }
@@ -290,7 +286,7 @@ export class Coset {
   }
 }
 
-export class CosetIterator<T> implements IterableIterator<T> {
+export class CosetIterator<T extends { add(rhs: T): T }> implements IterableIterator<T> {
   constructor(public cur: T, public step: T, public remaining: number) {}
 
   next(): IteratorResult<T> {
@@ -298,7 +294,7 @@ export class CosetIterator<T> implements IterableIterator<T> {
       return { done: true, value: undefined };
     }
     const value = this.cur;
-    this.cur = (this.cur as any).add(this.step);
+    this.cur = this.cur.add(this.step);
     this.remaining--;
     return { done: false, value };
   }
@@ -310,7 +306,6 @@ export class CosetIterator<T> implements IterableIterator<T> {
 
 /**
  * A coset of the form `G_{2n} + <G_n>`, where `G_n` is the generator of the subgroup of order `n`.
- * 
  * TypeScript port of the Rust CanonicCoset.
  * These cosets avoid zero x-coordinates by using odds cosets.
  */
@@ -339,12 +334,10 @@ export class CanonicCoset {
     return new CircleDomain(this.halfCoset());
   }
 
-  /** Returns the log size of the coset. */
   logSize(): number {
     return this.coset.log_size;
   }
 
-  /** Returns the size of the coset. */
   size(): number {
     return this.coset.size();
   }
@@ -377,10 +370,8 @@ export class CanonicCoset {
 
 /**
  * A valid domain for circle polynomial interpolation and evaluation.
- * 
  * Valid domains are a disjoint union of two conjugate cosets: `+-C + <G_n>`.
  * The ordering defined on this domain is `C + iG_n`, and then `-C - iG_n`.
- * 
  * TypeScript port of the Rust CircleDomain.
  */
 export class CircleDomain {
@@ -390,22 +381,18 @@ export class CircleDomain {
     this.half_coset = half_coset;
   }
 
-  /** Returns the size of the domain. */
   size(): number {
     return 1 << this.logSize();
   }
 
-  /** Returns the log size of the domain. */
   logSize(): number {
     return this.half_coset.log_size + 1;
   }
 
-  /** Returns the `i` th domain element. */
   at(i: number): CirclePoint<M31> {
     return this.indexAt(i).to_point();
   }
 
-  /** Returns the CirclePointIndex of the `i`th domain element. */
   indexAt(i: number): CirclePointIndex {
     if (i < this.half_coset.size()) {
       return this.half_coset.index_at(i);

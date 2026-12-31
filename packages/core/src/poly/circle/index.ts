@@ -8,8 +8,8 @@ export {
   MAX_CIRCLE_DOMAIN_LOG_SIZE,
 } from "./domain";
 
-export { 
-  CircleEvaluation, 
+export {
+  CircleEvaluation,
   CosetSubEvaluation,
 } from "./evaluation";
 
@@ -26,5 +26,3 @@ export type { PolyOps } from "./ops";
 
 export { CirclePoly } from "./poly";
 export { SecureCirclePoly, SecureEvaluation } from "./secure_poly";
-
-

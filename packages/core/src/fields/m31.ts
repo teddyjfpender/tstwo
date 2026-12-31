@@ -27,12 +27,10 @@ export function mulM31(a: number, b: number): number {
   return addM31(low, high);
 }
 
-/**
- * M31 represents elements of a finite field with modulus 2^31-1 (prime field)
- */
+/** M31 represents elements of a finite field with modulus 2^31-1 (prime field) */
 export class M31 implements Field<M31> {
   public readonly value: number;
-  
+
   // Provide static constants mirroring the Rust API. These are useful for
   // places in the codebase (e.g. fri.ts) that expect `SecureField.ZERO` and
   // `SecureField.ONE` style accessors instead of the `zero()`/`one()` methods.
@@ -46,10 +44,7 @@ export class M31 implements Field<M31> {
   private constructor(value: number) {
     this.value = value;
   }
-  
-  /**
-   * Creates a clone of this field element
-   */
+
   clone(): M31 {
     return new M31(this.value);
   }
@@ -76,9 +71,7 @@ export class M31 implements Field<M31> {
     return M31._reduceBig(valBig);
   }
 
-  /**
-   * Internal helper: validates input and converts to BigInt for arithmetic.
-   */
+  /** Internal helper: validates input and converts to BigInt for arithmetic. */
   private static _validateAndNormalizeToBigInt(val: number | bigint): bigint {
     if (typeof val === 'number') {
       if (!Number.isInteger(val)) {
@@ -96,20 +89,18 @@ export class M31 implements Field<M31> {
     }
   }
 
-  /**
-   * Internal helper: applies the Rust reduce bit-trick to a BigInt in range [0, P^2).
-   */
+  /** Internal helper: applies the Rust reduce bit-trick to a BigInt in range [0, P^2). */
   private static _reduceBig(valBig: bigint): M31 {
     const modulusBitsBig = BigInt(MODULUS_BITS);
     const pBig = BigInt(P);
-    
+
     // Apply the exact Rust formula: ((((val >> MODULUS_BITS) + val + 1) >> MODULUS_BITS) + val) & P
     const shifted1 = valBig >> modulusBitsBig;
     const step1 = shifted1 + valBig + 1n;
     const shifted2 = step1 >> modulusBitsBig;
     const step2 = shifted2 + valBig;
     const result = step2 & pBig;
-    
+
     return new M31(Number(result));
   }
 
@@ -133,9 +124,6 @@ export class M31 implements Field<M31> {
     return M31.from_u32_unchecked(arg);
   }
 
-  /**
-   * Returns the additive inverse of this element
-   */
   neg(): M31 {
     if (this.value === 0) {
       return M31.ZERO;
@@ -154,37 +142,27 @@ export class M31 implements Field<M31> {
     return pow2147483645(this);
   }
 
-  /**
-   * Adds two field elements
-   */
+  /** Adds two field elements */
   add(rhs: M31): M31 {
     return new M31(addM31(this.value, rhs.value));
   }
-  
-  /**
-   * Returns twice this field element
-   */
+
+  /** Returns twice this field element */
   double(): M31 {
     return this.add(this);
   }
 
-  /**
-   * Subtracts rhs from this element
-   */
+  /** Subtracts rhs from this element */
   sub(rhs: M31): M31 {
     return new M31(subM31(this.value, rhs.value));
   }
 
-  /**
-   * Multiplies two field elements
-   */
+  /** Multiplies two field elements */
   mul(rhs: M31): M31 {
     return new M31(mulM31(this.value, rhs.value));
   }
 
-  /**
-   * Squares this field element
-   */
+  /** Squares this field element */
   square(): M31 {
     return this.mul(this);
   }
@@ -197,7 +175,7 @@ export class M31 implements Field<M31> {
     if (!Number.isInteger(exponent) || exponent < 0) {
       throw new Error("Exponent must be a non-negative integer");
     }
-    
+
     let result = M31.ONE;
     let base = this.clone();
     let exp = BigInt(exponent);
@@ -213,44 +191,30 @@ export class M31 implements Field<M31> {
     return result;
   }
 
-  /**
-   * Returns the complex conjugate (which is just the element itself for this field)
-   */
   complexConjugate(): M31 {
     return this;
   }
 
-  /**
-   * Checks if this element is equal to the given element
-   */
   equals(other: M31): boolean {
     return this.value === other.value;
   }
 
-  /**
-   * Returns 1 as a field element (reuses static constant)
-   */
+  /** Returns 1 as a field element (reuses static constant) */
   static one(): M31 {
     return M31.ONE;
   }
 
-  /**
-   * Returns 0 as a field element (reuses static constant)
-   */
+  /** Returns 0 as a field element (reuses static constant) */
   static zero(): M31 {
     return M31.ZERO;
   }
 
-  /**
-   * Checks if this element is zero
-   */
+  /** Checks if this element is zero */
   isZero(): boolean {
     return this.value === 0;
   }
 
-  /**
-   * Alias for isZero() using snake_case naming to mirror the Rust API.
-   */
+  /** Alias for isZero() using snake_case naming to mirror the Rust API. */
   is_zero(): boolean {
     return this.isZero();
   }
@@ -263,15 +227,13 @@ export class M31 implements Field<M31> {
     if (!Number.isInteger(value)) {
       throw new Error("M31.from: value must be an integer");
     }
-    
+
     if (value >= 0 && value < P) return new M31(value || 0);
     const r = value % P;
     return new M31(r < 0 ? r + P : r || 0);
   }
 
-  /**
-   * Serializes a list of M31 elements to bytes
-   */
+  /** Serializes a list of M31 elements to bytes */
   static intoSlice(elements: M31[]): Uint8Array {
     const result = new Uint8Array(elements.length * 4);
     const view = new DataView(result.buffer);
@@ -281,9 +243,7 @@ export class M31 implements Field<M31> {
     return result;
   }
 
-  /**
-   * String representation
-   */
+  /** String representation */
   toString(): string {
     return this.value.toString();
   }
@@ -295,7 +255,6 @@ export type BaseField = M31;
 /**
  * Computes `v^((2^31-1)-2)`.
  * Computes the multiplicative inverse of M31 elements with 37 multiplications vs naive 60 multiplications.
- * 
  * In a prime field with modulus p, Fermat's Little Theorem tells us that a^(p-1) ≡ 1 (mod p).
  * Thus, a^(p-2) ≡ a^(-1) (mod p).
  * For M31, p = 2^31-1, so we need to compute a^(2^31-3).

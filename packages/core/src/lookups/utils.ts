@@ -2,6 +2,17 @@ import type { Field, ExtensionOf } from '../fields/fields';
 import { M31 as BaseField } from '../fields/m31';
 import { QM31 as SecureField } from '../fields/qm31';
 
+function fieldOne<F extends Field<F>>(value: F, fallback?: () => F | undefined): F {
+  const ctor = value.constructor;
+  if ('one' in ctor && typeof ctor.one === 'function') {
+    const makeOne = ctor.one as () => F;
+    return makeOne.call(ctor);
+  }
+  const x = value.isZero() ? fallback?.() : value;
+  if (!x) throw Error('Cannot create field one from zero');
+  return x.mul(x.inverse());
+}
+
 /// Univariate polynomial stored as coefficients in the monomial basis.
 export class UnivariatePoly<F extends Field<F>> {
   private coeffs: F[];
@@ -70,18 +81,8 @@ export class UnivariatePoly<F extends Field<F>> {
 
   private static x<F extends Field<F>>(example: F): UnivariatePoly<F> {
     const zero = example.add(example.neg()); // create zero from example
-    
-    // Create one using field's static methods if available
-    let one: F;
-    if ('constructor' in example && 'one' in (example.constructor as any)) {
-      one = (example.constructor as any).one();
-    } else if (!example.isZero()) {
-      one = example.mul(example.inverse()); // create one (x * x^-1 = 1)
-    } else {
-      throw new Error('Cannot create one from zero field element without static one() method');
-    }
-    
-    return new UnivariatePoly([zero, one]);
+
+    return new UnivariatePoly([zero, fieldOne(example)]);
   }
 
   private truncateLeadingZeros(): void {
@@ -126,7 +127,7 @@ export class UnivariatePoly<F extends Field<F>> {
 
     const resultLen = thisClone.coeffs.length + rhsClone.coeffs.length - 1;
     const res: F[] = [];
-    
+
     // Initialize with zeros
     const zero = thisClone.coeffs[0]!.add(thisClone.coeffs[0]!.neg());
     for (let i = 0; i < resultLen; i++) {
@@ -228,23 +229,7 @@ export function eq<F extends Field<F>>(x: F[], y: F[]): F {
     throw new Error('Empty arrays not supported');
   }
 
-  // Create one using the constructor's static method
-  const firstElem = x[0]!;
-  let one: F;
-  
-  // Try to use static one() method if available
-  if ('constructor' in firstElem && 'one' in (firstElem.constructor as any)) {
-    one = (firstElem.constructor as any).one();
-  } else {
-    // Find a non-zero element to create one
-    const nonZeroElement = x.find(elem => !elem.isZero()) || y.find(elem => !elem.isZero());
-    if (nonZeroElement) {
-      one = nonZeroElement.mul(nonZeroElement.inverse()); // x * x^-1 = 1
-    } else {
-      throw new Error('Cannot create field one element - all inputs are zero and no static one() method available');
-    }
-  }
-
+  const one = fieldOne(x[0]!, () => x.find(v => !v.isZero()) ?? y.find(v => !v.isZero()));
   return x.reduce((product, xi, i) => {
     const yi = y[i]!;
     const term = xi.mul(yi).add(one.sub(xi).mul(one.sub(yi)));
@@ -253,29 +238,15 @@ export function eq<F extends Field<F>>(x: F[], y: F[]): F {
 }
 
 /// Computes `eq(0, assignment) * eval0 + eq(1, assignment) * eval1`.
-export function foldMleEvals<F extends Field<F>>(
-  assignment: SecureField, 
-  eval0: F, 
-  eval1: F
-): SecureField {
-  // Convert F elements to SecureField
-  let secureEval0: SecureField;
-  let secureEval1: SecureField;
-  
-  // Check if F is BaseField (M31) and convert accordingly
-  if (eval0 instanceof BaseField) {
-    secureEval0 = SecureField.from(eval0 as unknown as BaseField);
-    secureEval1 = SecureField.from(eval1 as unknown as BaseField);
-  } else if (eval0 instanceof SecureField) {
-    // If F is already SecureField, use directly
-    secureEval0 = eval0 as unknown as SecureField;
-    secureEval1 = eval1 as unknown as SecureField;
-  } else {
-    throw new Error('foldMleEvals currently only supports BaseField (M31) and SecureField (QM31) inputs');
-  }
-  
-  // assignment * (eval1 - eval0) + eval0
-  return assignment.mul(secureEval1.sub(secureEval0)).add(secureEval0);
+export function lift(value: unknown): SecureField {
+  if (value instanceof BaseField) return SecureField.from(value);
+  if (value instanceof SecureField) return value;
+  throw Error('foldMleEvals currently only supports BaseField (M31) and SecureField (QM31) inputs');
+}
+
+export function foldMleEvals<F extends Field<F>>(assignment: SecureField, eval0: F, eval1: F) {
+  const left = lift(eval0);
+  return assignment.mul(lift(eval1).sub(left)).add(left);
 }
 
 /// Projective fraction.
@@ -298,13 +269,13 @@ export class Fraction<N, D> {
 
   isZero(): boolean {
     // Check if numerator is zero and denominator is not zero
-    const num = this.numerator as any;
-    const denom = this.denominator as any;
-    
+    const num = this.numerator as { isZero?(): boolean };
+    const denom = this.denominator as { isZero?(): boolean };
+
     if (typeof num?.isZero === 'function' && typeof denom?.isZero === 'function') {
       return num.isZero() && !denom.isZero();
     }
-    
+
     throw new Error('isZero() requires types with isZero() method');
   }
 
@@ -313,17 +284,17 @@ export class Fraction<N, D> {
     if (!(this.numerator instanceof BaseField) || !(this.denominator instanceof BaseField)) {
       throw new Error('addBaseField requires BaseField numerator and denominator');
     }
-    
+
     const thisNum = this.numerator as BaseField;
     const thisDenom = this.denominator as BaseField;
     const rhsNum = rhs.numerator;
     const rhsDenom = rhs.denominator;
-    
+
     // numerator = rhs.denominator * self.numerator + self.denominator * rhs.numerator
     const numerator = rhsDenom.mul(thisNum).add(thisDenom.mul(rhsNum));
     // denominator = self.denominator * rhs.denominator
     const denominator = thisDenom.mul(rhsDenom);
-    
+
     return new Fraction(numerator, denominator);
   }
 
@@ -332,17 +303,17 @@ export class Fraction<N, D> {
     if (!(this.numerator instanceof SecureField) || !(this.denominator instanceof SecureField)) {
       throw new Error('addSecureField requires SecureField numerator and denominator');
     }
-    
+
     const thisNum = this.numerator as SecureField;
     const thisDenom = this.denominator as SecureField;
     const rhsNum = rhs.numerator;
     const rhsDenom = rhs.denominator;
-    
+
     // numerator = rhs.denominator * self.numerator + self.denominator * rhs.numerator
     const numerator = rhsDenom.mul(thisNum).add(thisDenom.mul(rhsNum));
     // denominator = self.denominator * rhs.denominator
     const denominator = thisDenom.mul(rhsDenom);
-    
+
     return new Fraction(numerator, denominator);
   }
 }
@@ -352,12 +323,12 @@ export function sumBaseFractions(fractions: Fraction<BaseField, BaseField>[]): F
   if (fractions.length === 0) {
     return Fraction.zeroBaseField();
   }
-  
+
   let result = fractions[0]!;
   for (let i = 1; i < fractions.length; i++) {
     result = result.addBaseField(fractions[i]!);
   }
-  
+
   return result;
 }
 
@@ -366,12 +337,12 @@ export function sumSecureFractions(fractions: Fraction<SecureField, SecureField>
   if (fractions.length === 0) {
     return Fraction.zeroSecureField();
   }
-  
+
   let result = fractions[0]!;
   for (let i = 1; i < fractions.length; i++) {
     result = result.addSecureField(fractions[i]!);
   }
-  
+
   return result;
 }
 
@@ -387,7 +358,7 @@ export class Reciprocal<T> {
   add<U extends Field<U>>(rhs: Reciprocal<T>): Fraction<T, T> {
     const x = this.x as unknown as U;
     const rhsX = rhs.x as unknown as U;
-    
+
     return new Fraction(
       x.add(rhsX) as unknown as T,
       x.mul(rhsX) as unknown as T
@@ -398,7 +369,7 @@ export class Reciprocal<T> {
   sub<U extends Field<U>>(rhs: Reciprocal<T>): Fraction<T, T> {
     const x = this.x as unknown as U;
     const rhsX = rhs.x as unknown as U;
-    
+
     return new Fraction(
       rhsX.sub(x) as unknown as T,
       x.mul(rhsX) as unknown as T

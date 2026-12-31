@@ -111,8 +111,10 @@ export function proveGkr(inputs: Layer[]) {
   const [proof] = proveBatch(Blake2sChannel.create(), inputs.map(localLayer));
   return encodeGkr(proof);
 }
-/** Complete the Rust partial verifier by evaluating the supplied input MLEs.
- * Applications using committed inputs must discharge these claims through their PCS. */
+/**
+ * Complete the Rust partial verifier by evaluating the supplied input MLEs.
+ * Applications using committed inputs must discharge these claims through their PCS.
+ */
 export function verifyGkrOrThrow(
   inputs: readonly Layer[],
   bytes: Uint8Array,

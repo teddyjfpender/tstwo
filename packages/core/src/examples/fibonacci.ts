@@ -3,10 +3,10 @@ import { QM31 } from '../fields/qm31';
 import type { ColumnVec } from '../fri';
 import { FrameworkComponent } from '../constraint_framework';
 import type { FrameworkEval, EvalAtRow } from '../constraint_framework';
-import { TreeVec } from '../pcs/utils';
+import type { TreeVec } from '../pcs/utils';
 import { CanonicCoset } from '../poly/circle';
 import { CircleEvaluation } from '../poly/circle/evaluation';
-import { BitReversedOrder } from '../poly/circle/evaluation';
+import type { BitReversedOrder } from '../poly/circle/evaluation';
 import type { SimdBackend } from '../backend/simd';
 export interface FibInput {
   a: M31;
@@ -88,7 +88,7 @@ export function generateTrace(
   const size = 1 << logSize;
   const trace: M31[][] = [];
   for (let i = 0; i < sequenceLength; i++) {
-    trace.push(new Array(size).fill(M31.zero()));
+    trace.push(new Array<M31>(size).fill(M31.zero()));
   }
   for (let vecIndex = 0; vecIndex < inputs.length; vecIndex++) {
     const input = inputs[vecIndex]!;

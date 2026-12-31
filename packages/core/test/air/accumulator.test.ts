@@ -224,7 +224,7 @@ describe('Air Accumulator Module', () => {
     it('should throw error for invalid input arrays', () => {
       expect(() => {
         // Testing invalid input - constructor should validate
-        new (DomainEvaluationAccumulator as any)(null, []);
+        Reflect.construct(DomainEvaluationAccumulator, [null, []]);
       }).toThrow('DomainEvaluationAccumulator: invalid input arrays');
     });
   });

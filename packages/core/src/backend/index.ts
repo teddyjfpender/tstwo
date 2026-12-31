@@ -17,16 +17,16 @@ export type Col<B extends Backend, T> = Column<T>;
 
 export interface Column<T> {
   zeros(len: number): Column<T>;
-  
+
   uninitialized(len: number): Column<T>;
-  
+
   toCpu(): T[];
-  
+
   len(): number;
-  
+
   isEmpty(): boolean;
-  
+
   at(index: number): T;
-  
+
   set(index: number, value: T): void;
 }
