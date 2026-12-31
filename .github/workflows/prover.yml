@@ -31,9 +31,12 @@ jobs:
           RUNS=21 bun run bench:fast >results/bun.txt
           (cd test-equivalence/stark && RUNS=21 cargo run --release --locked) 2>results/rust.txt
           git diff --exit-code -- test-equivalence/stark/vectors
+          STWO_THREADS=1 bun run build:kernels
           bun run build:browser
+          bun run build:public
           node_modules/.bin/playwright-core install chromium
           node bench/cairo-browser.mjs >results/cairo.txt
+          LANES=4 RUNS=2 PUBLIC_ARCHIVE=kernels/target/public.bin bun run bench:cairo:scaling >results/cairo-scaling.jsonl
       - uses: actions/upload-artifact@v4
         with:
           name: prover-${{ matrix.os }}

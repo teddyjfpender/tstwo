@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { arch, cpus, platform } from 'node:os';
 import { cairoCase, suite } from './cairo-cases.mjs';
 import { adaptCairo } from '../packages/cairo/adapter';
 import { executeCairo } from '../packages/cairo/vm';
@@ -28,6 +29,7 @@ function shape(fixture: string) {
     paddedRows, traceCells, interactionCells, largest, largestCells };
 }
 
+const machine = { os: platform(), arch: arch(), cpu: cpus()[0]?.model };
 const selected = process.argv.slice(2);
 for (const fixture of selected.length ? selected : suite) {
   if (!suite.includes(fixture)) throw Error('unsupported scaling case ' + fixture);
@@ -39,8 +41,8 @@ for (const fixture of selected.length ? selected : suite) {
   const output = execFileSync('node', ['bench/cairo-browser.mjs'], {
     env: { ...process.env, CASE: fixture }, encoding: 'utf8',
   });
-  for (const line of output.split('\n')) {
-    if (!line.startsWith('{')) continue;
-    console.log(JSON.stringify({ ...JSON.parse(line), ...dimensions }));
-  }
+  const lines = output.split('\n').filter(line => line.startsWith('{'));
+  if (lines.length !== Number(process.env.RUNS ?? 2)) throw Error('missing results for ' + fixture);
+  for (const [run, line] of lines.entries())
+    console.log(JSON.stringify({ machine, run, ...JSON.parse(line), ...dimensions }));
 }

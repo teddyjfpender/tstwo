@@ -80,6 +80,14 @@ jobs:
         if: matrix.engine == 'chromium'
         run: SOFTWARE=1 LOW_MEMORY=1 node bench/browser.mjs
 
+      - name: Measure the cold all-opcode worker and check the Rust proof
+        if: matrix.engine == 'chromium'
+        run: |
+          STWO_THREADS=1 bun run build:kernels
+          bun run build:browser
+          bun run build:public
+          LANES=4 RUNS=1 PUBLIC_ARCHIVE=kernels/target/public.bin bun run bench:cairo:scaling all_opcode_components
+
   models:
     runs-on: ubuntu-24.04
     permissions:
