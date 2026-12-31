@@ -40,6 +40,7 @@ export async function createProver({
     failures: 0,
     bufferBytes: 0,
     readBytes: 0,
+    readByStage: [0, 0, 0, 0, 0, 0],
   };
   try {
     const gpu = (globalThis.navigator as { gpu?: GPU } | undefined)?.gpu;
@@ -105,6 +106,7 @@ export async function createProver({
     const out = alloc(3, data.byteLength, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     stats.bufferBytes = pool.reduce((sum, b) => sum + b.size, 0);
     stats.readBytes += data.byteLength;
+    stats.readByStage[kind] = stats.readByStage[kind]! + data.byteLength;
     if (kind === 1) d.queue.writeBuffer(a, 0, data, 0, aux[0] || data.length);
     d.queue.writeBuffer(b, 0, aux);
     d.queue.writeBuffer(u, 0, params);

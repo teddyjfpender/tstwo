@@ -5,8 +5,9 @@ import { brotliDecompressSync } from 'node:zlib';
 
 const fixtures = 'packages/cairo/vectors/';
 const cases = JSON.parse(brotliDecompressSync(readFileSync(fixtures + 'executions.json.br')));
-const expected = JSON.parse(readFileSync(fixtures + 'proofs.json')).bitwise;
-const program = cases.find(c => c.name === 'bitwise').program;
+const fixture = process.env.CASE ?? 'bitwise';
+const expected = JSON.parse(readFileSync(fixtures + 'proofs.json'))[fixture];
+const program = cases.find(c => c.name === fixture).program;
 const worker = `
 import { createCairoProver, enableProverKernels, checkCairoExecution } from './browser.js';
 onmessage = async ({ data }) => {
@@ -27,7 +28,7 @@ onmessage = async ({ data }) => {
     }
   } catch (e) { postMessage({ error: String(e) + ' ' + e.stack }); }
 };`;
-const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, args: process.env.SOFTWARE === '1' ? ['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-vulkan-surface'] : [] });
 try {
   const page = await browser.newPage();
   page.on("console", msg => console.log(msg.text()));
@@ -45,7 +46,7 @@ try {
   const gpu = process.env.GPU === '1';
   const results = await page.evaluate(data => new Promise((resolve, reject) => {
     const worker = new Worker('/worker.js', { type: 'module' }), results = [];
-    setTimeout(() => { worker.terminate(); reject(Error("Cairo worker timed out")); }, 300000);
+    setTimeout(() => { worker.terminate(); reject(Error("Cairo worker timed out")); }, 900000);
     worker.onerror = e => reject(Error(e.message));
     worker.onmessage = ({ data: value }) => {
       if (value.error) return reject(Error(value.error));
@@ -53,7 +54,7 @@ try {
       if (results.length === data.runs) { worker.terminate(); resolve(results); }
     };
     worker.postMessage(data);
-  }), { program, gpu, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs: 2 });
+  }), { program, gpu, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs: Number(process.env.RUNS ?? 2) });
   for (const result of results) {
     if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
     delete result.coverage;
