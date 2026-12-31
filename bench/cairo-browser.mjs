@@ -1,13 +1,10 @@
 // Exercise the shipped modules inside a real dedicated worker with no Node globals.
 import { chromium } from 'playwright-core';
 import { readFileSync, readSync, fstatSync, openSync, closeSync, writeFileSync } from 'node:fs';
-import { brotliDecompressSync } from 'node:zlib';
+import { cairoCase } from './cairo-cases.mjs';
 
-const fixtures = 'packages/cairo/vectors/';
-const cases = JSON.parse(brotliDecompressSync(readFileSync(fixtures + 'executions.json.br')));
 const fixture = process.env.CASE ?? 'bitwise';
-const expected = JSON.parse(readFileSync(fixtures + 'proofs.json'))[fixture];
-const program = cases.find(c => c.name === fixture).program;
+const { expected, program } = cairoCase(fixture);
 const lanes = Number(process.env.LANES ?? 1);
 const runs = Number(process.env.RUNS ?? 2);
 const hardware = process.env.HARDWARE === '1';
@@ -64,11 +61,13 @@ onmessage = async ({ data }) => {
       });
       const end = performance.now(), ms = end - start;
       stages.push(['finish', end - previous]);
+      const verify = performance.now();
       checkCairoExecution(program, json, { powBits: 8, queries: 18, pedersen: false });
+      const verifyMs = performance.now() - verify;
       const digest = await crypto.subtle.digest('SHA-256', bincode);
       const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
       if (i + 1 === data.runs) prover.close();
-      postMessage({ ms, publicBytes, stages, cold: i === 0, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
+      postMessage({ ms, verifyMs, publicBytes, stages, cold: i === 0, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
     }
   } catch (e) { postMessage({ error: String(e) + ' ' + e.stack }); }
 };`;
@@ -117,8 +116,11 @@ try {
     if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
     delete result.coverage;
     const readback = result.stats.readBytes - previousRead;
-    console.log(JSON.stringify({ fixture, lanes, chromium: browser.version(), readback, ...result }));
-    if (result.bytes !== expected.bytes || result.sha256 !== expected.sha256) throw Error('Rust proof mismatch');
+    const reference = expected ?? results[0];
+    if (result.bytes !== reference.bytes || result.sha256 !== reference.sha256)
+      throw Error(expected ? 'Rust proof mismatch' : 'non-deterministic proof');
+    const parity = expected ? 'rust' : 'execution-only';
+    console.log(JSON.stringify({ fixture, lanes, chromium: browser.version(), readback, parity, ...result }));
     if (gpu && (!result.stats.trees || result.stats.failures)) throw Error('GPU missing or failed');
     if (gpu && fixture === 'all_opcode_components' && !process.env.BROWSER_BUILD) {
       const {readByStage,readBytes,transforms,air,quotient,fold,scan} = result.stats;
