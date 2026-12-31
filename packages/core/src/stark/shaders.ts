@@ -6,7 +6,7 @@ const bindings = `
 @group(0) @binding(1) var<storage, read> aux: array<u32>;
 @group(0) @binding(2) var<uniform> p: vec4u;
 `;
-export const transformShader = bindings + `
+const field = bindings + `
 const P = 2147483647u;
 fn reduce(a:u32) -> u32 { return select(a, a-P, a>=P); }
 fn add(a:u32,b:u32) -> u32 { return reduce(a+b); }
@@ -20,6 +20,8 @@ fn mul(a:u32,b:u32) -> u32 {
   let lo=u*v;
   return add(add(reduce((lo&P)+(lo>>31u)),x*y*2u),reduce(((mid&32767u)<<16u)+(mid>>15u)));
 }
+`;
+export const transformShader = field + `
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id:vec3u) {
   if(id.x>=p.x/2u){return;}
@@ -55,7 +57,10 @@ fn rot(x:vec4u,n:u32)->vec4u {return (x>>vec4u(n))|(x<<vec4u(32u-n));}
 fn main(@builtin(global_invocation_id) id:vec3u) {
   let i=id.x;
   if(i>=p.x){return;}
-  let base=8u*(p.x+i);
+  // Fused FRI leaves read the folded line directly from the arena.
+  let fused = (p.w & 0x80000000u)!=0u;
+  let skip=select(0u,p.w&0x7fffffffu,fused);
+  let base=skip+8u*(p.x+i);
   let width=p.y+p.z;
   var l=A^vec4u(0x01010020u,0u,0u,0u);
   var r=B;
@@ -63,7 +68,8 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     var m:array<u32,16>;
     for(var j=0u;j<16u;j++){
       m[j]=0u; let w=j+k;
-      if(w<p.z){m[j]=data[2u*base+w];}
+      if(w<p.z){m[j]=data[2u*base-skip+w];}
+      else if(fused && w<width){m[j]=data[4u*i+w];}
       else if(w<width){m[j]=aux[p.w+i*p.y+w-p.z];}
     }
     var a=l;var b=r;var c=A;
@@ -79,4 +85,141 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     l=l^a^c;r=r^b^d;
   }
   for(var j=0u;j<4u;j++){data[base+j]=l[j];data[base+4u+j]=r[j];}
+}`;
+
+// Four M31 limbs per QM31. Registers use the same basis as the SIMD kernels.
+const extension = field + `
+fn plus(a:vec4u,b:vec4u)->vec4u {let v=a+b;return min(v,v-vec4u(P));}
+fn minus(a:vec4u,b:vec4u)->vec4u {let v=a+vec4u(P)-b;return min(v,v-vec4u(P));}
+fn scale(a:vec4u,b:u32)->vec4u{return vec4u(mul(a.x,b),mul(a.y,b),mul(a.z,b),mul(a.w,b));}
+fn prod(a:vec4u,b:vec4u)->vec4u{
+ let x=sub(mul(a.z,b.z),mul(a.w,b.w));
+ let y=add(mul(a.z,b.w),mul(a.w,b.z));
+ return vec4u(add(sub(mul(a.x,b.x),mul(a.y,b.y)),sub(add(x,x),y)),
+ add(add(mul(a.x,b.y),mul(a.y,b.x)),add(add(y,y),x)),
+ add(sub(mul(a.x,b.z),mul(a.y,b.w)),sub(mul(a.z,b.x),mul(a.w,b.y))),
+ add(add(mul(a.x,b.w),mul(a.y,b.z)),add(mul(a.z,b.y),mul(a.w,b.x))));
+}
+fn q(i:u32)->vec4u{return vec4u(aux[i],aux[i+1u],aux[i+2u],aux[i+3u]);}
+fn writeQ(i:u32,v:vec4u){for(var h=0u;h<4u;h++){data[4u*i+h]=v[h];}}
+`;
+
+export const foldShader = extension + `
+fn fold(pos:u32,tw:u32)->vec4u{
+ let a=q(pos); let b=q(pos+4u);
+ return plus(plus(a,b),prod(scale(minus(a,b),tw),q(0u)));
+}
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+ let i=id.x; if(i>=p.x){return;}
+ var v=vec4u(0u);
+ if(p.y!=0u){
+   v=fold(8u+8u*i,aux[8u+16u*p.x+i]);
+   if(p.z!=0u){v=prod(v,q(4u));}
+ }
+ if(p.w!=0u){v=plus(v,fold(8u+8u*(p.x+i),aux[8u+17u*p.x+i]));}
+ writeQ(i,v);
+}`;
+
+export const quotientShader = extension + `
+fn inv(x:u32)->u32{
+ var v=x;for(var k=29;k>=0;k--){v=mul(v,v);if(k!=1){v=mul(v,x);}}return v;
+}
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u){
+ let i=id.x;if(i>=p.x){return;}
+ let X=aux[p.z+i];let Y=aux[p.z+p.x+i];
+ var v=vec4u(0u);var off=0u;
+ for(var g=0u;g<p.y;g++){
+   let x=q(off);let y=q(off+4u);let a=sub(x.x,X);let b=sub(y.x,Y);
+   let r=sub(sub(mul(a,y.z),mul(x.y,y.w)),sub(mul(b,x.z),mul(y.y,x.w)));
+   let s=sub(add(mul(a,y.w),mul(x.y,y.z)),add(mul(b,x.w),mul(y.y,x.z)));
+   let norm=add(mul(r,r),mul(s,s));
+   if(norm==0u){writeQ(i,vec4u(P));return;}
+   let d=inv(norm);
+   let slope=q(off+8u);let intercept=q(off+12u);
+   let power=q(off+16u);let width=aux[off+20u];off+=21u;
+   var sum=vec4u(0u);
+   for(var j=0u;j<width;j++){
+     sum=plus(sum,scale(q(off),aux[p.z+(2u+aux[off+4u])*p.x+i]));
+     off+=5u;
+   }
+   let num=minus(sum,plus(scale(slope,Y),intercept));
+   v=plus(prod(v,power),prod(num,vec4u(mul(r,d),sub(0u,mul(s,d)),0u,0u)));
+ }
+ writeQ(i,v);
+}`;
+
+// One invocation accumulates all LogUp pairs for a multiplicity table.
+// No intermediate extension-field columns are written to global memory.
+export const airShader = extension + `
+fn denom(off:u32,pos:u32)->vec4u{
+ var d=q(off);
+ for(var k=0u;k<p.y;k++){d=plus(d,scale(q(off+4u*(1u+k)),aux[pos+k*p.x]));}
+ return d;
+}
+fn vertical(off:u32)->vec4u{return vec4u(aux[off],aux[off+p.x],aux[off+2u*p.x],aux[off+3u*p.x]);}
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u){
+ let i=id.x;if(i>=p.x){return;}
+ let stride=4u*(1u+p.y);let groups=(p.z+p.w-1u)/p.w;
+ let weights=5u+stride*p.z;let pos=weights+4u*groups+i;
+ let mult=pos+p.y*p.x;let lookup=mult+p.z*p.x;
+ var prev=vec4u(0u);var sum=vec4u(0u);
+ for(var j=0u;j<groups;j++){
+   let k=j*p.w;
+   let cur=vertical(lookup+4u*j*p.x);
+   var delta=minus(cur,prev);
+   if(j+1u==groups){delta=plus(minus(delta,vertical(lookup+4u*groups*p.x)),q(0u));}
+   prev=cur;
+   let d=denom(5u+k*stride,pos);
+   let a=aux[mult+k*p.x];
+   var term=prod(delta,d);
+   if(p.w==2u && k+1u<p.z){
+     let e=denom(5u+(k+1u)*stride,pos);
+     term=plus(prod(term,e),plus(scale(e,a),scale(d,aux[mult+(k+1u)*p.x])));
+   }else{term.x=add(term.x,a);}
+   sum=plus(sum,prod(term,q(weights+4u*j)));
+ }
+ let v=scale(sum,aux[4u]);
+ for(var h=0u;h<4u;h++){data[h*p.x+i]=v[h];}
+}`;
+
+// Three dispatches over one storage buffer. Scan 128-row segments in
+// circle order, prefix their totals, then add each segment's carry.
+export const scanShader = extension + `
+fn circle(i:u32)->u32 {
+ let j=select(i>>1u,p.y-1u-(i>>1u),(i&1u)!=0u);
+ return reverseBits(j)>>(32u-p.z);
+}
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+ let i=id.x;if(i>=p.x){return;}
+ let base=4u*p.y;
+ if(p.w==0u){
+   var v=vec4u(0u);
+   for(var k=0u;k<128u;k++){
+     let j=circle(128u*i+k);
+     for(var h=0u;h<4u;h++){
+       let pos=h*p.y+j;
+       v[h]=add(v[h],sub(aux[4u+pos],aux[h]));
+       data[pos]=v[h];
+     }
+   }
+   writeQ(p.y+i,v);
+ }else if(p.w==1u){
+   var carry=vec4u(0u);
+   for(var b=0u;b<p.y/128u;b++){
+     for(var h=0u;h<4u;h++){
+       let pos=base+4u*b+h;
+       let value=data[pos];data[pos]=carry[h];carry[h]=add(carry[h],value);
+     }
+   }
+ }else{
+   let j=circle(i);
+   for(var h=0u;h<4u;h++){
+     let pos=h*p.y+j;
+     data[pos]=add(data[pos],data[base+4u*(i/128u)+h]);
+   }
+ }
 }`;
