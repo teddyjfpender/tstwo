@@ -132,6 +132,76 @@ the Rust bincode length and SHA-256. The prior column is a single sample.
 Shared load varied, with a separate eight-lane bitwise trial taking 11.82 s.
 These are CPU measurements and do not guarantee a ten-second deadline.
 
+### Scaling by program size and execution
+
+Run the three build commands above, then choose a workload. These commands
+write one JSON record per proof, with first and subsequent calls separated.
+
+```sh
+export PUBLIC_ARCHIVE=kernels/target/public.bin LANES=8 RUNS=2
+bun run bench:cairo:scaling > scaling.jsonl
+bun run bench:cairo:scaling all_opcode_components bitwise-iterations-4096
+SHAPES_ONLY=1 bun run bench:cairo:scaling
+```
+
+Each case starts a fresh Chromium process. The sizing pass runs outside the
+browser. The timed worker receives only the program. The harness checks each
+execution and records verification time separately. The seven pinned programs
+must match the Rust bincode size and SHA-256. The seven generated variants
+have no Rust vectors. They must verify and produce the same bytes by length
+and SHA-256 on repeat. Pedersen and all_builtins require the separate, larger
+Pedersen profile and are excluded from this browser suite.
+
+Use the 52-word bitwise program as the control. It runs 50 loop iterations.
+The iterations cases change its loop count in place. The words cases append
+unexecuted zero words to public memory. The linear cases insert two-word
+`ap += 0` instructions before the final return. Comparing words and linear
+at the same size isolates the added cost of executing the extra instructions
+from the cost of committing a larger program. Serialized JSON sizes also vary.
+
+- Words count compiled field elements. Steps include the final VM trace row.
+- Padded rows sum component heights. Trace cells sum height times trace width.
+  Interaction cells count the four base-field columns for each lookup batch
+  at the component height. Neither count includes the public tree, polynomial
+  extensions or scratch memory.
+- The largest component is ranked by trace cells. Stage timings include
+  computation since the previous progress event. The interaction stage is
+  separate from the preceding lookup generation stage.
+
+[Raw scaling results](bench/measurements/cairo-scaling.json) from a shared
+Linux runner with eight WASM lanes at revision `b9e7fbf`. Each row is a single
+cold/warm pair. Timing varies with host load, which included compilation
+during some samples. These are exploratory observations. The subsequent
+arithmetic and FFT changes were measured separately on all_opcode_components.
+
+| Case | Words | Steps | Trace M cells | Interaction M cells | Cold s | Warm s | Proof bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| all_opcode_components | 1,333 | 1,495 | 18.81 | 40.84 | 22.88 | 21.53 | 452,350 |
+| range_check_bits_96 | 41 | 323 | 1.80 | 7.12 | 9.28 | 5.19 | 252,314 |
+| range_check_bits_128 | 41 | 323 | 1.80 | 7.12 | 9.10 | 5.13 | 254,746 |
+| add_mod | 345 | 10,423 | 2.16 | 7.45 | 10.88 | 6.89 | 294,370 |
+| mul_mod | 345 | 10,423 | 2.20 | 7.52 | 10.09 | 12.91 | 320,790 |
+| poseidon | 58 | 873 | 3.56 | 9.13 | 31.42 | 17.10 | 350,262 |
+| bitwise | 52 | 673 | 1.81 | 7.14 | 8.49 | 4.33 | 261,798 |
+| bitwise-iterations-1 | 52 | 36 | 1.79 | 7.12 | 6.57 | 6.44 | 251,690 |
+| bitwise-iterations-512 | 52 | 6,679 | 2.06 | 7.35 | 9.27 | 7.78 | 259,226 |
+| bitwise-iterations-4096 | 52 | 53,271 | 3.98 | 9.06 | 17.35 | 14.14 | 260,426 |
+| bitwise-words-1024 | 1,024 | 673 | 1.81 | 7.14 | 8.15 | 6.52 | 301,250 |
+| bitwise-words-8192 | 8,192 | 673 | 1.84 | 7.17 | 9.25 | 4.84 | 557,286 |
+| bitwise-linear-1024 | 1,024 | 1,159 | 1.84 | 7.16 | 7.51 | 7.79 | 289,406 |
+| bitwise-linear-8192 | 8,192 | 4,743 | 2.04 | 7.33 | 12.85 | 7.42 | 567,726 |
+
+The all-opcode case has 1,495 VM steps, but the 16-column XOR table at
+height 2²⁰ accounts for 16,777,216 trace cells. Its eight lookup batches
+add another 33,554,432 interaction cells. By comparison, the 53,271-step
+bitwise loop has under four million trace cells in total. To compare scaling,
+group by component mix and padded height before using steps as a predictor.
+
+CI runs one four-lane cold all-opcode proof and checks the Rust digest.
+The scheduled prover workflow saves the full four-lane sweep on Linux and
+macOS in `results/cairo-scaling.jsonl`. Timings are diagnostic and the checks
+enforce correctness without a speed threshold on shared runners.
+
 ### Decisions informed by Stwo-zig
 
 - [Metal sessions](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_metal/README.md)

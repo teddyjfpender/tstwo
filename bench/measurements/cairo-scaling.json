@@ -1,0 +1,727 @@
+{
+  "environment": "Shared Linux x86_64 AMD EPYC 9V74, Chromium 137.0.7151.0, eight WASM SIMD lanes, WebGPU disabled",
+  "unit": "ms",
+  "config": {
+    "queries": 18,
+    "powBits": 8,
+    "publicArchiveBytes": 255852544
+  },
+  "implementation": "b9e7fbfe234e0f24e2991b18c148f7c0ad4a7033",
+  "method": "One fresh browser per fixture. First call includes local public range reads. Second call reuses public preprocessing only. Worker, WASM initialization, offline build and verification excluded. Exploratory, shared CPU with variable load including compilation during some runs.",
+  "cases": {
+    "all_opcode_components": {
+      "parity": "rust",
+      "words": 1333,
+      "programBytes": 23449,
+      "steps": 1495,
+      "components": 48,
+      "paddedRows": 2832432,
+      "traceCells": 18812400,
+      "interactionCells": 40843072,
+      "largest": "verify_bitwise_xor_12",
+      "largestCells": 16777216,
+      "bytes": 452350,
+      "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+      "cold": {
+        "ms": 22877.735,
+        "verifyMs": 700.13,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1670.915,
+          "witness": 503.49,
+          "preprocessing": 0.09,
+          "trace committed": 3105.34,
+          "grind": 267.1,
+          "logup": 1333.115,
+          "interaction": 3439.695,
+          "composition": 5611.54,
+          "samples": 570.625,
+          "quotients": 2095.99,
+          "fri": 4033.925,
+          "finish": 245.91
+        }
+      },
+      "warm": {
+        "ms": 21529.785,
+        "verifyMs": 497.16,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 432.205,
+          "preprocessing": 0.14,
+          "trace committed": 3263.7,
+          "grind": 437.81,
+          "logup": 1304.44,
+          "interaction": 3845.3,
+          "composition": 5150.88,
+          "samples": 620.33,
+          "quotients": 1400.125,
+          "fri": 4493.82,
+          "finish": 581.035
+        }
+      }
+    },
+    "range_check_bits_96": {
+      "parity": "rust",
+      "words": 41,
+      "programBytes": 1223,
+      "steps": 323,
+      "components": 33,
+      "paddedRows": 1777968,
+      "traceCells": 1797952,
+      "interactionCells": 7123648,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 252314,
+      "sha256": "ca1978d20df96c8646d994669ebc8bb565212efd87567bce5e65d99f3eb868f7",
+      "cold": {
+        "ms": 9276.96,
+        "verifyMs": 93.66,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 2143.04,
+          "witness": 76.475,
+          "preprocessing": 0.105,
+          "trace committed": 1288.385,
+          "grind": 523.155,
+          "logup": 269.32,
+          "interaction": 449.775,
+          "composition": 1274.815,
+          "samples": 312.02,
+          "quotients": 728.765,
+          "fri": 2113.815,
+          "finish": 97.29
+        }
+      },
+      "warm": {
+        "ms": 5191.65,
+        "verifyMs": 78.68,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 22.595,
+          "preprocessing": 0.04,
+          "trace committed": 683.72,
+          "grind": 368.065,
+          "logup": 206.21,
+          "interaction": 422.815,
+          "composition": 909.05,
+          "samples": 264.06,
+          "quotients": 466.965,
+          "fri": 1721.985,
+          "finish": 126.145
+        }
+      }
+    },
+    "range_check_bits_128": {
+      "parity": "rust",
+      "words": 41,
+      "programBytes": 1223,
+      "steps": 323,
+      "components": 33,
+      "paddedRows": 1777968,
+      "traceCells": 1798272,
+      "interactionCells": 7123392,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 254746,
+      "sha256": "64ef2ef083a2902b30e9bf536c3ece2d2b5644d894ee512b1f0e69b9aa442665",
+      "cold": {
+        "ms": 9102.96,
+        "verifyMs": 485.495,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1517.815,
+          "witness": 54.765,
+          "preprocessing": 0.065,
+          "trace committed": 653.015,
+          "grind": 486.385,
+          "logup": 732.41,
+          "interaction": 837.19,
+          "composition": 1515.495,
+          "samples": 313.895,
+          "quotients": 809.465,
+          "fri": 2094.935,
+          "finish": 87.525
+        }
+      },
+      "warm": {
+        "ms": 5130.365,
+        "verifyMs": 80.045,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 31.295,
+          "preprocessing": 0.04,
+          "trace committed": 504.265,
+          "grind": 192.875,
+          "logup": 154.05,
+          "interaction": 588.49,
+          "composition": 1389.255,
+          "samples": 251.925,
+          "quotients": 402.67,
+          "fri": 1527.73,
+          "finish": 87.77
+        }
+      }
+    },
+    "add_mod": {
+      "parity": "rust",
+      "words": 345,
+      "programBytes": 8165,
+      "steps": 10423,
+      "components": 33,
+      "paddedRows": 1798688,
+      "traceCells": 2163984,
+      "interactionCells": 7452800,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 294370,
+      "sha256": "ffe5e5e104be18125414193dae7dda5c0d5b832d26f1ec4aaad6141dacaa09f3",
+      "cold": {
+        "ms": 10883.51,
+        "verifyMs": 375.905,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1247.755,
+          "witness": 1075.58,
+          "preprocessing": 0.055,
+          "trace committed": 997.1,
+          "grind": 708.755,
+          "logup": 864.955,
+          "interaction": 1031.555,
+          "composition": 1964.635,
+          "samples": 252.025,
+          "quotients": 729.205,
+          "fri": 1925.23,
+          "finish": 86.66
+        }
+      },
+      "warm": {
+        "ms": 6894.405,
+        "verifyMs": 323.39,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 237.4,
+          "preprocessing": 0.09,
+          "trace committed": 473.43,
+          "grind": 383.815,
+          "logup": 793.205,
+          "interaction": 589.84,
+          "composition": 1761.685,
+          "samples": 292.85,
+          "quotients": 626.22,
+          "fri": 1618.89,
+          "finish": 116.98
+        }
+      }
+    },
+    "mul_mod": {
+      "parity": "rust",
+      "words": 345,
+      "programBytes": 8160,
+      "steps": 10423,
+      "components": 33,
+      "paddedRows": 1798688,
+      "traceCells": 2204688,
+      "interactionCells": 7521408,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 320790,
+      "sha256": "5e810f1132be286d2181a38adb3f28ea0c5405674d2ee0a20083947949b3cd47",
+      "cold": {
+        "ms": 10089.34,
+        "verifyMs": 559.925,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1283.995,
+          "witness": 452.9,
+          "preprocessing": 0.055,
+          "trace committed": 540.64,
+          "grind": 1713.43,
+          "logup": 629.11,
+          "interaction": 557.045,
+          "composition": 1716.205,
+          "samples": 261.36,
+          "quotients": 827.805,
+          "fri": 1980.675,
+          "finish": 126.12
+        }
+      },
+      "warm": {
+        "ms": 12907.675,
+        "verifyMs": 597.94,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 421.09,
+          "preprocessing": 0.035,
+          "trace committed": 1063.82,
+          "grind": 2360.43,
+          "logup": 640.555,
+          "interaction": 636.98,
+          "composition": 2622.935,
+          "samples": 480.62,
+          "quotients": 732.955,
+          "fri": 3669.25,
+          "finish": 279.005
+        }
+      }
+    },
+    "poseidon": {
+      "parity": "rust",
+      "words": 58,
+      "programBytes": 1675,
+      "steps": 873,
+      "components": 38,
+      "paddedRows": 1798016,
+      "traceCells": 3562256,
+      "interactionCells": 9128832,
+      "largest": "cube_252",
+      "largestCells": 1155072,
+      "bytes": 350262,
+      "sha256": "37543832a6fda993501210b8b7541f2887770447485da383ba381535c27ad55f",
+      "cold": {
+        "ms": 31418.74,
+        "verifyMs": 3242.275,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 2971.19,
+          "witness": 3826.675,
+          "preprocessing": 0.065,
+          "trace committed": 1326.6,
+          "grind": 1049.125,
+          "logup": 4930.51,
+          "interaction": 1471.075,
+          "composition": 10315.205,
+          "samples": 894.37,
+          "quotients": 1552.445,
+          "fri": 2529.005,
+          "finish": 552.475
+        }
+      },
+      "warm": {
+        "ms": 17101.07,
+        "verifyMs": 2596.405,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 2658.185,
+          "preprocessing": 0.055,
+          "trace committed": 1400.905,
+          "grind": 440.405,
+          "logup": 2567.23,
+          "interaction": 976.465,
+          "composition": 5076.7,
+          "samples": 447.35,
+          "quotients": 1291.225,
+          "fri": 2125.85,
+          "finish": 116.7
+        }
+      }
+    },
+    "bitwise": {
+      "parity": "rust",
+      "words": 52,
+      "programBytes": 1394,
+      "steps": 673,
+      "components": 33,
+      "paddedRows": 1778496,
+      "traceCells": 1809872,
+      "interactionCells": 7135360,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 261798,
+      "sha256": "80340b3102514175a44d1e663b429f82f5c80ea70742998c47dff6e1660714dc",
+      "cold": {
+        "ms": 8485.2,
+        "verifyMs": 80.625,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1579.785,
+          "witness": 94.725,
+          "preprocessing": 0.14,
+          "trace committed": 638.24,
+          "grind": 443.885,
+          "logup": 531.05,
+          "interaction": 622.66,
+          "composition": 1421.78,
+          "samples": 344.71,
+          "quotients": 630.71,
+          "fri": 2094.465,
+          "finish": 83.05
+        }
+      },
+      "warm": {
+        "ms": 4333.56,
+        "verifyMs": 64.73,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 47.09,
+          "preprocessing": 0.035,
+          "trace committed": 608.435,
+          "grind": 110.025,
+          "logup": 192.495,
+          "interaction": 398.695,
+          "composition": 870.37,
+          "samples": 213.14,
+          "quotients": 585.94,
+          "fri": 1219.46,
+          "finish": 87.875
+        }
+      }
+    },
+    "bitwise-iterations-1": {
+      "parity": "execution-only",
+      "words": 52,
+      "programBytes": 1393,
+      "steps": 36,
+      "components": 33,
+      "paddedRows": 1777440,
+      "traceCells": 1785968,
+      "interactionCells": 7115200,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 251690,
+      "sha256": "ed38711aa4197204d2a17ef1f0d3d26439c14a86375eea4084a54eb7fcd26ce1",
+      "cold": {
+        "ms": 6568.61,
+        "verifyMs": 86.485,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 897.655,
+          "witness": 35.365,
+          "preprocessing": 0.045,
+          "trace committed": 736,
+          "grind": 367.37,
+          "logup": 240.775,
+          "interaction": 496.225,
+          "composition": 1365.77,
+          "samples": 354.74,
+          "quotients": 530.625,
+          "fri": 1444.01,
+          "finish": 100.03
+        }
+      },
+      "warm": {
+        "ms": 6440.85,
+        "verifyMs": 54.235,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 10.485,
+          "preprocessing": 0.245,
+          "trace committed": 380.53,
+          "grind": 434.52,
+          "logup": 494.09,
+          "interaction": 460.255,
+          "composition": 927.48,
+          "samples": 222.915,
+          "quotients": 700.385,
+          "fri": 2684.65,
+          "finish": 125.295
+        }
+      }
+    },
+    "bitwise-iterations-512": {
+      "parity": "execution-only",
+      "words": 52,
+      "programBytes": 1395,
+      "steps": 6679,
+      "components": 33,
+      "paddedRows": 1790528,
+      "traceCells": 2055120,
+      "interactionCells": 7353984,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 259226,
+      "sha256": "05b45d745bb1eea27d33a6ef818c1c0eb9d6a7db5cba29ad74cb52f232f55894",
+      "cold": {
+        "ms": 9271.415,
+        "verifyMs": 388.105,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1160.75,
+          "witness": 445.04,
+          "preprocessing": 0.255,
+          "trace committed": 1325.69,
+          "grind": 61.26,
+          "logup": 487.555,
+          "interaction": 604.185,
+          "composition": 1558.06,
+          "samples": 231.045,
+          "quotients": 694.665,
+          "fri": 2539.155,
+          "finish": 163.755
+        }
+      },
+      "warm": {
+        "ms": 7779.945,
+        "verifyMs": 223.155,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 194.915,
+          "preprocessing": 0.09,
+          "trace committed": 973.315,
+          "grind": 42.94,
+          "logup": 625.785,
+          "interaction": 718.2,
+          "composition": 2023.575,
+          "samples": 295.4,
+          "quotients": 886.485,
+          "fri": 1912.15,
+          "finish": 107.09
+        }
+      }
+    },
+    "bitwise-iterations-4096": {
+      "parity": "execution-only",
+      "words": 52,
+      "programBytes": 1396,
+      "steps": 53271,
+      "components": 33,
+      "paddedRows": 1883712,
+      "traceCells": 3983312,
+      "interactionCells": 9059968,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 260426,
+      "sha256": "c45108fb7caeef521c30bc7d123095ada6d2d9aab77dab87f7e73342401b2167",
+      "cold": {
+        "ms": 17351.265,
+        "verifyMs": 938.31,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 868.44,
+          "witness": 1237.855,
+          "preprocessing": 0.05,
+          "trace committed": 906.78,
+          "grind": 1115.125,
+          "logup": 2570.1,
+          "interaction": 808.35,
+          "composition": 6059.095,
+          "samples": 483.43,
+          "quotients": 912.945,
+          "fri": 2295.885,
+          "finish": 93.21
+        }
+      },
+      "warm": {
+        "ms": 14141.105,
+        "verifyMs": 736.62,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 1467.74,
+          "preprocessing": 0.04,
+          "trace committed": 646.085,
+          "grind": 812.73,
+          "logup": 2324.65,
+          "interaction": 748.265,
+          "composition": 4669.355,
+          "samples": 450.225,
+          "quotients": 962.74,
+          "fri": 1951.38,
+          "finish": 107.895
+        }
+      }
+    },
+    "bitwise-words-1024": {
+      "parity": "execution-only",
+      "words": 1024,
+      "programBytes": 7226,
+      "steps": 673,
+      "components": 33,
+      "paddedRows": 1778624,
+      "traceCells": 1811920,
+      "interactionCells": 7137408,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 301250,
+      "sha256": "2fbfcd40895b7e9bc3784e9bc81c53dc3044cb0eba4f088f64a0972f77a4bc18",
+      "cold": {
+        "ms": 8150.35,
+        "verifyMs": 111.61,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1034.925,
+          "witness": 126.94,
+          "preprocessing": 0.3,
+          "trace committed": 1027.055,
+          "grind": 471.4,
+          "logup": 414.845,
+          "interaction": 500.105,
+          "composition": 1437.775,
+          "samples": 248.305,
+          "quotients": 536.73,
+          "fri": 2083.715,
+          "finish": 268.255
+        }
+      },
+      "warm": {
+        "ms": 6520.825,
+        "verifyMs": 113.785,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 43.22,
+          "preprocessing": 0.075,
+          "trace committed": 461.225,
+          "grind": 438.87,
+          "logup": 203.48,
+          "interaction": 460.93,
+          "composition": 1643.95,
+          "samples": 299.775,
+          "quotients": 822.49,
+          "fri": 1933.69,
+          "finish": 213.12
+        }
+      }
+    },
+    "bitwise-words-8192": {
+      "parity": "execution-only",
+      "words": 8192,
+      "programBytes": 50234,
+      "steps": 673,
+      "components": 33,
+      "paddedRows": 1780416,
+      "traceCells": 1840592,
+      "interactionCells": 7166080,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 557286,
+      "sha256": "49b420ab0d2f3e4852dd6df3bfe48a360208661b37d4bdf75ddfceab168f4174",
+      "cold": {
+        "ms": 9249.585,
+        "verifyMs": 366.83,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1751.08,
+          "witness": 109.03,
+          "preprocessing": 0.085,
+          "trace committed": 660.12,
+          "grind": 249.385,
+          "logup": 790.14,
+          "interaction": 691.94,
+          "composition": 1448,
+          "samples": 289.98,
+          "quotients": 617.04,
+          "fri": 2312.355,
+          "finish": 330.43
+        }
+      },
+      "warm": {
+        "ms": 4837.865,
+        "verifyMs": 196.785,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 51.215,
+          "preprocessing": 0.04,
+          "trace committed": 362.745,
+          "grind": 140.545,
+          "logup": 212.89,
+          "interaction": 401.68,
+          "composition": 1109.965,
+          "samples": 265.89,
+          "quotients": 405.595,
+          "fri": 1679.98,
+          "finish": 207.32
+        }
+      }
+    },
+    "bitwise-linear-1024": {
+      "parity": "execution-only",
+      "words": 1024,
+      "programBytes": 14030,
+      "steps": 1159,
+      "components": 33,
+      "paddedRows": 1780080,
+      "traceCells": 1835680,
+      "interactionCells": 7156864,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 289406,
+      "sha256": "dff2ff0f2300153e89d107031d5a70736c71a06e9406da9f3dbf3d9851eb204e",
+      "cold": {
+        "ms": 7506.97,
+        "verifyMs": 141.28,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1054.115,
+          "witness": 498.805,
+          "preprocessing": 0.115,
+          "trace committed": 637.97,
+          "grind": 427.67,
+          "logup": 283.53,
+          "interaction": 346.055,
+          "composition": 1251.23,
+          "samples": 273.735,
+          "quotients": 559.365,
+          "fri": 2050.3,
+          "finish": 124.08
+        }
+      },
+      "warm": {
+        "ms": 7793.025,
+        "verifyMs": 164.7,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 76.945,
+          "preprocessing": 0.39,
+          "trace committed": 904.815,
+          "grind": 622.56,
+          "logup": 303.42,
+          "interaction": 967.95,
+          "composition": 1601.83,
+          "samples": 501.24,
+          "quotients": 544.825,
+          "fri": 2131.52,
+          "finish": 137.53
+        }
+      }
+    },
+    "bitwise-linear-8192": {
+      "parity": "execution-only",
+      "words": 8192,
+      "programBytes": 107214,
+      "steps": 4743,
+      "components": 33,
+      "paddedRows": 1792624,
+      "traceCells": 2039968,
+      "interactionCells": 7328896,
+      "largest": "rc_19",
+      "largestCells": 524288,
+      "bytes": 567726,
+      "sha256": "1a30aa6bbaf55764508a2dc9a64de0b2c60c53bead9b02d4cee0d8635faf6407",
+      "cold": {
+        "ms": 12850.23,
+        "verifyMs": 354.82,
+        "publicBytes": 4228864,
+        "stages": {
+          "public data ready": 1611.445,
+          "witness": 448.075,
+          "preprocessing": 0.06,
+          "trace committed": 917.155,
+          "grind": 728.045,
+          "logup": 851.135,
+          "interaction": 1249.995,
+          "composition": 2878.39,
+          "samples": 283.095,
+          "quotients": 683.86,
+          "fri": 2916.95,
+          "finish": 282.025
+        }
+      },
+      "warm": {
+        "ms": 7417.815,
+        "verifyMs": 879.3,
+        "publicBytes": 34560,
+        "stages": {
+          "witness": 198.68,
+          "preprocessing": 0.035,
+          "trace committed": 453.57,
+          "grind": 240.72,
+          "logup": 899.52,
+          "interaction": 569.405,
+          "composition": 2026.73,
+          "samples": 361.76,
+          "quotients": 534.91,
+          "fri": 1832.64,
+          "finish": 299.845
+        }
+      }
+    }
+  }
+}
