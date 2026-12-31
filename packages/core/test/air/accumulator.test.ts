@@ -383,4 +383,27 @@ describe('Air Accumulator Module', () => {
       expect(accumulator.logSize()).toBe(maxLogSize);
     });
   });
-}); 
+});
+import { CanonicCoset, CirclePoly } from '../../index';
+
+it('combines mixed domains in the same basis without mutating previous accumulations', () => {
+  const backend = new CpuBackend();
+  const acc = DomainEvaluationAccumulator.new(QM31.one(), 5, 3, backend);
+  expect(() => acc.finalize()).toThrow('not all random coefficients');
+  const [constant, small, large] = acc.columns([[0, 1], [2, 1], [5, 1]]);
+  constant!.accumulate(0, QM31.one());
+  const a = new CirclePoly([1, 3, 5, 7].map(n => M31.from(n)));
+  const b = new CirclePoly([4, 9].map(n => M31.from(n)));
+  const domain = CanonicCoset.new(5).circleDomain();
+  a.evaluate(CanonicCoset.new(2).circleDomain()).values.forEach((v,i) => small!.accumulate(i, QM31.from(v)));
+  b.evaluate(domain).values.forEach((v,i) => large!.accumulate(i, QM31.from_m31(v,v,v,v)));
+  const p = acc.finalize();
+  expect(acc.finalize().polys).toEqual(p.polys);
+  for (const point of domain) {
+    const v = b.evalAtPoint(point);
+    const expected = QM31.from_partial_evals([v,v,v,v]).add(a.evalAtPoint(point)).add(QM31.one());
+    expect(p.evalAtPoint(point)).toEqual(expected);
+  }
+  const zero = DomainEvaluationAccumulator.new(QM31.one(), 2, 0, backend);
+  expect(zero.finalize().evalAtPoint(domain.at(0))).toEqual(QM31.zero());
+});

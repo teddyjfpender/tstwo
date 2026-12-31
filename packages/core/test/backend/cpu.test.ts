@@ -3,14 +3,11 @@ import {
   CpuBackend,
   CpuColumn,
   bitReverse,
-  slowPrecomputeTwiddles,
-  precomputeTwiddles,
   cpuBackend,
 } from "../../src/backend/cpu";
 import { M31 } from "../../src/fields/m31";
 import { QM31 } from "../../src/fields/qm31";
 import { batchInverseInPlace } from "../../src/fields/fields";
-import { Coset } from "../../src/circle";
 
 describe("CpuBackend", () => {
   describe("CpuBackend class", () => {
@@ -240,82 +237,6 @@ describe("CpuBackend", () => {
     });
   });
 
-  // TODO(Sonnet4): Fix these tests when Coset interface is corrected
-  // describe("slowPrecomputeTwiddles", () => {
-  //   it("should compute twiddle factors for small coset", () => {
-  //     // Create a small coset for testing
-  //     const coset = new Coset(M31.from(1), 2); // Size 4, log_size 2
-  //     const twiddles = slowPrecomputeTwiddles(coset);
-  //     
-  //     expect(twiddles.length).toBeGreaterThan(0);
-  //     expect(twiddles[twiddles.length - 1]).toEqual(M31.one()); // Last element should be 1
-  //   });
-
-  //   it("should handle different coset sizes", () => {
-  //     const coset1 = new Coset(M31.from(1), 1); // Size 2
-  //     const coset2 = new Coset(M31.from(1), 3); // Size 8
-  //     
-  //     const twiddles1 = slowPrecomputeTwiddles(coset1);
-  //     const twiddles2 = slowPrecomputeTwiddles(coset2);
-  //     
-  //     expect(twiddles1.length).toBeLessThan(twiddles2.length);
-  //     expect(twiddles1[twiddles1.length - 1]).toEqual(M31.one());
-  //     expect(twiddles2[twiddles2.length - 1]).toEqual(M31.one());
-  //   });
-
-  //   it("should produce deterministic results", () => {
-  //     const coset = new Coset(M31.from(3), 2);
-  //     const twiddles1 = slowPrecomputeTwiddles(coset);
-  //     const twiddles2 = slowPrecomputeTwiddles(coset);
-  //     
-  //     expect(twiddles1).toEqual(twiddles2);
-  //   });
-  // });
-
-  // describe("precomputeTwiddles", () => {
-  //   it("should compute twiddle tree for small domain", () => {
-  //     const coset = new Coset(M31.from(1), 2); // Size 4, smaller than CHUNK_SIZE
-  //     const tree = precomputeTwiddles(coset);
-  //     
-  //     expect(tree).toBeDefined();
-  //     expect(tree.rootCoset).toEqual(coset);
-  //     expect(tree.twiddles.length).toBeGreaterThan(0);
-  //     expect(tree.itwiddles.length).toBe(tree.twiddles.length);
-  //   });
-
-  //   it("should use chunked batch inversion for larger domains", () => {
-  //     // Create a larger coset that would trigger chunked processing
-  //     const coset = new Coset(M31.from(1), 14); // Size 16384, larger than CHUNK_SIZE
-  //     const tree = precomputeTwiddles(coset);
-  //     
-  //     expect(tree).toBeDefined();
-  //     expect(tree.rootCoset).toEqual(coset);
-  //     expect(tree.twiddles.length).toBeGreaterThan(0);
-  //     expect(tree.itwiddles.length).toBe(tree.twiddles.length);
-  //   });
-
-  //   it("should produce correct inverse twiddles", () => {
-  //     const coset = new Coset(M31.from(1), 2);
-  //     const tree = precomputeTwiddles(coset);
-  //     
-  //     // Verify that twiddles and inverse twiddles are indeed inverses
-  //     for (let i = 0; i < tree.twiddles.length; i++) {
-  //       const product = tree.twiddles[i].mul(tree.itwiddles[i]);
-  //       expect(product).toEqual(M31.one());
-  //     }
-  //   });
-
-  //   it("should handle edge case of log_size 0", () => {
-  //     const coset = new Coset(M31.from(1), 0); // Size 1
-  //     const tree = precomputeTwiddles(coset);
-  //     
-  //     expect(tree.twiddles.length).toBe(1);
-  //     expect(tree.twiddles[0]).toEqual(M31.one());
-  //     expect(tree.itwiddles[0]).toEqual(M31.one());
-  //   });
-  // });
-
-  // Mirror the Rust batch_inverse_in_place_test
   describe("batch inverse integration test", () => {
     it("should work with batch inverse in place", () => {
       // Create a test array of M31 elements

@@ -13,7 +13,7 @@ import { SecureColumnByCoords } from '../fields/secure_columns';
 import { CanonicCoset } from '../poly/circle/canonic';
 import type { BitReversedOrder } from '../poly/circle/evaluation';
 import { CircleEvaluation } from '../poly/circle/evaluation';
-import { CirclePoly, SecureCirclePoly, SecureEvaluation } from '../poly/circle';
+import { CirclePoly, SecureCirclePoly } from '../poly/circle';
 
 /**
  * Accumulates N evaluations of u_i(P0) at a single point.
@@ -159,52 +159,26 @@ export class DomainEvaluationAccumulator<B extends ColumnOps<BaseField>> {
       throw new Error('DomainEvaluationAccumulator.finalize: not all random coefficients were used');
     }
 
-    const logSize = this.logSize();
-    let curPoly: SecureCirclePoly<B> | null = null;
-
-    for (let currentLogSize = 1; currentLogSize <= logSize; currentLogSize++) {
-      const values = this.subAccumulations[currentLogSize];
-      if (!values) {
-        continue;
+    // The circle basis is nested. Add shorter coefficient prefixes directly,
+    // avoiding a forward transform and leaving the accumulated values intact.
+    const combine = (coordinate: number) => {
+      let sum: M31[] | undefined;
+      for (let log = this.logSize(); log >= 0; log--) {
+        const values = this.subAccumulations[log]?.columns[coordinate];
+        if (!values) continue;
+        const coefficients = log === 0 ? values.slice() :
+          new CircleEvaluation<B, M31, BitReversedOrder>(
+            CanonicCoset.new(log).circleDomain(), values
+          ).interpolate().coeffs;
+        if (!sum) sum = coefficients;
+        else for (let i = 0; i < coefficients.length; i++)
+          sum[i] = sum[i]!.add(coefficients[i]!);
       }
-
-      let currentValues = values;
-
-      if (curPoly) {
-        // Evaluate previous polynomial on current domain and accumulate
-        const domain = CanonicCoset.new(currentLogSize).circleDomain();
-        const eval_ = curPoly.evaluateWithTwiddles(domain);
-
-        // Accumulate the evaluation into current values
-        for (let i = 0; i < currentValues.len(); i++) {
-          const prevValue = eval_.values.at(i);
-          const currentValue = currentValues.at(i);
-          currentValues.set(i, currentValue.add(prevValue));
-        }
-      }
-
-      // Interpolate to get polynomial
-      const domain = CanonicCoset.new(currentLogSize).circleDomain();
-      const evaluation = new SecureEvaluation<B, BitReversedOrder>(domain, currentValues);
-      curPoly = evaluation.interpolateWithTwiddles();
-    }
-
-    if (!curPoly) {
-      // Return zero polynomial
-      const zeroCoeffs = new Array(1 << logSize).fill(null).map(() => {
-        return M31.zero();
-      });
-      const zeroPoly = new CirclePoly<B>(zeroCoeffs);
-      return new SecureCirclePoly([zeroPoly, zeroPoly, zeroPoly, zeroPoly]);
-    }
-
-    return curPoly;
+      return new CirclePoly<B>(sum ?? new Array<M31>(2 ** this.logSize()).fill(M31.zero()));
+    };
+    return new SecureCirclePoly([combine(0), combine(1), combine(2), combine(3)]);
   }
 
-  /**
-   * Generates the first `nPowers` powers of `felt`.
-   * **Performance optimization:** Static method for reuse
-   */
   static generateSecurePowers(felt: SecureField, nPowers: number): SecureField[] {
     const powers: SecureField[] = [];
     let current = QM31.one();

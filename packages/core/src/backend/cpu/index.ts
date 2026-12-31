@@ -2,11 +2,6 @@ import { bitReverseIndex } from "../../utils";
 import type { Backend, Column } from "../index";
 import type { BaseField } from "../../fields/m31";
 import type { SecureField } from "../../fields/qm31";
-import type { Coset } from "../../circle";
-import { M31 } from "../../fields/m31";
-import { batchInverseInPlace } from "../../fields/fields";
-import { TwiddleTree } from "../../poly/twiddles";
-import { CirclePoly, CircleEvaluation } from "../../poly/circle";
 
 /**
  * TypeScript implementation of the CpuBackend from `backend/cpu/mod.rs`.
@@ -145,85 +140,6 @@ export class CpuColumn<T> implements Column<T> {
   }
 }
 
-// Type alias for CpuColumnOps to match what other files expect
-export type CpuColumnOps<T> = CpuColumn<T>;
-
-// Type aliases that correspond to Rust type definitions
-export type CpuMle<F> = unknown;
-
-/**
- * Compute the FFT twiddle factors for the given coset using a straightforward
- * implementation. Mirrors the Rust `slow_precompute_twiddles` helper.
- */
-export function slowPrecomputeTwiddles(coset: Coset): M31[] {
-  let c = coset;
-  const twiddles: M31[] = [];
-
-  for (let i = 0; i < coset.log_size; i++) {
-    const i0 = twiddles.length;
-    const points = Array.from(c.iter()).slice(0, c.size() / 2).map((p) => p.x);
-    twiddles.push(...points);
-
-    // Bit reverse the slice we just added
-    const slice = twiddles.slice(i0);
-    bitReverse(slice);
-    for (let j = 0; j < slice.length; j++) {
-      const sliceValue = slice[j];
-      if (sliceValue !== undefined) {
-        twiddles[i0 + j] = sliceValue;
-      }
-    }
-
-    c = c.double();
-  }
-
-  // Pad with an arbitrary value to make the length a power of 2
-  twiddles.push(M31.one());
-  return twiddles;
-}
-
-/** Precomputes twiddle and inverse twiddle tables for the provided coset. */
-export function precomputeTwiddles(coset: Coset): TwiddleTree<CpuBackend, M31[]> {
-  const CHUNK_LOG_SIZE = 12;
-  const CHUNK_SIZE = 1 << CHUNK_LOG_SIZE;
-
-  const rootCoset = coset;
-  const twiddles = slowPrecomputeTwiddles(coset);
-
-  // Generate inverse twiddles using optimized batch inversion
-  if (CHUNK_SIZE > rootCoset.size()) {
-    // Fallback to the non-chunked version if the domain is not big enough
-    const itwiddles = twiddles.map((t) => t.inverse());
-    return new TwiddleTree(rootCoset, twiddles, itwiddles);
-  }
-
-  // Use chunked batch inversion for better performance on large datasets
-  const itwiddles = new Array<M31>(twiddles.length);
-
-  for (let i = 0; i < twiddles.length; i += CHUNK_SIZE) {
-    const end = Math.min(i + CHUNK_SIZE, twiddles.length);
-    const src = twiddles.slice(i, end);
-    const dst = new Array<M31>(src.length);
-
-    // Initialize dst array with zeros
-    for (let k = 0; k < dst.length; k++) {
-      dst[k] = M31.zero();
-    }
-
-    batchInverseInPlace(src, dst);
-
-    for (let j = 0; j < dst.length; j++) {
-      const dstValue = dst[j];
-      if (dstValue !== undefined) {
-        itwiddles[i + j] = dstValue;
-      }
-    }
-  }
-
-  return new TwiddleTree(rootCoset, twiddles, itwiddles);
-}
-
-/** Default CPU backend instance. */
 export const cpuBackend = new CpuBackend();
 
 // Export everything needed for the CPU backend
