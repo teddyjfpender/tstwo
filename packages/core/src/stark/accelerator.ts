@@ -5,7 +5,7 @@ import type { Q } from './math';
 // code from a proof. The default prover does not require WebAssembly.
 type HashKernel = (src: number, dst: number, n: number) => void;
 interface Exports {
-  grindRange?: (
+  grindRange: (
     first: number,
     last: number,
     src: number,
@@ -434,37 +434,20 @@ export function fastComposition(
 // BLAKE2s(digest || nonce.to_le_bytes()) in increasing nonce order.
 export function fastGrind(bytes: Uint8Array, bits: number, highWords = 2 ** 32) {
   if (!active?.hash10 || bits < 14) return;
-  if (active.grindRange) {
-    const arena = new Uint32Array(scratch(64), base, 16);
-    arena.set(new Uint32Array(bytes.slice().buffer));
-    const mask = 2 ** bits - 1,
-      n = pool ? 524288 : 65536;
-    for (let hi = 0; hi < 2 ** 32; hi++)
-      for (let lo = 0; lo < 2 ** 32; lo += n) {
-        if (pool) pool.dispatch('grindRange', n, base, hi, lo, mask);
-        else active.grindRange(0, n, base, hi, lo, mask);
-        // Report the first hit in nonce order regardless of worker completion order.
-        for (let j = 0; j < (pool?.count ?? 1); j++) {
-          const offset = arena[8 + j]!;
-          if (offset < n) return (BigInt(hi) << 32n) + BigInt(lo + offset);
-        }
+  const arena = new Uint32Array(scratch(64), base, 16);
+  arena.set(new Uint32Array(bytes.slice().buffer));
+  const mask = 2 ** bits - 1,
+    n = pool ? 524288 : 65536;
+  for (let hi = 0; hi < highWords; hi++)
+    for (let lo = 0; lo < 2 ** 32; lo += n) {
+      if (pool) pool.dispatch('grindRange', n, base, hi, lo, mask);
+      else active.grindRange(0, n, base, hi, lo, mask);
+      // Report the first hit in nonce order regardless of worker completion order.
+      for (let j = 0; j < (pool?.count ?? 1); j++) {
+        const offset = arena[8 + j]!;
+        if (offset < n) return (BigInt(hi) << 32n) + BigInt(lo + offset);
       }
-    throw Error('nonce exhausted');
-  }
-  const n = 8192,
-    data = new Uint32Array(scratch(72 * n), base, 18 * n);
-  const digest = new Uint32Array(bytes.slice().buffer);
-  for (let i = 0; i < n; i++) data.set(digest, i * 10);
-  const mask = 2 ** bits - 1;
-  for (let hi = 0; hi < highWords; hi++) {
-    for (let i = 0; i < n; i++) data[10 * i + 9] = hi;
-    for (let start = 0; start < 2 ** 32; start += n) {
-      for (let i = 0; i < n; i++) data[10 * i + 8] = start + i;
-      active.hash10(base, base + n * 40, n);
-      for (let i = 0; i < n; i++)
-        if ((data[n * 10 + i * 8]! & mask) === 0) return (BigInt(hi) << 32n) + BigInt(start + i);
     }
-  }
   throw Error('nonce exhausted');
 }
 export function fastTable(
