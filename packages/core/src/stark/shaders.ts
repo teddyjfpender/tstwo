@@ -26,10 +26,16 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   if(id.x>=p.x/2u){return;}
   let h=p.y;
   let j=id.x/h;
-  let i=id.y*p.x+j*h+id.x;
+  let local=j*h+id.x;
+  let forward=p.w==0u || p.w==0xffffffffu;
+  let i=select(0u,aux[0],forward)+id.y*p.x+local;
+  // Initial forward stage expands the coefficient prefix directly into
+  // repeated subtrees. No transfer of coefficients back to the GPU.
+  var src=i;
+  if(p.w==0xffffffffu){src=id.y*(2u*h)+(local%(2u*h));}
   let t=aux[p.z+j];
-  let a=data[i]; let b=data[i+h];
-  if(p.w==0u){
+  let a=data[src]; let b=data[src+h];
+  if(forward){
     let v=mul(t,b);
     data[i]=add(a,v); data[i+h]=sub(a,v);
   }else{

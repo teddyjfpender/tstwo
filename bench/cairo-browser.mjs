@@ -11,6 +11,7 @@ const worker = `
 import { createCairoProver, enableProverKernels, checkCairoExecution } from './browser.js';
 onmessage = async ({ data }) => {
   try {
+    if (!data.gpu) Object.defineProperty(navigator, "gpu", { value: undefined });
     enableProverKernels(new Uint8Array(await (await fetch('/stwo.wasm')).arrayBuffer()));
     const prover = await createCairoProver(false, { threshold: data.threshold, required: data.gpu });
     const program = new TextEncoder().encode(JSON.stringify(data.program));

@@ -59,7 +59,7 @@ export async function createProver({ threshold = 65536, required = false }: Devi
     const b = alloc(1, aux.byteLength, storage);
     const u = alloc(2, params.byteLength, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const out = alloc(3, data.byteLength, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-    if (kind) d.queue.writeBuffer(a, 0, data);
+    if (kind) d.queue.writeBuffer(a, 0, data, 0, aux[0] || data.length);
     d.queue.writeBuffer(b, 0, aux);
     d.queue.writeBuffer(u, 0, params);
     const encoder = d.createCommandEncoder();
@@ -107,25 +107,38 @@ export async function createProver({ threshold = 65536, required = false }: Devi
 
   async function transform({ columns, from, to }: Transform) {
     const count = columns.length, n = to.x.length;
-    if (n * count < threshold || n * count > limit || !fits(n/2) ||
+    const m = from?.x.length ?? 0;
+    const prefix = m * count;
+    if ((n + m) * count > limit || !fits(n/2) || m > n ||
         count > device!.limits.maxComputeWorkgroupsPerDimension ||
-        columns.some(c => c.length > n)) return;
-    async function fft(inputs: readonly Uint32Array[], size: number, tables: Uint32Array[], inverse: boolean) {
-      const data = new Uint32Array(size * count), aux = new Uint32Array(size);
-      inputs.forEach((col, i) => data.set(col, size * i));
-      let offset = 0;
-      const passes: Pass[] = [];
-      for (const [s, t] of tables.entries()) {
+        columns.some(c => m ? c.length !== m : c.length > n)) return;
+
+    // One arena, one queue submission and one readback for both transforms.
+    // All subsequent CPU steps need the coefficients as well as the LDE.
+    const data = new Uint32Array((n + m) * count);
+    columns.forEach((col, i) => data.set(col, i * (m || n)));
+    const aux = new Uint32Array(n + m);
+    aux[0] = prefix;
+    let offset = 1;
+    const passes: Pass[] = [];
+    if (from) {
+      for (const [s, t] of from.backward.entries()) {
         aux.set(t, offset);
-        passes.push([size, 2 ** s, offset, inverse ? (s === tables.length - 1 ? inv(size) : 1) : 0]);
+        passes.push([m, 2 ** s, offset, s === from.log - 1 ? inv(m) : 1]);
         offset += t.length;
       }
-      await dispatch(1, data, aux, inverse ? passes : passes.reverse(), count);
-      stats.transforms++;
-      return inputs.map((_, i) => data.subarray(i * size, (i + 1) * size));
     }
-    const coefficients = from ? await fft(columns, from.x.length, from.backward, true) : [...columns];
-    return { coefficients, evals: await fft(coefficients, n, to.forward, false) };
+    for (let s = (from ?? to).log - 1; s >= 0; s--) {
+      const t = to.forward[s]!;
+      aux.set(t, offset);
+      passes.push([n, 2 ** s, offset, from && s === from.log - 1 ? 0xffffffff : 0]);
+      offset += t.length;
+    }
+    await dispatch(1, data, aux, passes, count);
+    stats.transforms += from ? 2 : 1;
+    const coefficients = from ? columns.map((_, i) => data.subarray(i*m, (i+1)*m)) : [...columns];
+    const evals = columns.map((_, i) => data.subarray(prefix + i*n, prefix + (i+1)*n));
+    return { coefficients, evals };
   }
 
   let busy = false, closed = false;
