@@ -1,7 +1,9 @@
 import { rejects } from 'node:assert/strict';
 import { test, expect } from 'bun:test';
-import { createProver, prove } from '../index';
+import { createProver, prove, P, verifyBatch, type Air } from '../index';
 import { WideFibonacciEval } from '../src/examples/fibonacci';
+import { Domain } from '../src/stark/math';
+import { commitTree, extend, run } from '../src/stark/plan';
 
 test('async prover preserves CPU bytes, validates inputs and releases resources', async () => {
   const air = WideFibonacciEval.create(4, 4);
@@ -14,10 +16,6 @@ test('async prover preserves CPU bytes, validates inputs and releases resources'
   await rejects(prover.prove(air, trace, config), /closed/);
   await rejects(createProver({ threshold: -1 }), /threshold/);
 });
-
-import { Domain } from '../src/stark/math';
-import { commitTree, extend, run } from '../src/stark/plan';
-import { P, verifyBatch, type Air } from '../index';
 
 test('cyclic lookup conserves multiplicity across the row boundary', async () => {
   const air: Air = {

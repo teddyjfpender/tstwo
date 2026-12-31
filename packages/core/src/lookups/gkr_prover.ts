@@ -459,6 +459,11 @@ export function correctSumAsPolyInFirstVariable(
     throw new Error('k must not exceed y.length');
   }
 
+  const yNMinusK = y[n - k];
+  if (yNMinusK === undefined) {
+    throw new Error(`Invalid index ${n - k} for y array of length ${n}`);
+  }
+
   // We evaluated `f(0)` and `f(2)` - the inputs.
   // We want to compute `r(t) = f(t) * eq(t, y[n - k]) / eq(0, y[:n - k + 1])`.
   const zeros = new Array<SecureField>(n - k + 1).fill(SecureField.zero());
@@ -470,11 +475,6 @@ export function correctSumAsPolyInFirstVariable(
   //      = 1 - y[n - k] - t(1 - 2 * y[n - k])
   // => t = (1 - y[n - k]) / (1 - 2 * y[n - k])
   //      = b
-  const yNMinusK = y[n - k];
-  if (yNMinusK === undefined) {
-    throw new Error(`Invalid index ${n - k} for y array of length ${n}`);
-  }
-
   const bConst = SecureField.one().sub(yNMinusK).div(SecureField.one().sub(yNMinusK.double()));
 
   // We get that `r(t) = f(t) * eq(t, y[n - k]) * a`.

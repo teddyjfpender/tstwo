@@ -85,7 +85,7 @@ describe('GKR Verifier', () => {
     expect(() => oracle({ type: 'LogUpGeneric', numerators: short, denominators }).tryIntoMask()).toThrow('evaluations');
     expect(() => oracle({ type: 'GrandProduct', data: new Mle([one, one, one, one]) }).fixFirstVariable(one)).toThrow('y vector');
     expect(() => proveBatch(Blake2sChannel.create(), [{type:'GrandProduct', data:short}])).toThrow('at least two');
-    expect(() => correctSumAsPolyInFirstVariable(one, one, one, [zero], -1)).toThrow();
+    expect(() => correctSumAsPolyInFirstVariable(one, one, one, [zero], -1)).toThrow("Invalid index");
   });
 
   test('generic field identity and normalized zero polynomial contracts', () => {

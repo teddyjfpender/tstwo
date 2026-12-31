@@ -1,14 +1,15 @@
 import { test, expect } from 'bun:test';
 import { Blake2sChannel } from '../core/src/channel/blake2';
 import { compile, type Row } from '../core/src/stark/air';
-import { proveFri, type FriColumn } from '../core/src/stark/fri';
+import { grind, proveFri, type FriColumn } from '../core/src/stark/fri';
 import { drawRelations, interaction, isMultiplicityTable } from '../core/src/stark/logup';
 import { Domain, randomPoint, sample, zero, type Q } from '../core/src/stark/math';
 import { quotients } from '../core/src/stark/quotients';
 import { readFileSync } from 'node:fs';
-import { blockSampler, usingKernels } from '../core/src/stark/accelerator';
+import { blockSampler, disableProverKernels, enableProverKernels, fastQuotient, usingKernels } from '../core/src/stark/accelerator';
 import { hashLevel } from '../core/src/stark/hash';
 import { parallelHashing } from './parallel';
+import { Poseidon252Channel } from '../core/src/channel/poseidon';
 
 test('zero-only heights and packed FRI match dense folding, including an intermediate zero', () => {
   const config = { powBits: 3, queries: 11, logBlowup: 1, logLast: 0 };
@@ -143,10 +144,6 @@ test('bounded public tree reproduces every dense opening across partition bounda
     expect(small.levels.length).toBe(keep + 1);
   }
 });
-
-import { disableProverKernels, enableProverKernels, fastQuotient } from '../core/src/stark/accelerator';
-import { Poseidon252Channel } from '../core/src/channel/poseidon';
-import { grind } from '../core/src/stark/fri';
 
 test('empty nonce ranges leave both transcripts unchanged', () => {
   for (const channel of [Blake2sChannel.create(), Poseidon252Channel.create()]) {
