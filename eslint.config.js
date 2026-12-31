@@ -22,6 +22,7 @@ export default [
       '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
       '@typescript-eslint/only-throw-error': 'error',
+      '@typescript-eslint/no-unsafe-declaration-merging': 'error',
       '@typescript-eslint/no-duplicate-type-constituents': 'error',
       '@typescript-eslint/no-redundant-type-constituents': 'error',
       '@typescript-eslint/no-unnecessary-type-assertion': 'error',
@@ -34,13 +35,24 @@ export default [
     },
   },
   {
-    files: ['packages/core/test/**/*.ts'],
+    files: ['packages/core/**/*.ts', 'packages/app/*.ts', 'test-equivalence/**/*.ts',
+      'packages/cairo/*.test.ts', 'bench/**/*.ts', 'kernels/*.ts'],
     rules: { '@typescript-eslint/no-explicit-any': 'error' },
+  },
+  {
+    files: ['bench/assurance/*.mjs'],
+    rules: {
+      'no-unused-vars': 'error',
+      'no-unreachable': 'error',
+      'no-async-promise-executor': 'error',
+      'no-promise-executor-return': 'error',
+      'no-unsafe-finally': 'error',
+      'eqeqeq': 'error',
+    },
   },
   {
     files: ['packages/core/src/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unsafe-assignment': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
       '@typescript-eslint/no-unsafe-call': 'error',
