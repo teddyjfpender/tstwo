@@ -240,6 +240,7 @@ function* composition(
   el: Elements,
   claims: Q[],
   alpha: Q,
+  trace: readonly Uint32Array[],
   evalAt: (col: Col, log: number) => Uint32Array,
   get: (log: number) => Domain,
   progress?: (s: string) => void,
@@ -278,8 +279,9 @@ function* composition(
     };
     const table = isMultiplicityTable(p);
     const gpuTable = table && block >= 32768 && p.batchSize <= 2;
-    yield { kind: 'host', cols: gpuTable ? [...base.slice(p.fixed), ...extra.slice(-4)] : base.concat(extra) };
-    if (table && base.slice(p.fixed).every((col) => col.every((x) => x === 0))) {
+    if (!gpuTable) yield { kind: 'host', cols: base.concat(extra) };
+    // A multiplicity column vanishes identically iff its trace does.
+    if (table && input.slice(p.fixed).every((col) => trace[col.idx]!.every((x) => x === 0))) {
       start += batches(p);
       continue;
     }
@@ -506,6 +508,7 @@ export function* layoutPlan(
       el,
       claimedSums,
       alpha,
+      trace,
       (col, l) =>
         col.log + c.logBlowup === l
           ? select(extended, col)

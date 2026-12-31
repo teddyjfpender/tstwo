@@ -4,7 +4,15 @@ import { Tree } from './merkle';
 import { batchPlan, type Air, type Options } from './index';
 import { execute, run, type Extended, type Plan, type TreeArgs, type Transform } from './plan';
 import { compute, type Copy, type Pass } from './tiles';
-import { transformShader, treeShader, airShader, quotientShader, foldShader, scanShader } from './shaders';
+import {
+  transformShader,
+  treeShader,
+  airShader,
+  quotientShader,
+  foldShader,
+  scanShader,
+  previousShader,
+} from './shaders';
 
 export interface DeviceOptions {
   /** Minimum leaves or extended field elements per GPU submission. */
@@ -48,14 +56,15 @@ export async function createProver({
     device = await adapter.requestDevice();
     const d = device;
     pipelines = await Promise.all(
-      [treeShader, transformShader, airShader, quotientShader, foldShader, scanShader].map((code) =>
-        d.createComputePipelineAsync({
-          layout: 'auto',
-          compute: {
-            module: d.createShaderModule({ code }),
-            entryPoint: 'main',
-          },
-        }),
+      [treeShader, transformShader, airShader, quotientShader, foldShader, scanShader, previousShader].map(
+        (code) =>
+          d.createComputePipelineAsync({
+            layout: 'auto',
+            compute: {
+              module: d.createShaderModule({ code }),
+              entryPoint: 'main',
+            },
+          }),
       ),
     );
   } catch (e) {
@@ -128,7 +137,8 @@ export async function createProver({
     count: number,
     arena = data.byteLength,
     inputs: Copy[] = [],
-    save?: Copy | Copy[],
+    save: Copy[] = [],
+    previous: Copy[] = [],
   ) {
     const d = device!,
       pipeline = pipelines[kind]!;
@@ -141,13 +151,16 @@ export async function createProver({
       return buffer;
     };
     const stride = Math.max(16, d.limits.minUniformBufferOffsetAlignment);
-    const params = new Uint32Array((stride / 4) * passes.length);
+    const params = new Uint32Array((stride / 4) * (passes.length + previous.length));
+    previous.forEach(([v, start, at, n], i) =>
+      params.set([n, start, at, 33 - Math.log2(v.length)], ((passes.length + i) * stride) / 4),
+    );
     passes.forEach((p, i) => params.set(p, (i * stride) / 4));
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
     const a = alloc(0, arena, storage | GPUBufferUsage.COPY_SRC);
     const b = alloc(1, aux.byteLength, storage);
     const u = alloc(2, params.byteLength, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    const copies: Copy[] = !save || !retain ? [] : Array.isArray(save[0]) ? (save as Copy[]) : [save as Copy];
+    const copies = retain ? save : [];
     const skip = copies.reduce((n, copy) => n + 4 * copy[3], 0);
     const bytes = data.byteLength - skip + (kind === 3 ? 4 : 0);
     const out = alloc(3, Math.max(bytes, 4), GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
@@ -159,8 +172,28 @@ export async function createProver({
     const encoder = d.createCommandEncoder();
     if (kind === 3) encoder.clearBuffer(a, data.byteLength, 4);
     for (const [v, start, offset, len] of inputs) {
-      encoder.copyBufferToBuffer(saved.get(v)!.buffer, 4 * start, b, 4 * offset, 4 * len);
+      encoder.copyBufferToBuffer(saved.get(v)!.buffer, 4 * start, kind === 1 ? a : b, 4 * offset, 4 * len);
       stats.deviceCopies += len * 4;
+    }
+    if (previous.length) {
+      const gather = encoder.beginComputePass(),
+        shader = pipelines[6]!;
+      gather.setPipeline(shader);
+      for (const [i, [v, , , n]] of previous.entries()) {
+        gather.setBindGroup(
+          0,
+          d.createBindGroup({
+            layout: shader.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: b } },
+              { binding: 1, resource: { buffer: saved.get(v)!.buffer } },
+              { binding: 2, resource: { buffer: u, offset: (passes.length + i) * stride, size: 16 } },
+            ],
+          }),
+        );
+        gather.dispatchWorkgroups(Math.ceil(n / 128));
+      }
+      gather.end();
     }
     const pass = encoder.beginComputePass();
 
@@ -185,9 +218,9 @@ export async function createProver({
       if (!saved.has(v)) {
         const buffer = d.createBuffer({
           size: v.byteLength,
-          usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+          usage: GPUBufferUsage.COPY_SRC | storage,
         });
-        saved.set(v, { buffer, stride: kind === 1 ? 1 : 4 });
+        saved.set(v, { buffer, stride: kind === 1 || kind === 5 ? 1 : 4 });
         live += v.byteLength;
         stats.peakResident = Math.max(stats.peakResident, live);
       }
@@ -288,7 +321,11 @@ export async function createProver({
     // One arena, one queue submission and one readback for both transforms.
     // All subsequent CPU steps need the coefficients as well as the LDE.
     const data = new Uint32Array((n + m) * count);
-    columns.forEach((col, i) => data.set(col, i * (m || n)));
+    const inputs: Copy[] = [];
+    columns.forEach((col, i) => {
+      if (saved.has(col)) inputs.push([col, 0, i * m, m]);
+      else data.set(col, i * (m || n));
+    });
     const aux = new Uint32Array(n + m);
     aux[0] = prefix;
     let offset = 1;
@@ -314,9 +351,10 @@ export async function createProver({
       passes,
       count,
       undefined,
-      [],
+      inputs,
       n >= 65536 ? evals.map((v, i): Copy => [v, 0, prefix + i * n, n]) : undefined,
     );
+    for (const [v] of inputs) drop(v);
     stats.transforms += from ? 2 : 1;
     const coefficients = from ? columns.map((_, i) => data.subarray(i * m, (i + 1) * m)) : [...columns];
     return { coefficients, evals };
@@ -374,6 +412,7 @@ export async function createProver({
         }
         if (!result && saved.size) {
           if (job.kind === 'tree') await download([...(job.args[1].columns?.values() ?? [])].flat());
+          else if (job.kind === 'transform') await download([...job.args.columns]);
           else if (job.kind === 'air' || job.kind === 'quotient') await download(job.cols);
           else if (job.kind === 'fold') await download([job.line, job.circle]);
         }

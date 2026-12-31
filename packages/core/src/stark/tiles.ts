@@ -9,7 +9,8 @@ type Submit = (
   count: number,
   arena?: number,
   inputs?: Copy[],
-  save?: Copy,
+  save?: Copy[],
+  previous?: Copy[],
 ) => Promise<void>;
 
 // Tile along rows, never across sample groups. Each tile is independent.
@@ -31,6 +32,7 @@ export async function compute(
     job.cols.forEach((col, h) => input.set(col, 4 + h * n));
     const output = new Uint32Array(4 * n);
     const log = Math.log2(n);
+    const columns = job.cols.map((_, h) => output.subarray(n * h, n * (h + 1)));
     await submit(
       5,
       output,
@@ -42,8 +44,10 @@ export async function compute(
       ],
       1,
       4 * words,
+      [],
+      columns.map((v, h): Copy => [v, 0, h * n, n]),
     );
-    for (let h = 0; h < 4; h++) job.out.push(output.subarray(n * h, n * (h + 1)));
+    job.out.push(...columns);
     return true;
   }
   const header: number[] = [];
@@ -84,9 +88,12 @@ export async function compute(
       case 'air': {
         input[4] = job.inverse(start);
         for (const col of job.cols) put(col);
-        for (let i = 0; i < n; i++) {
-          const prev = job.previous(start + i);
-          for (let h = 0; h < 4; h++) input[at + n * h + i] = job.cols[job.cols.length - 4 + h]![prev]!;
+        const previous: Copy[] = [];
+        for (const [h, col] of job.cols.slice(-4).entries()) {
+          if (resident?.(col)) {
+            if (job.n !== job.block * 2) return false;
+            previous.push([col, start, at + n * h, n]);
+          } else for (let i = 0; i < n; i++) input[at + n * h + i] = col[job.previous(start + i)]!;
         }
         await submit(
           2,
@@ -96,6 +103,8 @@ export async function compute(
           1,
           undefined,
           inputs,
+          [],
+          previous,
         );
         job.out.forEach((col, h) => col.set(output.subarray(n * h, n * (h + 1)), start));
         break;
@@ -112,7 +121,7 @@ export async function compute(
           1,
           output.byteLength + 4,
           inputs,
-          [job.out, 4 * start, 0, 4 * n],
+          [[job.out, 4 * start, 0, 4 * n]],
         );
         if (resident?.(job.out)) break;
         for (let k = 0; k < output.length; k += 4)
@@ -127,7 +136,7 @@ export async function compute(
         put(job.y);
         const passes: Pass[] = [[n, +!!job.line.length, +job.hasCircle, +!!job.circle.length]];
         for (let k = 0; k < 4; k++) passes.push([n >> k, k ? 0 : 4, k ? 16 : 0, 0x80000000 + 3 * n]);
-        await submit(4, output, input, passes, 1, 19 * n * 4, inputs, [job.out, 4 * start, 0, 4 * n]);
+        await submit(4, output, input, passes, 1, 19 * n * 4, inputs, [[job.out, 4 * start, 0, 4 * n]]);
         if (!resident?.(job.out)) job.out.set(output.subarray(0, 4 * n), 4 * start);
         job.frontier.set(new Uint8Array(output.buffer, 16 * n, 4 * n), 4 * start);
         break;

@@ -159,6 +159,17 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 
 // One invocation accumulates all LogUp pairs for a multiplicity table.
 // No intermediate extension-field columns are written to global memory.
+// Load the previous circle row without mapping the four lookup columns.
+export const previousShader = bindings + `
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  if(id.x>=p.x){return;}
+  let i=p.y+id.x;
+  let odd=i&1u;
+  let j=(reverseBits(i>>1u)>>p.w)+select(0xffffffffu,1u,odd!=0u);
+  data[p.z+id.x]=aux[2u*(reverseBits(j)>>p.w)+odd];
+}`;
+
 export const airShader = extension + `
 fn denom(off:u32,pos:u32)->vec4u{
  var d=q(off);
