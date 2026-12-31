@@ -66,6 +66,8 @@ test.skipIf(!existsSync(wasm))(
         for (const n of [0, -8, 4, 7, NaN]) expect(() => send(n)).toThrow('invalid');
         expect(() => pool.dispatch('hash1', 8, ...Array<number>(26).fill(0))).toThrow('invalid');
         if (mode === 'ok') {
+          pool.dispatch('grindRange', 8, 65536, 0, 0, 0);
+          expect([...new Uint32Array(start!.memory.buffer, 65568, 2)]).toEqual([0, 4]);
           const words = new Uint32Array(start!.memory.buffer, 65536, 16);
           const output = new Uint8Array(start!.memory.buffer, 65792, 512);
           for (const n of [8, 16, 8]) {

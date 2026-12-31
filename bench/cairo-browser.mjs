@@ -9,6 +9,9 @@ const fixture = process.env.CASE ?? 'bitwise';
 const expected = JSON.parse(readFileSync(fixtures + 'proofs.json'))[fixture];
 const program = cases.find(c => c.name === fixture).program;
 const lanes = Number(process.env.LANES ?? 1);
+const runs = Number(process.env.RUNS ?? 2);
+if (!Number.isSafeInteger(runs) || runs < 1 || ![1,2,4,8].includes(lanes)) throw Error('invalid runs or lanes');
+const build = process.env.BROWSER_BUILD ?? 'kernels/target/browser';
 const worker = `
 import { createCairoProver, enableProverKernels, enableParallelKernels, checkCairoExecution } from './browser.js';
 onmessage = async ({ data }) => {
@@ -39,10 +42,10 @@ try {
   page.on("pageerror", console.error);
   const routes = {
     '/worker.js': ['text/javascript', worker],
-    '/browser.js': ['text/javascript', readFileSync(process.env.COVERAGE_FILE ? 'coverage/cairo.js' : 'kernels/target/browser/cairo/browser.js')],
+    '/browser.js': ['text/javascript', readFileSync(process.env.COVERAGE_FILE ? 'coverage/cairo.js' : build + '/cairo/browser.js')],
     '/stwo.wasm': ['application/wasm', readFileSync(lanes > 1 ? 'kernels/target/threads.wasm' : 'kernels/target/stwo.wasm')],
   };
-  if (lanes > 1) routes['/lane.js'] = ['text/javascript', readFileSync('kernels/target/browser/core/src/stark/lane-worker.js')];
+  if (lanes > 1) routes['/lane.js'] = ['text/javascript', readFileSync(build + '/core/src/stark/lane-worker.js')];
   await page.route('**/*', route => {
     const [contentType, body] = routes[new URL(route.request().url()).pathname] ?? ['text/html', '<body></body>'];
     return route.fulfill({ contentType, body, headers: {
@@ -62,12 +65,20 @@ try {
       if (results.length === data.runs) { worker.terminate(); resolve(results); }
     };
     worker.postMessage(data);
-  }), { program, gpu, lanes, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs: Number(process.env.RUNS ?? 2) });
+  }), { program, gpu, lanes, threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs });
+  let previousRead = 0;
   for (const result of results) {
     if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
     delete result.coverage;
     console.log(JSON.stringify(result));
     if (result.bytes !== expected.bytes || result.sha256 !== expected.sha256) throw Error('Rust proof mismatch');
-    if (gpu && !result.stats.trees) throw Error('GPU unused');
+    if (gpu && (!result.stats.trees || result.stats.failures)) throw Error('GPU missing or failed');
+    if (gpu && fixture === 'all_opcode_components' && !process.env.BROWSER_BUILD) {
+      const {readByStage,readBytes,transforms,air,quotient,fold,scan} = result.stats;
+      if (![transforms,air,quotient,fold,scan].every(n => n > 0)) throw Error('missing GPU pass');
+      if (readByStage.reduce((a,b) => a+b,0) !== readBytes || readByStage[2] || readByStage[5] ||
+          readBytes - previousRead > 16 * 1048576) throw Error('GPU transfer budget exceeded');
+      previousRead = readBytes;
+    }
   }
 } finally { await browser.close(); }

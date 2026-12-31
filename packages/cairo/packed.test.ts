@@ -55,6 +55,9 @@ test('packed quotient groups match independent single-row evaluations', () => {
       )[0]!,
   );
   expect(packed).toEqual(Uint32Array.from(expected.flat()));
+  expect(quotients(values, masks, points, random, d.x, d.y, row)).toEqual(expected);
+  const single = quotients(values.slice(2), masks.slice(2), points, random, d.x, d.y, i => [d.x[i]!]);
+  expect(single[0]).toEqual(quotients(values.slice(2), masks.slice(2), points, random, d.x.slice(0, 1), d.y.slice(0, 1), () => [d.x[0]!])[0]!);
 });
 
 test('sparse multiplicities preserve paired and unpaired prefix sums', () => {

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { M31, CM31, QM31, WideFibonacciEval, prove, verify } from '../index';
 import { CpuMleOps } from '../src/backend/cpu/lookups';
-import { Expr } from '../src/stark/air';
+import { Expr, compile } from '../src/stark/air';
 
 test('field boundary contracts and mixed-field operations', () => {
   for (const bad of [-1, 0.5]) {
@@ -14,11 +14,15 @@ test('field boundary contracts and mixed-field operations', () => {
   expect(() => M31.from(0.5)).toThrow();
   expect(CM31.zero().double()).toEqual(CM31.zero());
   const x = QM31.from_u32_unchecked(2,4,6,8);
+  expect(QM31.fromUnchecked(2, 4, 6, 8).mul(M31.from(2))).toEqual(x.double());
   expect(x.mulCM31(CM31.one())).toEqual(x);
   expect(CpuMleOps.createMultivariatePolyOracle([x]).evalAtPoint([])).toEqual(x);
 });
 
 test('AIR expressions are immutable and invalid dimensions fail early', () => {
+  const air = compile(WideFibonacciEval.create(4, 3));
+  for (const delta of [0, 1])
+    expect(air.secure([[[2, 0, 0, 0]], [[3, 0, 0, 0]], [[13 + delta, 0, 0, 0]]])).toEqual([[delta, 0, 0, 0]]);
   const expr = new Expr([], 0, 1);
   expect(expr.clone()).toBe(expr);
   expect(() => new WideFibonacciEval(-1)).toThrow();
