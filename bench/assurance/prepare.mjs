@@ -50,6 +50,6 @@ for (const [entry, file] of [
       save(snapshot + '.tmp', JSON.stringify(globalThis.__coverage__));
       publish(snapshot + '.tmp', snapshot);
     };
-    if (!port) process.on('exit', flush);` },
-  footer:{ js: 'if (port) port.on("message", flush);' },
+    if (!port && process.env.COVERAGE_JOB === "usage") process.on('exit', flush);` },
+  footer:{ js: 'if (port) port.on("message", flush); else flush();' },
 });
