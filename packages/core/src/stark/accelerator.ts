@@ -529,7 +529,10 @@ export function fastTable(
     all = cols.concat(extra);
   const header =
     4 + coefficients.length * 4 * (1 + p.fixed) + 4 * batches + ('tableRange' in active ? 128 : 16);
-  const size = header + n * (all.length + 8);
+  // Stagger wide column starts by one cache line. With a power-of-two
+  // stride every simultaneous load would hit the same cache set.
+  const stride = pool && n >= 8192 && all.length > 16 ? n + 16 : n;
+  const size = header + stride * (all.length + 8);
   if (4 * size > maxBytes) return false;
   const buf = new Uint32Array(scratch(4 * size), base, size);
   put(buf, 0, shift);
@@ -544,16 +547,16 @@ export function fastTable(
     ptr += 4;
   }
   for (let i = 0; i < 2 ** p.comp; i += n) {
-    for (let k = 0; k < all.length; k++) buf.set(all[k]!.subarray(i, i + n), header + n * k);
-    const a = header + n * all.length;
+    for (let k = 0; k < all.length; k++) buf.set(all[k]!.subarray(i, i + n), header + stride * k);
+    const a = header + stride * all.length;
     for (let j = 0; j < n; j++) {
       const prev = previous(i + j);
-      for (let h = 0; h < 4; h++) buf[a + h * n + j] = extra[extra.length - 4 + h]![prev]!;
+      for (let h = 0; h < 4; h++) buf[a + h * stride + j] = extra[extra.length - 4 + h]![prev]!;
     }
-    const args = [n, p.fixed, coefficients.length, p.batchSize, base, inv(i)] as const;
+    const args = [stride, p.fixed, coefficients.length, p.batchSize, base, inv(i)] as const;
     if (pool && n >= 8192) pool.dispatch('tableRange', n, ...args);
     else active.tableAir(...args);
-    for (let h = 0; h < 4; h++) out[h]!.set(buf.subarray(a + (4 + h) * n, a + (5 + h) * n), i);
+    for (let h = 0; h < 4; h++) out[h]!.set(buf.subarray(a + (4 + h) * stride, a + (4 + h) * stride + n), i);
   }
   return true;
 }
