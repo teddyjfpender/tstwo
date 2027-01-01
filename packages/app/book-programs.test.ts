@@ -5,6 +5,7 @@ import { adaptCairo, executeCairo, expandWitness, type VmOutput } from '@tstwo/c
 import { Cairo, prime } from './book-asm';
 import { bookProgram } from './book-programs';
 import { bookSweeps } from './book-sweeps';
+import { partCount } from './part-count';
 import { execute } from './vendor/cairo-vm-c/vm.mjs';
 
 const wasm = new WebAssembly.Module(readFileSync(new URL('./vendor/cairo-vm-c/book.wasm', import.meta.url)));
@@ -24,7 +25,7 @@ function run(program: ReturnType<typeof bookProgram>, expected: bigint[]) {
 }
 
 function sizes(id: string, extra: number[]) {
-  return new Set([...extra, ...bookSweeps[id]!.sizes]);
+  return new Set([...extra, ...bookSweeps[id]!.sizes.filter(n => partCount(id, n) === 1)]);
 }
 
 for (const n of sizes('fib', [0, 1, 2, 32, 33, 34, 65, 512])) {

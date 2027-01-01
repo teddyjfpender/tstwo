@@ -1,5 +1,7 @@
 import { invert, mod } from '@noble/curves/abstract/modular';
 import { Cairo } from './book-asm';
+import { bookSweeps } from './book-sweeps';
+import { partCount } from './part-count';
 
 // Public-point benchmark from zkSecurity's stwo/ec/ec_add.cairo. The Cairo
 // prime is smaller than the coordinate field, so each coordinate occupies
@@ -9,15 +11,16 @@ const gx = 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n;
 const gy = 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n;
 const base = 1n << 86n;
 type Limb = { cell: number; value: bigint };
+const split = (value: bigint) => [0n, 86n, 172n].map(shift => (value >> shift) & (base - 1n));
+const generator = [...split(gx), ...split(gy)];
 
 /** Build a deterministic public Cairo program. As in Cairo's secp library,
  * use off-VM hints for slopes and reduction witnesses. Here the hints are
  * fixed immediates, so the two interpreters need no callback or Python. */
-export function doublingProgram(n: number) {
+function compile(n: number, point: bigint[]) {
   if (!Number.isInteger(n) || n <= 0 || n > 1024) throw Error('Unsupported doubling count');
   const c = new Cairo();
   const constant = (value: bigint) => ({ value, cell: c.constant(value) });
-  const limbs = (value: bigint) => [0n, 86n, 172n].map(shift => constant((value >> shift) & (base - 1n)));
   const zero = constant(0n);
   const add = (a: Limb, b: Limb) => ({ cell: c.add(a.cell, b.cell), value: a.value + b.value });
   const sub = (a: Limb, b: Limb) => ({ cell: c.sub(a.cell, b.cell), value: a.value - b.value });
@@ -67,13 +70,35 @@ export function doublingProgram(n: number) {
     if (carry) throw Error('Unbalanced doubling carry');
     return out;
   }
-  let x = limbs(gx), y = limbs(gy);
+  let x = point.slice(0, 3).map(constant), y = point.slice(3).map(constant);
   for (let i = 0; i < n; i++) {
-    const slope = limbs(mod(3n * sum(x) ** 2n * invert(2n * sum(y), p), p));
+    const slope = split(mod(3n * sum(x) ** 2n * invert(2n * sum(y), p), p)).map(constant);
     reduce(subtract(product(slope, y).map(v => scale(v, 2n)), product(x, x).map(v => scale(v, 3n))), true);
     const next = reduce(subtract(product(slope, slope), x.map(v => scale(v, 2n))));
     y = reduce(subtract(product(slope, subtract(x, next)), y));
     x = next;
   }
-  return c.finish([...x, ...y].map(v => v.cell), { rangeCheck96: checked });
+  const output = [...x, ...y];
+  const program = c.finish(output.map(v => v.cell), { rangeCheck96: checked });
+  return { program, expected: output.map(v => v.value) };
+}
+
+/** A single Cairo program starting at the public generator. */
+export function doublingProgram(n: number) {
+  return compile(n, generator).program;
+}
+
+/** Resume each part with its verified public output (segment 2). The six
+ * limbs must match the endpoint used to prepare the Cairo witnesses. */
+export function* doublingParts(n: number): Generator<ReturnType<Cairo['complete']>, void, bigint[]> {
+  if (!bookSweeps.ec!.sizes.includes(n)) throw Error('Unsupported doubling count');
+  const count = partCount('ec', n);
+  let point = generator;
+  for (let i = 0; i < count; i++) {
+    const { program, expected } = compile(n / count, point);
+    const output = yield program;
+    if (!Array.isArray(output) || output.length !== expected.length || expected.some((v, j) => v !== output[j]))
+      throw Error('Unexpected public doubling coordinates');
+    point = output;
+  }
 }

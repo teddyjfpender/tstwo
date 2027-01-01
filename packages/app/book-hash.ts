@@ -1,6 +1,14 @@
 import { Cairo, prime } from './book-asm';
+import { hashPartSize } from './part-count';
 
-export type HashAxis = 'sha2' | 'sha2-chain' | 'sha3' | 'sha3-chain';
+export type HashAxis = keyof typeof hashPartSize;
+type Part = {
+  chain: boolean;
+  size: number;
+  total: number;
+  final: boolean;
+  previous?: bigint[];
+};
 
 // Entries in the message schedule and hash state are Cairo cell references.
 // All nonlinear operations execute in the VM and use the proved bitwise builtin.
@@ -94,12 +102,13 @@ const roundConstants = [
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-function sha256(size: number, chain: boolean) {
+function sha256({ size, chain, previous, total, final }: Part) {
   const c = new Words(32);
-  const iv = initial.map(v => c.constant(v));
+  // A message carries its compression state. A chain starts each digest
+  // from the standard IV and carries the previous digest as its message.
+  const iv = (chain || !previous ? initial : previous).map(v => c.constant(v));
   const seed = c.constant(0x50505050), zero = c.constant(0), delimiter = c.constant(0x80000000);
-  const bytes = chain ? 32 : size;
-  const length = c.constant(bytes * 8);
+  const length = c.constant((chain ? 32 : total) * 8);
   // XOR the shifted copies before extracting the common 32-bit window.
   function sigma(a: number, b: number, d: number, shift = false) {
     const x = c.rotation(32 - a), y = c.rotation(32 - b), z = c.rotation(32 - d, !shift);
@@ -133,11 +142,12 @@ function sha256(size: number, chain: boolean) {
     return padded;
   };
   if (chain) {
-    const input = Array<number>(8).fill(seed);
+    const input = previous?.map(v => c.constant(v)) ?? Array<number>(8).fill(seed);
     return c.digest(c.blocks(input, size, previous => compress(iv, padding(previous))));
   }
-  let state = c.blocks(iv, Math.floor(bytes / 64), h => compress(h, Array<number>(16).fill(seed)));
-  const tail = padding(Array<number>((bytes % 64) / 4).fill(seed));
+  let state = c.blocks(iv, Math.floor(size / 64), h => compress(h, Array<number>(16).fill(seed)));
+  if (!final) return c.digest(state);
+  const tail = padding(Array<number>((size % 64) / 4).fill(seed));
   while (tail.length) state = c.blocks(state, 1, h => compress(h, tail.splice(0, 16)));
   return c.digest(state);
 }
@@ -154,7 +164,7 @@ const iota = [
   0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
 ];
 
-function keccak256(size: number, chain: boolean) {
+function keccak256({ size, chain, previous, final }: Part) {
   const c = new Words(64);
   const zero = c.constant(0), one = c.constant(1);
   const bytes = chain ? 32 : size;
@@ -163,6 +173,7 @@ function keccak256(size: number, chain: boolean) {
   const rotations = rho.map(n => c.rotation(n));
   const constants = iota.map(n => c.constant(n));
   const blank = Array<number>(25).fill(zero);
+  const input = chain || !previous ? blank : previous.map(v => c.constant(v));
   c.pin();
 
   function permute(state: number[]) {
@@ -196,21 +207,55 @@ function keccak256(size: number, chain: boolean) {
     // seed each iteration. Execute all permutations, returning the final digest.
     state = c.blocks(blank, size, () => permute(tail));
   } else {
-    state = c.blocks(blank, Math.floor(bytes / 136), s =>
+    state = c.blocks(input, Math.floor(bytes / 136), s =>
       permute(s.map((v, i) => i < 17 ? c.xor(v, one) : v)));
+    // Retain all 25 lanes (rate and capacity) until the final padding block.
+    if (!final) return c.digest(state);
     state = c.blocks(state, 1, s =>
       permute(s.map((v, i) => tail[i] === zero ? v : c.xor(v, tail[i]!))));
+  }
+  if (chain && previous) {
+    // Repeated-seed parts must reproduce the previous verified digest.
+    previous.forEach((lane, i) => c.equals(state[i]!, c.constant(lane)));
   }
   return c.digest(state.slice(0, 4));
 }
 
-/** Compile the book's byte and 32-byte repetition workloads into Cairo Zero.
- * Output is eight SHA-256 big-endian words or four Keccak little-endian lanes. */
-export function bookHash(axis: HashAxis, size: number) {
+function workload(axis: HashAxis, size: number) {
   const chain = axis === 'sha2-chain' || axis === 'sha3-chain';
   const sha2 = axis === 'sha2' || axis === 'sha2-chain';
   if (!sha2 && axis !== 'sha3' && axis !== 'sha3-chain') throw Error('Unknown hash workload');
   if (!Number.isSafeInteger(size) || size < (chain ? 1 : 0) || (!chain && size % (sha2 ? 4 : 8)))
     throw Error('Invalid hash input size');
-  return sha2 ? sha256(size, chain) : keccak256(size, chain);
+  return { chain, compile: sha2 ? sha256 : keccak256 };
+}
+
+/** Compile one Cairo Zero execution. Output is eight SHA-256 big-endian words
+ * or four Keccak little-endian lanes. */
+export function bookHash(axis: HashAxis, size: number) {
+  const { chain, compile } = workload(axis, size);
+  return compile({ size, chain, total: size, final: true });
+}
+
+/** Resume each part with the verified public output (segment 2) of the
+ * preceding execution. Only the last part of a message absorbs padding. */
+export function* hashParts(axis: HashAxis, n: number): Generator<ReturnType<Cairo['complete']>, void, bigint[]> {
+  const { chain, compile } = workload(axis, n);
+  if (n > (chain ? 32768 : 524288)) throw Error('Hash input exceeds the benchmark range');
+  const limit = hashPartSize[axis];
+  const sha = axis === 'sha2' || axis === 'sha2-chain';
+  const words = sha ? 8 : chain ? 4 : 25;
+  const bound = 1n << (sha ? 32n : 64n);
+  let previous: bigint[] | undefined;
+  for (let offset = 0; ; offset += limit) {
+    const size = Math.min(limit, n - offset);
+    const final = offset + size === n;
+    const output = yield compile({ chain, size, total: n, final, previous });
+    if (final) return;
+    if (!Array.isArray(output) || output.length !== words) throw Error('Invalid hash state length');
+    for (const word of output) {
+      if (typeof word !== 'bigint' || word < 0n || word >= bound) throw Error('Invalid hash state word');
+    }
+    previous = output;
+  }
 }

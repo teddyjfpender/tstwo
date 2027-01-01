@@ -1,14 +1,17 @@
-import { Cairo } from './book-asm';
+import { Cairo, prime } from './book-asm';
+import { partCount, programPartSize } from './part-count';
 
 // Keep the program small even when the execution trace contains many additions.
 // A backwards jump always finds the last two values and counter at AP-3..AP-1.
-function fibonacci(n: number) {
+function fibonacci(n: number, state = [0n, 1n], final = true) {
   const c = new Cairo();
-  let a = c.constant(0), b = c.constant(1);
+  let a = c.constant(state[0]!), b = c.constant(state[1]!);
   const advance = (count: number) => {
     for (let i = 0; i < count; ++i) [a, b] = [b, c.add(a, b)];
   };
-  const batch = 32, additions = Math.max(0, n - 1);
+  // An intermediate part advances the pair to F(k+n), F(k+n+1). The
+  // last part only needs F(k+n), already in the second cell one step earlier.
+  const batch = 32, additions = final ? Math.max(0, n - 1) : n;
   if (additions >= batch) {
     const rounds = c.constant(Math.floor(additions / batch));
     const loop = c.pc;
@@ -16,12 +19,12 @@ function fibonacci(n: number) {
     c.jumpNonzero(c.addImm(rounds, -1), loop);
   }
   advance(additions % batch);
-  return c.finish([n ? b : a]);
+  return c.finish(final ? [n ? b : a] : [a, b]);
 }
 
 // Store two matrices in the execution segment and emit a dot product per
 // output cell. Neither the dot products nor their sums are computed in JS.
-function matrix(n: number) {
+function matrix(n: number, firstRow = 0, rowCount = n) {
   const c = new Cairo();
   const one = c.constant(1), two = c.constant(2);
   c.pin();
@@ -37,7 +40,8 @@ function matrix(n: number) {
   c.addImm(initB, n);
   c.jumpNonzero(c.addImm(rows, -1), fill);
 
-  const row = c.stackPointer(a), output = c.copy(c.output), remaining = c.constant(n);
+  // Each slice points at its actual starting row in A and uses every row of B.
+  const row = c.stackPointer(a + firstRow * n), output = c.copy(c.output), remaining = c.constant(rowCount);
   const outer = c.pc;
   const left = c.copy(row), right = c.stackPointer(b), dst = c.copy(output);
   const height = c.copy(remaining), width = c.constant(n);
@@ -56,13 +60,13 @@ function matrix(n: number) {
   c.addImm(currentRow, n);
   c.copy(nextOutput);
   c.jumpNonzero(c.addImm(currentHeight, -1), outer);
-  return c.complete(n * n);
+  return c.complete(rowCount * n);
 }
 
 // BLAKE2s IV with a 32-byte digest, no key, fanout and depth both one.
-function initialState(c: Cairo) {
+function initialState(c: Cairo, state?: bigint[]) {
   const base = c.ap;
-  for (const value of [
+  for (const value of state ?? [
     0x6a09e667 ^ 0x01010020, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]) c.constant(value);
@@ -71,18 +75,20 @@ function initialState(c: Cairo) {
 
 // The Stwo SHA fixtures use byte 0x50. Use the same deterministic input for
 // BLAKE and zero-pad the last block. Each word is little-endian.
-function block(c: Cairo, bytes: number) {
+function block(c: Cairo, bytes: number, digest?: bigint[]) {
   const base = c.ap;
   for (let i = 0; i < 64; i += 4) {
     const count = Math.min(4, Math.max(0, bytes - i));
-    c.constant(0x50505050 % (2 ** (8 * count)));
+    c.constant(digest?.[i / 4] ?? (0x50505050 % (2 ** (8 * count))));
   }
   return c.stackPointer(base);
 }
 
-function blake(n: number) {
+function blake(n: number, stateIn?: bigint[], prefix = 0, final = true) {
   const c = new Cairo();
-  const iv = initialState(c), length = c.constant(n);
+  // BLAKE's counter includes all preceding parts. Only the last compression
+  // of the whole message uses the final-block flag.
+  const iv = initialState(c, stateIn), length = c.constant(prefix + n);
   const rounds = Math.max(0, Math.ceil(n / 64) - 1);
   const last = block(c, n - 64 * rounds);
   let state = iv;
@@ -94,7 +100,7 @@ function blake(n: number) {
     const base = c.ap;
     c.reserve(8 * rounds);
     state = c.copy(iv);
-    const dest = c.stackPointer(base), bytes = c.constant(64), remaining = c.constant(rounds);
+    const dest = c.stackPointer(base), bytes = c.constant(prefix + 64), remaining = c.constant(rounds);
     const loop = c.pc;
     c.blake(bytes, state, message, dest, false);
     state = c.copy(dest);
@@ -102,14 +108,14 @@ function blake(n: number) {
     c.addImm(bytes, 64);
     c.jumpNonzero(c.addImm(remaining, -1), loop);
   }
-  c.blake(length, state, last, c.output, true);
+  c.blake(length, state, last, c.output, final);
   return c.complete(8);
 }
 
-function blakeChain(n: number) {
+function blakeChain(n: number, digest?: bigint[]) {
   const c = new Cairo();
   const iv = initialState(c), bytes = c.constant(32), zero = c.constant(0);
-  const seed = block(c, 32);
+  const seed = block(c, 32, digest);
   c.pin();
   let message = seed;
   if (n) {
@@ -140,4 +146,44 @@ export function bookProgram(id: string, n: number) {
   if (id === 'blake' && n <= 262144) return blake(n);
   if (id === 'blake-chain' && n <= 16384) return blakeChain(n);
   throw Error('Unsupported benchmark or input size');
+}
+
+function checkState(state: bigint[], width: number, limit: bigint) {
+  if (!Array.isArray(state) || state.length !== width) throw Error('Invalid continuation length');
+  for (const value of state)
+    if (typeof value !== 'bigint' || value < 0n || value >= limit) throw Error('Invalid continuation value');
+}
+
+/**
+ * Pass each program's verified public output (segment 2) to next(). Fibonacci
+ * carries two consecutive felts. The BLAKE byte stream carries the raw state,
+ * whereas a hash chain carries the preceding digest. Matrix slices are
+ * independent and their public outputs concatenate in row-major order.
+ */
+export function* programParts(axis: string, n: number): Generator<ReturnType<Cairo['complete']>, void, bigint[]> {
+  if (!Number.isSafeInteger(n) || n < 0) throw Error('Invalid benchmark size');
+  const parts = partCount(axis, n);
+  if (parts === 1 || n === 0) {
+    yield bookProgram(axis, n);
+    return;
+  }
+  if (axis === 'mat-mul') {
+    const rows = n / parts;
+    for (let i = 0; i < parts; i++) yield matrix(n, i * rows, rows);
+    return;
+  }
+  if (axis !== 'fib' && axis !== 'blake' && axis !== 'blake-chain') throw Error('Unsupported benchmark');
+  const max = { fib: 4194304, blake: 262144, 'blake-chain': 16384 };
+  if (n > max[axis]) throw Error('Input exceeds the benchmark range');
+  const limit = programPartSize[axis];
+  let state: bigint[] | undefined;
+  for (let i = 0; i < parts; i++) {
+    const offset = i * limit, size = Math.min(limit, n - offset), final = i === parts - 1;
+    if (axis === 'fib') state = yield fibonacci(size, state, final);
+    else if (axis === 'blake') state = yield blake(size, state, offset, final);
+    else state = yield blakeChain(size, state);
+    if (final) return;
+    if (axis === 'fib') checkState(state, 2, prime);
+    else checkState(state, 8, 1n << 32n);
+  }
 }

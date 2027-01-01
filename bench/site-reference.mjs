@@ -2,7 +2,8 @@
 // starts cold in a new worker, then reuses that worker for the warm proofs.
 // SITE_URL=http://127.0.0.1:4173 CASE=bitwise node bench/site-reference.mjs
 // SWEEP=linear,words,iterations node bench/site-reference.mjs
-// SWEEP=fib,mat-mul,sha2,sha2-chain,sha3,sha3-chain,blake,blake-chain,ec node bench/site-reference.mjs
+// SWEEP=fib SIZES=32768,65536,131072 node bench/site-reference.mjs
+// Full hash sweeps can take hours. Choose SIZES for a smaller run.
 // SWEEP=linear SIZES=64,256 BACKENDS=parallel,webgpu RUNS=1 node bench/site-reference.mjs
 // SIZES filters each sweep in configured order. The first selected backend
 // supplies the digest for generated inputs. CASE always uses the pinned Rust digest.
@@ -24,10 +25,12 @@ function selection(name, choices) {
 
 const backends = selection('BACKENDS', ['simd', 'parallel', 'webgpu']);
 let generated;
+const partCounts = new Map();
 if (process.env.SWEEP !== undefined) {
   if (process.env.CASE !== undefined) throw Error('Choose either CASE or SWEEP');
   const { sweeps } = await import('../packages/app/sweep.ts');
   const { bookSweeps } = await import('../packages/app/book-sweeps.ts');
+  const { partCount } = await import('../packages/app/part-count.ts');
   const all = { ...sweeps, ...bookSweeps };
   const axes = selection('SWEEP', Object.keys(all));
   const available = new Set(axes.flatMap(axis => all[axis].sizes.map(String)));
@@ -36,13 +39,18 @@ if (process.env.SWEEP !== undefined) {
     const points = all[axis].sizes.filter(size => sizes.includes(String(size)));
     if (!points.length) throw Error('No selected SIZES for ' + axis);
     const prefix = Object.hasOwn(bookSweeps, axis) ? 'book' : 'bitwise';
-    return points.map(size => `${prefix}-${axis}-${size}`);
+    return points.map(size => {
+      const id = `${prefix}-${axis}-${size}`;
+      partCounts.set(id, partCount(axis, size));
+      return id;
+    });
   });
 } else if (process.env.SIZES !== undefined || process.env.BACKENDS !== undefined) {
   throw Error('SIZES and BACKENDS require SWEEP');
 }
 
 function checkResult(row, { id, backend, lanes }, run) {
+  if (row.parts !== (partCounts.get(id) ?? 1)) throw Error('Incomplete proof count for ' + id);
   if (row.type !== 'result' || row.run !== run || row.lanes !== lanes ||
       ('id' in row && row.id !== id) || ('backend' in row && row.backend !== backend))
     throw Error('Unexpected run or backend for ' + id);
@@ -72,11 +80,16 @@ async function measure(request) {
     return await new Promise((resolve, reject) => {
       const results = [];
       let stage = 'starting worker';
-      timer = setTimeout(() => reject(Error('Timeout while ' + stage)), 900_000);
+      const timeout = () => setTimeout(() => reject(Error('Timeout while ' + stage)), 900_000);
+      timer = timeout();
       worker.onerror = event => reject(Error(event.message || 'Worker failed'));
       worker.onmessageerror = () => reject(Error('Invalid worker message'));
       worker.onmessage = ({ data }) => {
-        if (data.type === 'progress') stage = data.stage;
+        if (data.type === 'progress') {
+          clearTimeout(timer);
+          timer = timeout();
+          stage = data.stage + ' · part ' + (data.part ?? 1);
+        }
         else if (data.type === 'error') reject(Error(data.message));
         else if (data.type === 'result') results.push(data);
         else if (data.type === 'done') resolve(results);

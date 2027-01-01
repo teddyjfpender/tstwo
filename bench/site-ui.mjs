@@ -13,6 +13,11 @@ async function reply({ data: { id, backend, lanes, runs } }) {
   if (backend === 'webgpu') return postMessage({ type: 'error', message: 'Device lost' });
   const pause = () => new Promise(resolve => { self.onmessage = resolve; });
   const words = id.startsWith('bitwise-linear-') ? Number(id.split('-').at(-1)) : 0;
+  const parts = id === 'book-fib-262144' ? 2 : 1;
+  if (parts > 1) {
+    postMessage({ type: 'progress', stage: 'witness', run: 1, part: 2 });
+    await pause();
+  }
   const mismatch = id === 'bitwise-iterations-1' && backend === 'simd';
   if (words === 64 || (id === 'bitwise-iterations-2' && backend === 'simd')) {
     postMessage({ type: 'progress', stage: 'Running Cairo VM', run: 1 });
@@ -20,7 +25,7 @@ async function reply({ data: { id, backend, lanes, runs } }) {
   }
   for (let run = 1; run <= runs; run++) {
     postMessage({
-      type: 'result', run, lanes, vmMs: 1.2345, proveMs: words || [888, 14.125, 16.125, 15, 15.25][run - 1],
+      type: 'result', run, lanes, parts, vmMs: 1.2345, proveMs: words || [888, 14.125, 16.125, 15, 15.25][run - 1],
       verifyMs: 0.456, steps: words ? 673 + (words - 52) / 2 : 42, bytes: 128,
       sha256: (mismatch ? 'b' : 'a').repeat(64), upload: 0, readback: 0,
     });
@@ -112,26 +117,26 @@ try {
   const programs = await page.locator('#program option').evaluateAll(options => options.map(o => o.value));
   for (const id of ['fib', 'sha2', 'sha2-chain', 'sha3', 'sha3-chain', 'blake', 'blake-chain', 'mat-mul', 'ec'])
     assert(programs.includes(id), 'Missing scaling program ' + id);
-  await marks.first().waitFor();
-  for (const size of [2048, 4096, 8192, 16384, 32768, 65536])
-    assert.equal(await point(size + '-simd').count(), 1, 'Missing Fibonacci input ' + size);
+  assert.equal(await page.locator('.tabs button').count(), 2);
+  assert.equal(await page.locator('#published, #book-match, #system-a, #system-b, #book-options').count(), 0);
+  assert.doesNotMatch(await page.locator('body').textContent(), /Stwo book|RISC Zero|SP1|Jolt/i);
+  assert.equal(await marks.count(), 0);
+  assert.equal(await page.locator('#times tr').count(), 0);
+  assert.equal(await page.textContent('#count'), '0');
+  assert(await page.isDisabled('#export'));
   assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'linear');
   await visibleAxes();
   assert.match(await page.textContent('.scale-x-title'), /Fibonacci iterations/);
-  assert.match(await page.textContent('.scale-y-title'), /Proving time \(s\)/);
-  assert.equal(await page.locator('#times tr').count() > 0, true);
-  await point('2048-simd').focus();
-  assert(await page.isHidden('#book-match'));
-  await point('32768-simd').focus();
-  assert.match(await page.textContent('#book-match'), /13\.2 s/);
-  await page.click('#book-match');
-  assert.equal(new URL(page.url()).searchParams.get('size'), '32768');
-  assert.equal(await page.getAttribute('.scale-plot', 'data-size'), '32768');
-  await page.reload();
-  assert.equal(await page.getAttribute('#times tr.selected', 'data-size'), '32768');
-  assert.match(await page.textContent('#times tr.selected'), /13\.2 s/);
-  await point('4194304-stwo').press('Enter');
-  assert.equal(await page.getAttribute('#times tr.selected', 'data-size'), '4194304');
+  assert.match(await page.textContent('.scale-y-title'), /Proving time \(ms\)/);
+  assert.equal(await page.inputValue('#from-size'), '32768');
+  assert.equal(await page.inputValue('#to-size'), '4194304');
+  assert.match(await page.textContent('#estimate'), /390 proofs/);
+  await page.click('#preset');
+  assert.equal(await page.inputValue('#to-size'), '131072');
+  assert.equal(new URL(page.url()).searchParams.get('max'), '131072');
+  await page.click('#preset');
+  assert.equal(await page.inputValue('#to-size'), '4194304');
+  assert.deepEqual(await page.evaluate(() => window.jobs), []);
   await fits(page, 320, 568);
   await fits(page, 1280, 720);
   await page.click('#scaling');
@@ -234,8 +239,8 @@ try {
   await page.click('#scaling');
   assert.equal(await page.inputValue('#program'), 'fib');
   await page.selectOption('#program', 'linear');
-  await marks.first().waitFor();
-  assert.match(await page.innerText('#origin'), /Reference/);
+  assert.equal(await marks.count(), 0);
+  assert.match(await page.innerText('#origin'), /This device/);
   const linearLabel = await page.getAttribute('#chart-area', 'aria-label');
   await page.selectOption('#program', 'words');
   assert.notEqual(await page.getAttribute('#chart-area', 'aria-label'), linearLabel);
@@ -291,8 +296,9 @@ try {
   await page.click('#start');
   await page.waitForSelector('#failures');
   assert.match(await page.innerText('#failures'), /Proof differs across backends/);
-  assert.equal(await page.textContent('#count'), '10');
-  assert.equal(await marks.count(), 10);
+  await point('2-parallel').waitFor();
+  assert.equal(await page.textContent('#count'), '2');
+  assert.equal(await marks.count(), 2);
   await point('1-parallel').waitFor();
   assert.equal(await point('1-simd').count(), 0);
   if (await page.isDisabled('#program')) await page.click('#start');
@@ -312,55 +318,62 @@ try {
   assert.equal(await page.inputValue('#metric'), 'throughput');
   assert.equal(await page.getAttribute('#cold', 'aria-pressed'), 'true');
   assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
-  assert.match(await page.innerText('#origin'), /Reference/);
-  assert.equal(await marks.count(), 30);
+  assert.match(await page.innerText('#origin'), /This device/);
+  assert.equal(await marks.count(), 0);
+  assert.equal(await rows.count(), 0);
 
-  // The Bitwise sweeps have no historical counterpart. Opening the book
-  // from one of these links should show its Fibonacci comparison.
-  await page.click('#published');
-  assert.equal(await page.getAttribute('#published', 'aria-pressed'), 'true');
-  assert.equal(await page.inputValue('#program'), 'fib');
+  // A bookmark to the old report keeps its workload. It cannot show imported results.
+  await page.goto(new URL('?sweep=sha3-chain&source=book&systems=sp1,r0&metric=peakGiB', url).href);
+  assert.equal(await page.inputValue('#program'), 'sha3-chain');
+  assert.equal(await page.inputValue('#metric'), 'proveMs');
+  assert.equal(await page.inputValue('#from-size'), '8');
+  assert.equal(await page.inputValue('#to-size'), '32768');
+  assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { sweep: 'sha3-chain' });
+  assert.equal(await marks.count(), 0);
   await page.selectOption('#program', 'fib');
-  await page.selectOption('#metric', 'peakGiB');
-  await marks.first().waitFor();
-  await visibleAxes();
-  assert.equal(await marks.count(), 24);
-  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
-  assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {
-    sweep: 'fib', source: 'book', metric: 'peakGiB', log: '1',
-  });
+  await page.selectOption('#from-size', '262144');
+  await page.selectOption('#to-size', '262144');
   await page.reload();
-  await marks.first().waitFor();
-  assert.equal(await page.getAttribute('#published', 'aria-pressed'), 'true');
-  assert.equal(await page.inputValue('#program'), 'fib');
-  assert.equal(await page.inputValue('#metric'), 'peakGiB');
-  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
-  assert.equal(await marks.count(), 24);
-  const published = page.locator('#times tr[data-size]');
-  await published.first().waitFor();
-  const sizes = await published.evaluateAll(rows => rows.map(row => Number(row.dataset.size)));
-  assert(sizes.every(n => [32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304].includes(n)));
-  assert.deepEqual(new Set([await page.inputValue('#system-a'), await page.inputValue('#system-b')]),
-    new Set(['sp1', 'r0']));
-  await page.selectOption('#system-b', 'stone');
-  // Six Stone runs exhausted memory. They must not turn into zero-valued markers.
-  assert.equal(await marks.count(), 18);
-  const bookDownload = page.waitForEvent('download');
+  await page.waitForSelector('input[value="webgpu"]:enabled');
+  assert.equal(await page.inputValue('#from-size'), '262144');
+  assert.equal(await page.inputValue('#to-size'), '262144');
+  await page.uncheck('input[value="parallel"]');
+  await page.uncheck('input[value="webgpu"]');
+  await page.selectOption('#runs', '1');
+  assert.match(await page.textContent('#estimate'), /2 proofs/);
+  await page.click('#start');
+  await page.getByText('Part 2/2').waitFor();
+  assert.equal(await page.textContent('#progress'), '2/2');
+  assert.equal(await marks.count(), 0, 'A partial run became a data point');
+  await fits(page, 320, 568);
+  await fits(page, 1280, 720);
+  await page.evaluate(() => window.advance());
+  await page.waitForSelector('#program:enabled');
+  assert.equal(await marks.count(), 1);
+  const single = point('262144-simd');
+  assert.doesNotMatch(await single.getAttribute('transform'), /NaN|Infinity/);
+  assert.match(await page.textContent('#parts'), /2 proofs/);
+  await single.press('Enter');
+  await details.waitFor();
+  assert.match(await details.innerText(), /Verified proofs/);
+  await page.keyboard.press('Escape');
+  const saved = page.waitForEvent('download');
   await page.click('#export');
-  const historical = await json(await (await bookDownload).createReadStream());
-  assert.deepEqual(Object.keys(historical.cases), ['fib']);
-  assert.equal(historical.cases.fib.series.stwo.proveS[0], 13.198);
-  assert.equal(historical.cases.fib.series.stone.proveS[2], 'oom');
-  await page.click('#scaling');
-  await point('2048-simd').waitFor();
-  assert.equal(await page.inputValue('#program'), 'fib');
-  assert(!new URL(page.url()).searchParams.has('source'));
-  await page.selectOption('#program', 'sha2');
-  await page.click('#published');
-  assert.equal(await page.inputValue('#program'), 'sha2');
-  assert.deepEqual(await page.evaluate(() => window.jobs), [], 'Changing data sources launched a worker');
+  const local = await json(await (await saved).createReadStream());
+  assert.deepEqual(local.sweep.sizes, [262144]);
+  assert.equal(local.samples.length, 1);
+  assert.equal(local.samples[0].parts, 2);
+  await page.selectOption('#program', 'mat-mul');
+  assert.equal(await marks.count(), 0);
+  assert.equal(await rows.count(), 0);
+  assert(await page.isDisabled('#export'));
+  await page.selectOption('#program', 'fib');
+  assert.equal(await marks.count(), 1, 'The completed local run should still be available');
+  await page.reload();
+  assert.equal(await marks.count(), 0);
+  assert.equal(await rows.count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS responsive controls, live proofs, scaling, published data, digest checks, pagination, cancellation and export');
+  console.log('PASS local-only results, input ranges, multipart progress, responsive controls, checks, cancellation and export');
 } finally {
   server?.httpServer.close();
   await browser.close();

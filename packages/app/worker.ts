@@ -6,9 +6,11 @@ import {
 } from './protocol';
 import { selectFixture, type Fixture } from './sweep';
 import { bookPoint } from './book-sweeps';
-import { bookProgram } from './book-programs';
-import { bookHash } from './book-hash';
-import { doublingProgram } from './book-ec';
+import { partCount } from './part-count';
+import { measureParts, publicOutput, type ProgramStream } from './proof-parts';
+import { programParts } from './book-programs';
+import { hashParts } from './book-hash';
+import { doublingParts } from './book-ec';
 
 type ProvingModule = typeof BrowserProver;
 type VmModule = { execute(module: WebAssembly.Module, program: unknown): VmOutput };
@@ -35,13 +37,18 @@ async function fixture(id: string) {
   const point = bookPoint(id);
   if (point) {
     const { axis, size } = point;
-    const program = axis === 'ec' ? doublingProgram(size) :
-      axis === 'sha2' || axis === 'sha2-chain' || axis === 'sha3' || axis === 'sha3-chain'
-        ? bookHash(axis, size) : bookProgram(axis, size);
-    return { program, expected: undefined };
+    const programs = (): ProgramStream => {
+      if (axis === 'ec') return doublingParts(size);
+      if (axis === 'sha2' || axis === 'sha2-chain' || axis === 'sha3' || axis === 'sha3-chain')
+        return hashParts(axis, size);
+      return programParts(axis, size);
+    };
+    return { programs, parts: partCount(axis, size), expected: undefined };
   }
   const cases = await (await load('cases.json')).json() as Fixture[];
-  return selectFixture(cases, id);
+  const { program, expected } = selectFixture(cases, id);
+  function* programs(): ProgramStream { yield program; }
+  return { programs, parts: 1, expected };
 }
 
 // One dedicated worker per backend. Intercept only this worker's selection
@@ -71,7 +78,7 @@ async function benchmark(request: BenchmarkRequest) {
   self.postMessage({ type: 'progress', stage: 'Loading benchmark assets', run: 1 });
   // Import the deployed bundle once so the prover and kernel registry are
   // the same instance. Asset loads and device setup are outside all timers.
-  const [cairo, vm, module, frontier, kernels, { program, expected }] = await Promise.all([
+  const [cairo, vm, module, frontier, kernels, { programs, parts, expected }] = await Promise.all([
     import(asset('browser.js')) as Promise<ProvingModule>,
     import(asset('vm.mjs')) as Promise<VmModule>,
     bytes(bookPoint(id) ? 'book.wasm' : 'cairo.wasm').then(data => WebAssembly.compile(data)),
@@ -79,7 +86,6 @@ async function benchmark(request: BenchmarkRequest) {
     bytes(lanes === 1 ? 'stwo.wasm' : 'threads.wasm'),
     fixture(id),
   ]);
-  const compiled = new TextEncoder().encode(JSON.stringify(program));
   const params = { powBits: 8, queries: 18 };
   try {
     self.postMessage({ type: 'progress', stage: 'Preparing the prover', run: 1 });
@@ -89,31 +95,33 @@ async function benchmark(request: BenchmarkRequest) {
     try {
       const checkDigest = proofDigestCheck(expected);
       for (let run = 1; run <= runs; run++) {
-        const progress = (stage: string) => self.postMessage({ type: 'progress', run, stage });
-        const before = { ...prover.stats };
-        progress('Running Cairo VM');
-        const vmStart = performance.now();
-        const output = vm.execute(module, program);
-        const vmMs = performance.now() - vmStart;
+        const result = await measureParts(programs(), parts, async (program, part) => {
+          const compiled = new TextEncoder().encode(JSON.stringify(program));
+          const progress = (stage: string) => self.postMessage({ type: 'progress', run, stage, part });
+          const before = { ...prover.stats };
+          progress('Running Cairo VM');
+          const vmStart = performance.now();
+          const output = vm.execute(module, program);
+          const vmMs = performance.now() - vmStart;
 
-        progress(run === 1 ? 'Preparing public data' : 'Proving');
-        const proveStart = performance.now();
-        const { json, bincode } = await prover.prove(output, { ...params, progress });
-        const proveMs = performance.now() - proveStart;
-        const counters = transfers(backend, before, prover.stats);
+          progress(run === 1 && part === 1 ? 'Preparing public data' : 'Proving');
+          const proveStart = performance.now();
+          const { json, bincode } = await prover.prove(output, { ...params, progress });
+          const proveMs = performance.now() - proveStart;
+          const counters = transfers(backend, before, prover.stats);
 
-        progress('Verifying execution');
-        const verifyStart = performance.now();
-        cairo.checkCairoExecution(compiled, json, { ...params, pedersen: false });
-        const verifyMs = performance.now() - verifyStart;
-        progress('Checking proof digest');
-        const digest = await crypto.subtle.digest('SHA-256', bincode);
-        const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-        checkDigest({ bytes: bincode.length, sha256 });
-        self.postMessage({
-          type: 'result', run, lanes, vmMs, proveMs, verifyMs, adapter, ...counters,
-          steps: output.relocatable_trace.length, bytes: bincode.length, sha256,
+          progress('Verifying execution');
+          const verifyStart = performance.now();
+          cairo.checkCairoExecution(compiled, json, { ...params, pedersen: false });
+          const verifyMs = performance.now() - verifyStart;
+          progress('Checking proof digest');
+          return {
+            vmMs, proveMs, verifyMs, bincode, ...counters, steps: output.relocatable_trace.length,
+            output: bookPoint(id) ? publicOutput(output) : [],
+          };
         });
+        checkDigest(result);
+        self.postMessage({ type: 'result', run, lanes, adapter, ...result });
       }
     } finally {
       prover.close();

@@ -1,23 +1,20 @@
 import { expect, test } from 'bun:test';
 import pinned from '../cairo/vectors/proofs.json';
-import book from './book-reference.json';
-import { reportInputs } from './book-report';
+import book from '../../bench/measurements/browser/book-reference.json';
 import { bookSweeps } from './book-sweeps';
 import { backends, fixtures } from './measurements';
-import reference from './reference.json';
-import scaling from './scaling-reference.json';
+import reference from '../../bench/measurements/browser/reference.json';
+import scaling from '../../bench/measurements/browser/scaling-reference.json';
 import { sweeps } from './sweep';
 
-test('browser references cover every fixture and every configured input size', () => {
+test('archived local measurements include each workload and the pinned fixtures', () => {
   const sizes = Object.entries(sweeps).flatMap(([axis, sweep]) =>
     sweep.sizes.map(size => `bitwise-${axis}-${size}`));
   expect(Object.keys(reference.cases).sort()).toEqual([...fixtures.keys()].sort());
   expect(Object.keys(scaling.cases).sort()).toEqual(sizes.sort());
-  const programs = Object.entries(bookSweeps).flatMap(([axis, sweep]) => {
-    expect(sweep.sizes.some(n => reportInputs(axis).includes(n))).toBe(true);
-    return sweep.sizes.map(n => `book-${axis}-${n}`);
-  });
-  expect(Object.keys(book.cases).sort()).toEqual(programs.sort());
+  // These measurements predate the expanded ranges and are never bundled in the app.
+  for (const [axis, sweep] of Object.entries(bookSweeps))
+    expect(sweep.sizes.some(n => Object.hasOwn(book.cases, `book-${axis}-${n}`))).toBe(true);
   for (const report of [reference, scaling, book]) {
     expect(report.machine).toMatch(/\S/);
     expect(report.browser).toMatch(/\S/);

@@ -59,7 +59,9 @@ export function showProof(sample: Sample, origin: string): void {
   add('VM steps', sample.steps.toLocaleString());
   const rate = throughput(sample);
   add('Steps proved / s', rate === undefined ? '—' : rate.toLocaleString('en-US', { maximumFractionDigits: 1 }));
-  add('Proof size', sample.bytes.toLocaleString() + ' bytes');
+  const multiple = (sample.parts ?? 1) > 1;
+  if (multiple) add('Verified proofs', sample.parts!.toLocaleString() + ' · timings summed');
+  add(multiple ? 'Total proof size' : 'Proof size', sample.bytes.toLocaleString() + ' bytes');
   if (sample.backend === 'webgpu') {
     add('GPU adapter', sample.adapter ?? 'Hardware WebGPU');
     add('Upload', (sample.upload / 1048576).toFixed(2) + ' MiB');
@@ -84,7 +86,7 @@ export function showProof(sample: Sample, origin: string): void {
   };
   copy.onclick = () => { void copyHash(); };
   const hash = node('div', '', 'proof-hash');
-  const label = node('div', 'SHA-256', 'proof-line');
+  const label = node('div', multiple ? 'Proof list SHA-256' : 'SHA-256', 'proof-line');
   label.append(node('span', inputPoint(sample.id) ? '✓ Replay verified' : '✓ Rust match'), copy);
   hash.append(label, digest);
   const body = node('div', '', 'proof-body');

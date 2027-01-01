@@ -1,4 +1,5 @@
 .scale-plot {
+  position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 6px;
@@ -83,4 +84,24 @@
 @container (max-width: 320px) {
   .scale-legend b,.scale-legend small,.scale-legend > * > span { font-size:10px; }
   .scale-legend > * { padding-inline:2px; }
+}
+
+.scale-empty {
+  position: absolute;
+  top: calc(50% - 42px);
+  left: 52%;
+  transform: translate(-50%, -50%);
+  font-size: 13px;
+  font-weight: 660;
+  text-align: center;
+  width: max-content;
+  max-width: 78%;
+  background: #ffffffed;
+  padding: 7px 12px;
+  color: #47556b;
+  border-radius: 6px;
+  pointer-events: none;
+}
+@container (max-width: 485px) {
+  .scale-empty { font-size: 11px; padding: 3px 5px; top: calc(50% - 38px); }
 }

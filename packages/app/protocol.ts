@@ -13,6 +13,8 @@ export interface BenchmarkResult {
   type: 'result';
   run: number;
   lanes: Lanes;
+  /** A large input is a sequence of separately verified proofs. */
+  parts?: number;
   vmMs: number;
   proveMs: number;
   verifyMs: number;
@@ -25,7 +27,7 @@ export interface BenchmarkResult {
 }
 
 export type WorkerMessage =
-  | { type: 'progress'; stage: string; run: number }
+  | { type: 'progress'; stage: string; run: number; part?: number }
   | BenchmarkResult
   | { type: 'done' }
   | { type: 'error'; message: string };

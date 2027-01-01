@@ -1,4 +1,5 @@
 import { bookPoint, bookSweeps } from './book-sweeps';
+import { partCount } from './part-count';
 import { sweepPoint, sweeps } from './sweep';
 
 export function experiment(axis: string) {
@@ -9,9 +10,22 @@ export function inputPoint(id: string) {
   return bookPoint(id) ?? sweepPoint(id);
 }
 
-export function sweepIds(axis: string) {
+/** Only select a contiguous range of actual input sizes, including both ends. */
+export function rangeSizes(axis: string, first?: number, last?: number) {
+  const { sizes } = experiment(axis)!;
+  const start = first === undefined ? 0 : sizes.indexOf(first);
+  const end = last === undefined ? sizes.length - 1 : sizes.indexOf(last);
+  return start < 0 || end < start ? sizes.slice() : sizes.slice(start, end + 1);
+}
+
+export function sweepIds(axis: string, sizes = experiment(axis)!.sizes) {
   const prefix = bookSweeps[axis] ? 'book' : 'bitwise';
-  return experiment(axis)!.sizes.map(n => prefix + '-' + axis + '-' + n);
+  return sizes.map(n => prefix + '-' + axis + '-' + n);
+}
+
+export function proofsPerRun(id: string) {
+  const input = bookPoint(id);
+  return input ? partCount(input.axis, input.size) : 1;
 }
 
 export function inputName(axis: string, size: number) {
