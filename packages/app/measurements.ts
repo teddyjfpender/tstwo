@@ -1,5 +1,5 @@
 import type { Backend, BenchmarkResult } from './protocol';
-import { sweepPoint, sweeps } from './sweep';
+import { experiment, inputPoint, inputName } from './experiments';
 
 export const names = {
   simd: 'WASM SIMD',
@@ -21,10 +21,9 @@ export type Failure = { id: string; backend: Backend; message: string };
 
 /** Put size first so narrow history columns retain the changing quantity. */
 export function fixtureName(id: string) {
-  const point = sweepPoint(id);
+  const point = inputPoint(id);
   if (!point) return fixtures.get(id) ?? id;
-  const { title, unit } = sweeps[point.axis]!;
-  return point.size.toLocaleString('en-US') + ' ' + (point.size === 1 ? unit.slice(0, -1) : unit) + ' · ' + title;
+  return inputName(point.axis, point.size) + ' · ' + experiment(point.axis)!.title;
 }
 
 export function median(samples: number[]) {

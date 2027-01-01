@@ -54,10 +54,14 @@ in browsers and may exceed browser limits. Existing Cairo hint restrictions appl
 ## Cairo browser acceleration
 
 Try the [benchmark lab](https://tstwo-benchmarks.vercel.app) on your own
-device. The [scaling view](https://tstwo-benchmarks.vercel.app/?sweep=linear)
+device. The [scaling view](https://tstwo-benchmarks.vercel.app/?sweep=fib)
 compares proving time, steps proved per second, VM time, verification time,
-proof size and VM steps across input sizes. The [site guide](packages/app/README.md)
-explains the seven programs, three sweeps, independent checks and JSON export.
+proof size and VM steps across input sizes. It includes browser versions of
+all nine [Stwo book benchmarks](https://tstwo-benchmarks.vercel.app/?sweep=fib&source=book).
+Select the Stwo book CPU value to find the same input in the July 2025 report.
+The published runs use different hardware, programs and proof settings.
+The [site guide](packages/app/README.md) explains the input ranges, three
+additional Bitwise sweeps, seven standard programs, checks and JSON export.
 
 On the [measured Apple silicon machine](#hardware-webgpu-measurements),
 hardware WebGPU with four WASM SIMD lanes had the lowest median for

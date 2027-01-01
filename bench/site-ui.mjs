@@ -48,6 +48,13 @@ async function fits(page, width, height) {
     const last = document.querySelector('#times tr:last-child')?.getBoundingClientRect();
     const table = document.querySelector('#table-area').getBoundingClientRect();
     if (last && last.bottom > table.bottom + 1) clipped.push('last history row');
+    if (document.querySelector('#position').textContent.includes('NaN')) clipped.push('invalid pagination');
+    const svg = document.querySelector('.scale-plot svg')?.getBoundingClientRect();
+    for (const axis of document.querySelectorAll('.scale-x-title, .scale-y-title')) {
+      const rect = axis.getBoundingClientRect();
+      if (rect.top < svg.top - 1 || rect.bottom > svg.bottom + 1 || rect.left < svg.left - 1 ||
+          rect.right > svg.right + 1) clipped.push(axis.textContent);
+    }
     return { scrollWidth, scrollHeight, clipped };
   });
   assert(bounds.scrollWidth <= width && bounds.scrollHeight <= height + 1 && !bounds.clipped.length,
@@ -91,7 +98,46 @@ try {
   }));
   await page.goto(url);
   assert(await page.evaluate(() => crossOriginIsolated), 'Missing cross-origin isolation headers');
+  const marks = page.locator('#chart-area .scale-plot g[role="button"]');
+  const point = key => page.locator(`#chart-area .scale-plot g[role="button"][data-key="${key}"]`);
+  async function visibleAxes() {
+    for (const axis of ['x', 'y']) {
+      const title = page.locator(`#chart-area .scale-${axis}-title`);
+      await title.waitFor();
+      assert.match(await title.textContent(), /\S/);
+    }
+  }
+  assert.equal(await page.getAttribute('#scaling', 'aria-pressed'), 'true');
+  assert.equal(await page.inputValue('#program'), 'fib');
+  const programs = await page.locator('#program option').evaluateAll(options => options.map(o => o.value));
+  for (const id of ['fib', 'sha2', 'sha2-chain', 'sha3', 'sha3-chain', 'blake', 'blake-chain', 'mat-mul', 'ec'])
+    assert(programs.includes(id), 'Missing scaling program ' + id);
+  await marks.first().waitFor();
+  for (const size of [2048, 4096, 8192, 16384, 32768, 65536])
+    assert.equal(await point(size + '-simd').count(), 1, 'Missing Fibonacci input ' + size);
+  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'linear');
+  await visibleAxes();
+  assert.match(await page.textContent('.scale-x-title'), /Fibonacci iterations/);
+  assert.match(await page.textContent('.scale-y-title'), /Proving time \(s\)/);
+  assert.equal(await page.locator('#times tr').count() > 0, true);
+  await point('2048-simd').focus();
+  assert(await page.isHidden('#book-match'));
+  await point('32768-simd').focus();
+  assert.match(await page.textContent('#book-match'), /13\.2 s/);
+  await page.click('#book-match');
+  assert.equal(new URL(page.url()).searchParams.get('size'), '32768');
+  assert.equal(await page.getAttribute('.scale-plot', 'data-size'), '32768');
+  await page.reload();
+  assert.equal(await page.getAttribute('#times tr.selected', 'data-size'), '32768');
+  assert.match(await page.textContent('#times tr.selected'), /13\.2 s/);
+  await point('4194304-stwo').press('Enter');
+  assert.equal(await page.getAttribute('#times tr.selected', 'data-size'), '4194304');
+  await fits(page, 320, 568);
   await fits(page, 1280, 720);
+  await page.click('#scaling');
+  await fits(page, 390, 844);
+  await fits(page, 1280, 720);
+  await page.click('#compare');
   await page.click('#about');
   assert(await page.isVisible('dialog[open]'));
   await page.keyboard.press('Escape');
@@ -186,9 +232,8 @@ try {
   assert.equal(await rows.count(), 1);
 
   await page.click('#scaling');
-  assert.equal(await page.inputValue('#program'), 'linear');
-  const marks = page.locator('#chart-area .scale-plot g[role="button"]');
-  const point = key => page.locator(`#chart-area .scale-plot g[role="button"][data-key="${key}"]`);
+  assert.equal(await page.inputValue('#program'), 'fib');
+  await page.selectOption('#program', 'linear');
   await marks.first().waitFor();
   assert.match(await page.innerText('#origin'), /Reference/);
   const linearLabel = await page.getAttribute('#chart-area', 'aria-label');
@@ -269,8 +314,53 @@ try {
   assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
   assert.match(await page.innerText('#origin'), /Reference/);
   assert.equal(await marks.count(), 30);
+
+  // The Bitwise sweeps have no historical counterpart. Opening the book
+  // from one of these links should show its Fibonacci comparison.
+  await page.click('#published');
+  assert.equal(await page.getAttribute('#published', 'aria-pressed'), 'true');
+  assert.equal(await page.inputValue('#program'), 'fib');
+  await page.selectOption('#program', 'fib');
+  await page.selectOption('#metric', 'peakGiB');
+  await marks.first().waitFor();
+  await visibleAxes();
+  assert.equal(await marks.count(), 24);
+  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
+  assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {
+    sweep: 'fib', source: 'book', metric: 'peakGiB', log: '1',
+  });
+  await page.reload();
+  await marks.first().waitFor();
+  assert.equal(await page.getAttribute('#published', 'aria-pressed'), 'true');
+  assert.equal(await page.inputValue('#program'), 'fib');
+  assert.equal(await page.inputValue('#metric'), 'peakGiB');
+  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
+  assert.equal(await marks.count(), 24);
+  const published = page.locator('#times tr[data-size]');
+  await published.first().waitFor();
+  const sizes = await published.evaluateAll(rows => rows.map(row => Number(row.dataset.size)));
+  assert(sizes.every(n => [32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304].includes(n)));
+  assert.deepEqual(new Set([await page.inputValue('#system-a'), await page.inputValue('#system-b')]),
+    new Set(['sp1', 'r0']));
+  await page.selectOption('#system-b', 'stone');
+  // Six Stone runs exhausted memory. They must not turn into zero-valued markers.
+  assert.equal(await marks.count(), 18);
+  const bookDownload = page.waitForEvent('download');
+  await page.click('#export');
+  const historical = await json(await (await bookDownload).createReadStream());
+  assert.deepEqual(Object.keys(historical.cases), ['fib']);
+  assert.equal(historical.cases.fib.series.stwo.proveS[0], 13.198);
+  assert.equal(historical.cases.fib.series.stone.proveS[2], 'oom');
+  await page.click('#scaling');
+  await point('2048-simd').waitFor();
+  assert.equal(await page.inputValue('#program'), 'fib');
+  assert(!new URL(page.url()).searchParams.has('source'));
+  await page.selectOption('#program', 'sha2');
+  await page.click('#published');
+  assert.equal(await page.inputValue('#program'), 'sha2');
+  assert.deepEqual(await page.evaluate(() => window.jobs), [], 'Changing data sources launched a worker');
   assert.deepEqual(errors, []);
-  console.log('PASS responsive controls, live proofs, scaling curves, digest checks, pagination, cancellation and JSON export');
+  console.log('PASS responsive controls, live proofs, scaling, published data, digest checks, pagination, cancellation and export');
 } finally {
   server?.httpServer.close();
   await browser.close();

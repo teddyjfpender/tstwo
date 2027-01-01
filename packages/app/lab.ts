@@ -2,20 +2,30 @@
 import '@fontsource-variable/manrope';
 import reference from './reference.json';
 import scalingReference from './scaling-reference.json';
+import bookReference from './book-reference.json';
+import { bookSweeps } from './book-sweeps';
+import { reportExport, reportInputs, reportSource, reportSystems, systemName } from './book-report';
+import { experiment, inputName, inputPoint, sweepIds } from './experiments';
+import { browserPlot, formatPoint, metrics, publishedPlot, type Metric, type Plot } from './plot-data';
 import { backends, fixtureName, fixtures, laneCount, names, type Failure, type Sample } from './measurements';
 import { showProof } from './proof-dialog';
 import { drawChart } from './live-chart';
-import { drawScalePlot, type Metric } from './scale-plot';
+import { drawScalePlot } from './scale-plot';
 import { sweeps } from './sweep';
 import { hardwareLabel } from './protocol';
 import type { Backend, BenchmarkRequest, Lanes, WorkerMessage } from './protocol';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const cases = reference.cases as Record<string, Sample[]>;
-const scaleCases = scalingReference.cases as Record<string, Sample[]>;
+const scaleCases = { ...scalingReference.cases, ...bookReference.cases } as Record<string, Sample[]>;
 const program = get<HTMLSelectElement>('program'), view = get<HTMLSelectElement>('view');
 const metric = get<HTMLSelectElement>('metric'), logScale = get<HTMLButtonElement>('log-scale');
 const compare = get<HTMLButtonElement>('compare'), scaling = get<HTMLButtonElement>('scaling');
+const published = get<HTMLButtonElement>('published');
+const match = get<HTMLButtonElement>('book-match');
+const systemA = get<HTMLSelectElement>('system-a'), systemB = get<HTMLSelectElement>('system-b');
+let book = false;
+let bookChart: Plot | undefined, selectedSize: number | undefined;
 const runs = get<HTMLSelectElement>('runs'), lanes = get<HTMLSelectElement>('lanes');
 const controls = get<HTMLFieldSetElement>('controls'), form = get<HTMLFormElement>('config');
 const button = get<HTMLButtonElement>('start'), download = get<HTMLButtonElement>('export');
@@ -31,11 +41,12 @@ let lastRun = '';
 let started = '', queue: BenchmarkRequest[] = [];
 const preferences = {
   compare: { program: 'all_opcode_components', runs: '3' },
-  scaling: { program: 'linear', runs: '2' },
+  scaling: { program: 'fib', runs: '2' },
 };
-const local = () => lastRun === program.value;
-const sweep = () => sweeps[program.value];
-const sweepIds = (axis: string) => sweeps[axis]!.sizes.map(n => `bitwise-${axis}-${n}`);
+const local = () => !book && lastRun === program.value;
+const sweep = () => experiment(program.value);
+const chartMetric = () => metric.value as Metric;
+const seriesKeys = () => [reportSystems(program.value)[0]!, systemA.value, systemB.value];
 
 function el(tag: string, text = '', cls = '') {
   const node = document.createElement(tag);
@@ -78,6 +89,12 @@ function selection() {
 
 function configure() {
   if (active) return;
+  if (book) {
+    button.disabled = false;
+    get('action').textContent = 'Try in browser';
+    get('estimate').textContent = 'zkSecurity · AMD EPYC CPU · July 2025';
+    return;
+  }
   const plan = selection();
   lanes.disabled = capacity < 2 || !plan.some(s => s.backend !== 'simd');
   button.disabled = plan.length === 0;
@@ -108,22 +125,61 @@ async function checkGpu() {
 
 const duration = (ms: number) => ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : ms.toFixed(ms < 10 ? 2 : 1) + ' ms';
 const source = () => local() ? 'This device · ' + browserName :
-  'Reference · ' + (sweep() ? scalingReference.machine : reference.machine);
+  'Reference · ' + (bookSweeps[program.value] ? bookReference.machine : sweep() ? scalingReference.machine : reference.machine);
 const fixture = () => local() ? view.value : program.value === '*' ? 'all_opcode_components' : program.value;
-const records = () => local() ? samples : sweep() ?
+const records = () => book ? [] : local() ? samples : sweep() ?
   sweepIds(program.value).flatMap(id => scaleCases[id] ?? []) : cases[fixture()] ?? [];
 let page = 0, perPage = 1;
 const shortNames = { webgpu: 'WebGPU', parallel: 'Parallel', simd: 'SIMD' };
 
+function reportRows(data: Plot) {
+  const header = get('report-head');
+  const matrix = program.value === 'mat-mul';
+  header.replaceChildren(el('th', matrix ? 'Matrix' : sweep()!.unit));
+  for (const series of data.series) {
+    const cell = el('th', series.short);
+    cell.title = series.name;
+    cell.prepend(el('i', '', 'swatch ' + series.color));
+    header.append(cell);
+  }
+  const table = get('times');
+  for (const [i, size] of data.sizes.entries()) {
+    if (i < page || i >= page + perPage) continue;
+    const row = el('tr');
+    row.dataset.size = String(size);
+    row.classList.toggle('selected', size === selectedSize);
+    const label = el('td', matrix ? inputName(program.value, size) : size.toLocaleString('en-US'));
+    label.title = inputName(program.value, size);
+    row.append(label);
+    for (const series of data.series) {
+      const point = series.values[i];
+      const cell = el('td', formatPoint(point, chartMetric(), innerWidth < 760 ? 'small' : 'normal'), 'numbers');
+      cell.title = series.name + ' · ' + (point ? formatPoint(point, chartMetric(), 'exact') : 'Not reported');
+      row.append(cell);
+    }
+    table.append(row);
+  }
+}
+
 function historyRows() {
   const all = records();
+  const total = bookChart?.sizes.length ?? all.length;
   const area = get('table-area');
+  get('run-head').hidden = book;
+  get('run-head').firstElementChild!.textContent = sweep() ? 'Input size' : 'Program';
+  get('report-head').hidden = !book;
+  get('trend').hidden = book;
   const height = parseFloat(getComputedStyle(area).getPropertyValue('--row-height'));
-  perPage = Math.max(1, Math.floor((area.clientHeight - area.querySelector('thead')!.offsetHeight) / height));
-  page = Math.min(page, Math.floor(Math.max(0, all.length - 1) / perPage) * perPage);
+  const space = area.getBoundingClientRect().height - area.querySelector('thead')!.getBoundingClientRect().height;
+  const previous = perPage;
+  perPage = Math.max(1, Math.floor(space / height));
+  if (bookChart && selectedSize && previous !== perPage)
+    page = Math.floor(bookChart.sizes.indexOf(selectedSize) / perPage) * perPage;
+  page = Math.min(page, Math.floor(Math.max(0, total - 1) / perPage) * perPage);
   const rows = all.slice().reverse().slice(page, page + perPage);
   const table = get('times');
   table.replaceChildren();
+  if (bookChart) reportRows(bookChart);
   for (const s of rows) {
     const tr = el('tr');
     tr.dataset.backend = s.backend;
@@ -131,8 +187,9 @@ function historyRows() {
     const detail = el('button', '↗', 'inspect');
     detail.setAttribute('aria-label', 'Inspect ' + s.id + ' ' + names[s.backend] + ' run ' + s.run);
     tr.onclick = () => showProof(s, source());
-    const test = el('td', fixtureName(s.id));
-    test.title = test.textContent ?? '';
+    const input = inputPoint(s.id);
+    const test = el('td', input ? inputName(input.axis, input.size) : fixtureName(s.id));
+    test.title = fixtureName(s.id);
     const backend = el('td', shortNames[s.backend]);
     backend.prepend(el('i', '', 'swatch ' + s.backend));
     if (s.lanes > 1) backend.append(el('small', ' ×' + s.lanes));
@@ -145,15 +202,17 @@ function historyRows() {
     tr.append(proof, last);
     table.append(tr);
   }
-  get('empty').hidden = !!all.length;
+  get('empty').hidden = !!total;
   get('empty').textContent = active ? 'Verifying each proof before it appears here…' : 'No completed proofs.';
-  get('position').textContent = all.length ? (page + 1) + '–' + (page + rows.length) + ' of ' + all.length : '0 runs';
+  get('position').textContent = total ? (page + 1) + '–' + Math.min(total, page + perPage) + ' of ' + total : '0 runs';
   get<HTMLButtonElement>('newer').disabled = !page;
-  get<HTMLButtonElement>('older').disabled = page + perPage >= all.length;
-  get('follow').hidden = page === 0;
-  get('hint').hidden = page !== 0;
-  get('count').textContent = String(all.length);
-  get('history-title').textContent = local() ? 'Run history' : 'Reference runs';
+  get<HTMLButtonElement>('older').disabled = page + perPage >= total;
+  get('follow').hidden = book || page === 0;
+  get('hint').hidden = !book && page !== 0;
+  get('hint').textContent = book ? 'Select a point to find its row. OOM = out of memory. * = precompile or builtin. — = no data.' : 'Select a run to inspect its proof and timings.';
+  get('count').textContent = String(total);
+  get('history-title').textContent = book ? (metric.selectedOptions[0]!.textContent ?? '') : local() ? 'Run history' : 'Reference runs';
+  if (book) return;
   const max = Math.max(...all.map(s => s.proveMs));
   get('trend').replaceChildren(...all.map(s => {
     const point = el('i', '', s.backend);
@@ -174,19 +233,37 @@ function render() {
   view.hidden = !!axis || !local() || view.options.length < 2;
   metric.hidden = logScale.hidden = !axis;
   get('chart-title').hidden = !!axis;
+  get('phases').hidden = book;
+  get('book-source').hidden = !book;
+  const title = get('function-title');
+  title.hidden = get('direction').hidden = get('reading').hidden = !axis;
+  title.textContent = axis?.title ?? '';
+  get('direction').textContent = metric.value === 'throughput' ? '↑ Higher is faster' :
+    metric.value === 'steps' ? (book ? 'zkVM cycles' : 'Executed VM steps') :
+    metric.value === 'bytes' || metric.value === 'peakGiB' ? '↓ Smaller is better' : '↓ Lower is faster';
   const origin = get('origin');
-  origin.replaceChildren(el('span', local() ? 'This device' : source(), 'badge'));
-  if (view.hidden) origin.append(el('span', axis?.title ?? fixtureName(id)));
-  get('basis').textContent = axis ? 'Input size · log₂ ' + axis.unit :
-    shown === 'latest' ? 'Last completed run' : shown === 'warm' ? 'Median of repeats' : 'First run';
+  origin.replaceChildren(el('span', book ? 'Stwo book · CPU' : local() ? 'This device' : source(), 'badge'));
+  if (!axis && view.hidden) origin.append(el('span', fixtureName(id)));
+  get('basis').textContent = book ? 'Published · July 2025' : shown === 'latest' ? 'Last completed run' :
+    shown === 'warm' ? 'Warm median' : 'First run';
   const enabled = local() ? [...new Set(queue.map(q => q.backend))] : backends;
-  if (axis) drawScalePlot(data, program.value, shown, metric.value as Metric, enabled,
-    s => showProof(s, source()), logScale.getAttribute('aria-pressed') === 'true');
-  else drawChart(data, id, shown, enabled);
+  bookChart = book ? publishedPlot(program.value, chartMetric(), seriesKeys()) : undefined;
+  if (bookChart && selectedSize) bookChart.newest = selectedSize;
+  match.disabled = !!active;
+  if (axis) {
+    const plot = bookChart ?? browserPlot(data, program.value, shown, chartMetric(), enabled);
+    drawScalePlot(plot, program.value, book ? 'book' : shown, chartMetric(), s => showProof(s, source()), size => {
+      selectedSize = size;
+      page = Math.floor(plot.sizes.indexOf(size) / perPage) * perPage;
+      shareView();
+      historyRows();
+    }, logScale.getAttribute('aria-pressed') === 'true');
+  } else drawChart(data, id, shown, enabled);
   historyRows();
   get('failures').hidden = !local() || failures.length === 0;
   get('failures').textContent = failures.length ? failures.length + ' failed · ' + failures.at(-1)!.message + ' ↗' : '';
-  download.disabled = !local() || !samples.length;
+  download.disabled = !book && (!local() || !samples.length);
+  download.title = book ? 'Export all published results for this function' : 'Export local results as JSON';
 }
 
 // Each value follows a completed checkpoint from the actual worker. Stage
@@ -265,6 +342,7 @@ function runOne(job: BenchmarkRequest, position: number, signal: AbortSignal) {
 
 async function start() {
   if (active) { active.abort(); return; }
+  if (book) { chooseMode('scaling'); return; }
   queue = selection();
   if (!queue.length) return;
   settings(false);
@@ -279,7 +357,7 @@ async function start() {
   get('live').hidden = false;
   bar.max = queue.length * Number(runs.value) * stepsPerRun;
   bar.value = 0;
-  controls.disabled = compare.disabled = scaling.disabled = true;
+  controls.disabled = compare.disabled = scaling.disabled = published.disabled = true;
   button.classList.add('running');
   document.body.classList.add('busy');
   get('action').textContent = 'Stop';
@@ -306,7 +384,7 @@ async function start() {
     const stopped = active.signal.aborted;
     clearInterval(timer);
     active = undefined;
-    controls.disabled = compare.disabled = scaling.disabled = false;
+    controls.disabled = compare.disabled = scaling.disabled = published.disabled = false;
     button.classList.remove('running');
     document.body.classList.remove('busy');
     get('live').hidden = true;
@@ -319,14 +397,14 @@ async function start() {
 
 function exportResults() {
   const axis = sweep();
-  const result = {
+  const result = book ? reportExport(program.value) : {
     started, browser: browserName, hardwareConcurrency: hardware, crossOriginIsolated: globalThis.crossOriginIsolated, queue, samples, failures,
     sweep: axis ? { axis: program.value, ...axis } : undefined,
   };
   const link = document.createElement('a');
   const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
   link.href = url;
-  link.download = 'tstwo-' + started.slice(0, 10) + '.json';
+  link.download = (book ? 'stwo-book-' + program.value : 'tstwo-' + started.slice(0, 10)) + '.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -353,13 +431,20 @@ for (const key of modes) get(key).onclick = () => { mode = key; shareView(); ren
 // A link restores a reference chart. Device information and results stay local.
 function shareView() {
   const url = new URL(location.href);
-  for (const key of ['sweep', 'metric', 'log', 'phase']) url.searchParams.delete(key);
+  for (const key of ['sweep', 'metric', 'log', 'phase', 'source', 'systems', 'program', 'size']) url.searchParams.delete(key);
   if (sweep()) {
     url.searchParams.set('sweep', program.value);
+    if (book) {
+      url.searchParams.set('source', 'book');
+      if (selectedSize) url.searchParams.set('size', String(selectedSize));
+      const selected = seriesKeys().slice(1).join(',');
+      if (selected !== 'sp1,r0') url.searchParams.set('systems', selected);
+    }
     if (metric.value !== 'proveMs') url.searchParams.set('metric', metric.value);
     if (logScale.getAttribute('aria-pressed') === 'true') url.searchParams.set('log', '1');
-    if (mode !== 'warm') url.searchParams.set('phase', mode);
-  }
+    else if (book) url.searchParams.set('log', '0');
+    if (!book && mode !== 'warm') url.searchParams.set('phase', mode);
+  } else url.searchParams.set('program', program.value);
   if (url.href === location.href) return;
   try {
     history.replaceState(null, '', url);
@@ -369,35 +454,73 @@ function shareView() {
   }
 }
 
-function changeInput(phase: typeof mode = 'warm') {
+function setSystems(wanted: string[]) {
+  const [base, ...others] = reportSystems(program.value);
+  get('compare-label').textContent = 'Compare ' + systemName(base!) + ' with';
+  for (const select of [systemA, systemB])
+    select.replaceChildren(...others.map(key => new Option(systemName(key), key)));
+  systemA.value = others.includes(wanted[0] ?? '') ? wanted[0]! : others[0]!;
+  systemB.value = others.includes(wanted[1] ?? '') && wanted[1] !== systemA.value ? wanted[1]! :
+    others.find(key => key !== systemA.value)!;
+  for (const [a, b] of [[systemA, systemB], [systemB, systemA]] as const)
+    for (const option of Array.from(a.options)) option.disabled = option.value === b.value;
+}
+
+function changeInput(phase: typeof mode = 'warm', systems?: string[], size?: number) {
   const current = sweep() ? preferences.scaling : preferences.compare;
   current.program = program.value;
-  page = 0;
+  if (book) setSystems(systems ?? [systemA.value, systemB.value]);
+  const desc = bookSweeps[program.value]?.description;
+  get('description').hidden = !desc;
+  get('description').textContent = desc ?? '';
+  const index = book && size ? reportInputs(program.value).indexOf(size) : -1;
+  page = index === -1 ? 0 : Math.floor(index / perPage) * perPage;
+  selectedSize = index === -1 ? undefined : size;
   mode = phase;
   shareView();
   configure();
   render();
 }
 
-function chooseMode(scale: boolean, phase?: typeof mode) {
+function chooseMode(tab: 'compare' | 'scaling' | 'published', phase?: typeof mode, systems?: string[], size?: number) {
   if (active) return;
+  const scale = tab !== 'compare';
+  if (book !== (tab === 'published')) logScale.setAttribute('aria-pressed', String(!book));
+  book = tab === 'published';
+  document.body.classList.toggle('published', book);
+  document.body.classList.toggle('scaling', scale);
   const options = scale ? preferences.scaling : preferences.compare;
-  compare.setAttribute('aria-pressed', String(!scale));
-  scaling.setAttribute('aria-pressed', String(scale));
-  get('program-label').textContent = scale ? 'Vary input size' : 'Program';
+  for (const element of [compare, scaling, published]) element.setAttribute('aria-pressed', String(tab === element.id));
+  get('config-title').textContent = book ? 'Published comparisons' : 'Run settings';
+  get('program-label').textContent = scale ? 'Function' : 'Program';
+  get('browser-options').hidden = book;
+  get('book-options').hidden = !book;
+  get('newer').setAttribute('aria-label', book ? 'Smaller inputs' : 'Newer runs');
+  get('older').setAttribute('aria-label', book ? 'Larger inputs' : 'Older runs');
+  for (const option of Array.from(metric.options)) {
+    option.hidden = book ? ['vmMs', 'throughput'].includes(option.value) : option.value === 'peakGiB';
+    option.disabled = option.hidden;
+    if (option.value === 'steps') option.textContent = book ? 'Cycle count' : 'VM steps';
+  }
+  if (metric.selectedOptions[0]?.disabled) metric.value = 'proveMs';
   program.replaceChildren();
   if (scale) {
-    for (const [key, axis] of Object.entries(sweeps)) {
-      const range = axis.sizes[0] + '–' + axis.sizes.at(-1)!.toLocaleString('en-US');
-      program.add(new Option(axis.title + ' · ' + range + ' ' + axis.unit, key));
-    }
+    const group = (label: string, list: typeof sweeps) => {
+      const options = document.createElement('optgroup');
+      options.label = label;
+      for (const [key, axis] of Object.entries(list)) options.append(new Option(axis.title, key));
+      program.append(options);
+    };
+    group('Stwo book functions', bookSweeps);
+    if (!book) group('Bitwise experiments', sweeps);
   } else {
     for (const [id, name] of fixtures) program.add(new Option(name, id));
     program.add(new Option('Full suite · 7 programs', '*'));
   }
-  program.value = options.program;
+  program.value = book && !bookSweeps[options.program] ? 'fib' : options.program;
   runs.value = options.runs;
-  changeInput(phase);
+  settings(false);
+  changeInput(phase, systems, size);
 }
 
 terrain();
@@ -410,11 +533,14 @@ get('about').onclick = () => get<HTMLDialogElement>('method').showModal();
 form.onsubmit = event => { event.preventDefault(); void start(); };
 form.onchange = event => {
   if (event.target === program) return changeInput();
+  if (book) return changeInput(mode, undefined, selectedSize);
   (sweep() ? preferences.scaling : preferences.compare).runs = runs.value;
   configure();
 };
-compare.onclick = () => chooseMode(false);
-scaling.onclick = () => chooseMode(true);
+compare.onclick = () => chooseMode('compare');
+scaling.onclick = () => chooseMode('scaling');
+published.onclick = () => chooseMode('published');
+match.onclick = () => chooseMode('published', undefined, undefined, Number(match.dataset.size));
 metric.onchange = () => { shareView(); render(); };
 logScale.onclick = () => {
   logScale.setAttribute('aria-pressed', String(logScale.getAttribute('aria-pressed') !== 'true'));
@@ -423,13 +549,19 @@ logScale.onclick = () => {
 };
 view.onchange = render;
 download.onclick = exportResults;
+get<HTMLAnchorElement>('book-source').href = reportSource.url;
 const params = new URL(location.href).searchParams;
-const initial = params.get('sweep');
-if (initial && Object.hasOwn(sweeps, initial)) {
-  preferences.scaling.program = initial;
-  const selected = Array.from(metric.options).find(option => option.value === params.get('metric'));
-  if (selected) metric.value = selected.value;
-  logScale.setAttribute('aria-pressed', String(params.get('log') === '1'));
-  chooseMode(true, modes.find(key => key === params.get('phase')));
-} else chooseMode(false);
+const initial = params.get('sweep'), single = params.get('program');
+if (single && (fixtures.has(single) || single === '*')) {
+  preferences.compare.program = single;
+  chooseMode('compare');
+} else {
+  if (initial && (Object.hasOwn(sweeps, initial) || Object.hasOwn(bookSweeps, initial))) preferences.scaling.program = initial;
+  if (Object.hasOwn(metrics, params.get('metric') ?? '')) metric.value = params.get('metric')!;
+  const fromBook = params.get('source') === 'book';
+  book = fromBook;
+  logScale.setAttribute('aria-pressed', String(params.get('log') === '1' || (fromBook && !params.has('log'))));
+  chooseMode(fromBook ? 'published' : 'scaling', modes.find(key => key === params.get('phase')),
+    params.get('systems')?.split(','), Number(params.get('size')));
+}
 void checkGpu();

@@ -44,8 +44,9 @@
       </div>
       <svg id="mesh" viewBox="0 0 450 206" aria-hidden="true"></svg>
       <div class="tabs" role="group" aria-label="Benchmark mode">
-        <button id="compare" aria-pressed="true"><svg><use href="#chart"/></svg>Compare</button>
-        <button id="scaling" aria-pressed="false"><svg><use href="#line"/></svg>Scaling</button>
+        <button id="scaling" aria-pressed="true"><svg><use href="#line"/></svg>Scaling</button>
+        <button id="compare" aria-pressed="false"><svg><use href="#chart"/></svg>Programs</button>
+        <button id="published" aria-pressed="false"><svg><use href="#book"/></svg>Stwo book</button>
       </div>
       <button id="settings-toggle" aria-controls="settings" aria-expanded="false" aria-label="Configure benchmarks"><svg><use href="#adjust"/></svg></button>
       <button type="submit" form="config" id="start"><span class="play"></span><span id="action">Run benchmarks</span></button>
@@ -53,13 +54,15 @@
     <div class="grid">
       <section class="card settings" id="settings">
         <div class="title">
-          <h2><svg><use href="#adjust"/></svg>Configuration</h2>
+          <h2><svg><use href="#adjust"/></svg><span id="config-title">Run settings</span></h2>
           <button id="settings-apply">Done</button>
         </div>
         <form id="config">
           <fieldset id="controls">
             <label for="program" id="program-label">Program</label>
             <select id="program"></select>
+            <p id="description" class="fine" hidden></p>
+            <div id="browser-options">
             <div class="label" id="backend-title">Backends</div>
             <div class="checks" role="group" aria-labelledby="backend-title">
               <label title="One WASM SIMD lane"><input name="backend" type="checkbox" value="simd" checked>SIMD</label>
@@ -71,12 +74,22 @@
               <label>Runs per test<select id="runs"><option>1</option><option>2</option><option selected>3</option><option>5</option></select></label>
             </div>
             <div id="limitations" class="fine" hidden></div>
+            </div>
+            <div id="book-options" hidden>
+              <div class="label" id="compare-label">Compare with Stwo</div>
+              <div class="twos">
+                <label>System A<select id="system-a"></select></label>
+                <label>System B<select id="system-b"></select></label>
+              </div>
+              <p class="fine">Published CPU measurements. Browser programs, machines and proof settings differ.</p>
+            </div>
           </fieldset>
         </form>
       </section>
       <section class="card results" aria-label="Backend comparison">
         <div class="title">
           <h2 id="chart-title"><svg><use href="#chart"/></svg>Proving time</h2>
+          <h2 id="function-title" hidden></h2>
           <select id="metric" aria-label="Scaling metric" hidden>
             <option value="proveMs">Proving time</option>
             <option value="throughput">Steps proved / s</option>
@@ -84,21 +97,28 @@
             <option value="vmMs">VM time</option>
             <option value="bytes">Proof size</option>
             <option value="steps">VM steps</option>
+            <option value="peakGiB">Peak memory</option>
           </select>
-          <div class="switch" role="group" aria-label="Proof timing">
+          <div class="switch" id="phases" role="group" aria-label="Proof timing">
             <button id="latest" aria-pressed="false">Latest</button>
             <button id="cold" aria-pressed="false">Cold</button>
             <button id="warm" aria-pressed="true">Warm</button>
           </div>
+          <a id="book-source" target="_blank" rel="noopener" hidden>Source ↗</a>
         </div>
         <div class="report">
           <div class="source">
             <span id="origin"></span>
+            <span id="direction" hidden></span>
             <select id="view" aria-label="Program to compare" hidden></select>
             <span class="fine" id="basis"></span>
             <button id="log-scale" aria-pressed="false" aria-label="Logarithmic vertical axis" hidden>Log Y</button>
           </div>
           <div id="chart-area"></div>
+          <div id="reading" hidden>
+            <span id="takeaway"></span>
+            <button id="book-match" hidden></button>
+          </div>
         </div>
       </section>
     </div>
@@ -115,7 +135,10 @@
       <button id="failures" hidden></button>
       <div class="table-area" id="table-area">
         <table>
-          <thead><tr><th>Program</th><th>Backend</th><th>Run</th><th>VM</th><th>Prove</th><th>Verify</th><th>Proof</th><th></th></tr></thead>
+          <thead>
+            <tr id="run-head"><th>Program</th><th>Backend</th><th>Run</th><th>VM</th><th>Prove</th><th>Verify</th><th>Proof</th><th></th></tr>
+            <tr id="report-head" hidden></tr>
+          </thead>
           <tbody id="times"></tbody>
         </table>
         <p id="empty">Verified runs will appear here as they finish.</p>
@@ -138,9 +161,10 @@
     <h3>Latest, cold and warm timings</h3>
     <p>Latest shows the most recent proof for each backend. Cold is the first proof, including public table preparation. Warm is the median of all later calls in that worker. Each call uses a fresh VM. Downloads, worker startup, kernel initialization and the GPU adapter request are outside the timers.</p>
     <h3>Scaling with input size</h3>
-    <p>Each sweep varies one property of the Bitwise program. Executed code adds instructions before the return. Padded program adds unused data after it. Bitwise loop changes the iteration count in the same 52 words. Each size starts a fresh worker per backend.</p>
+    <p>Scaling runs nine workloads from zkSecurity’s benchmark report as deterministic Cairo Zero programs. Each input and backend starts a fresh worker. Three extra Bitwise sweeps vary executed code, padding or loop count. Generating the fixed programs and any arithmetic hints happens outside the timers.</p>
+    <p>The Stwo book tab shows the July 2025 CPU report on AMD EPYC, including larger input sizes. The Stwo CPU shortcut appears at shared input sizes for proving time, verification time and proof size. Programs, security settings, verification work and hardware differ from the browser runs. Compare trends within each source. An asterisk marks a precompile or builtin. A gap means an error, out-of-memory run or missing measurement.</p>
     <p>Input size uses a base-2 logarithmic axis. Log Y also scales the vertical axis logarithmically. Steps proved per second divides VM steps by proving time alone. Select a point to inspect its proof or slide across the chart to compare backends. For a median between two measurements, the nearest actual run opens.</p>
-    <p>Copy the URL to share a chart with the recorded reference measurements. Local results stay on your device. The <a href="https://github.com/zksecurity/stwo-book/tree/c2db2af18d87abb3f944a53d8c06e7b0f169c67f/src/benchmarks" target="_blank" rel="noopener">Stwo book charts ↗</a> inspired this view.</p>
+    <p>Copy the URL to share a chart with its reference measurements. Local results stay on your device. See the <a href="https://github.com/zksecurity/stwo-book/tree/c2db2af18d87abb3f944a53d8c06e7b0f169c67f/src/benchmarks" target="_blank" rel="noopener">Stwo book report ↗</a> and the <a href="https://github.com/teddyjfpender/tstwo/blob/codex/prover-throughput/packages/app/README.md" target="_blank" rel="noopener">browser workload descriptions ↗</a>.</p>
     <h3>What gets checked</h3>
     <p>Every proof undergoes an independent TypeScript replay. The seven standard programs also have pinned Rust byte lengths and SHA-256 digests. Generated sizes use the first verified proof for that input to check later runs and other backends. Digest checks run outside the timers. These are experimental interoperability settings with 18 queries and 8 final proof-of-work bits.</p>
     <h3>Choosing a backend</h3>

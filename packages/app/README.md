@@ -1,137 +1,158 @@
 # Cairo benchmark lab
 
-Open the [live lab](https://tstwo-benchmarks.vercel.app) to run a Cairo Zero
-program on your device and compare STARK proving times across
-WASM SIMD, parallel SIMD and hardware WebGPU. The default is **All opcode
-components**, three runs per available backend. Choose **Full suite** to try
-all seven programs. A **Reference** chart shows recorded measurements until
-you start a local run. Each verified proof updates the chart and run history
-immediately. The progress bar tracks worker checkpoints and the current
-proof number. Time spent per checkpoint can vary.
+The [live lab](https://tstwo-benchmarks.vercel.app) opens on **Scaling**
+with recorded Fibonacci results. Choose a workload and select **Run sweep**
+to compare WASM SIMD, parallel SIMD and hardware WebGPU on your device.
+The default is two proofs per input and backend. The progress bar tracks
+proving stages. Each verified result appears immediately in the chart and history.
 
-## Explore scaling
+- **Programs** compares backends on one of seven standard Cairo programs.
+  Choose **Full suite** to run all seven.
+- **Scaling** plots browser measurements across input sizes. Hover, tap or
+  focus a point to compare backends. Select a point or history row to inspect
+  a proof. The input axis uses log₂ spacing. **Log Y** separates widely
+  different values and falls back to a linear axis if a value is zero.
+- **[Stwo book](https://tstwo-benchmarks.vercel.app/?sweep=fib&source=book)**
+  explores the published CPU results at their full input sizes. Compare
+  Stwo with two other systems available for the selected workload. An
+  asterisk in a compact legend denotes a precompile or builtin.
 
-Choose **Scaling** and select one of three experiments on the same Cairo
-Bitwise template. Each link opens recorded results from Chrome 160 on an
-Apple M5 Max. Use **Run sweep** to repeat the experiment locally. A sweep
-defaults to one cold and one warm proof per size and backend. The reference
-measurements use one cold and two warm proofs.
+For proving time, verification time and proof size, select the **Stwo book
+CPU** value under a browser chart to open the published result at the
+same input size. For example, [Fibonacci at 32,768 iterations](https://tstwo-benchmarks.vercel.app/?sweep=fib&source=book&size=32768)
+opens with that row highlighted. The shortcut appears only where the
+browser and the report share an input. Hardware and proof settings differ.
 
-| Experiment | Input sizes | What changes |
+Copy the URL to share a reference view, such as
+[SHA-256 throughput](https://tstwo-benchmarks.vercel.app/?sweep=sha2&metric=throughput&log=1).
+Local samples stay in your browser. **Export JSON** saves individual results,
+settings and failures, even during a run. Export before starting another run.
+
+## Choose a scaling workload
+
+The first nine sweeps are browser variants of the
+[zkSecurity benchmarks](https://github.com/zksecurity/zkvm-benchmarks/tree/f27856ec17fbd9e85ec31cba9c2cb9e96d8dd08f/stwo).
+The last three isolate different costs in the same Cairo Bitwise program.
+
+| Workload | Browser range | What the program does |
 | --- | --- | --- |
-| [Executed code](https://tstwo-benchmarks.vercel.app/?sweep=linear&metric=throughput) | 64 to 32,768 words | Extra two-word instructions execute before the return. VM steps increase from 679 to 17,031. |
-| [Padded program](https://tstwo-benchmarks.vercel.app/?sweep=words&metric=bytes) | 64 to 32,768 words | Unused words follow the return. They enlarge public memory while execution stays at 673 steps. |
-| [Bitwise loop](https://tstwo-benchmarks.vercel.app/?sweep=iterations&metric=steps) | 1 to 512 iterations | The 52-word program changes its loop count. Each iteration adds 13 steps. |
+| [Fibonacci](https://tstwo-benchmarks.vercel.app/?sweep=fib) | 2,048–65,536 iterations | Compute F(n) in the Cairo field, starting with 0 and 1. |
+| [SHA-256](https://tstwo-benchmarks.vercel.app/?sweep=sha2) | 32–512 bytes | Hash a message filled with byte `0x50`. |
+| [SHA-256 chain](https://tstwo-benchmarks.vercel.app/?sweep=sha2-chain) | 1–8 hashes | Hash a 32-byte seed, then the previous digest. |
+| [Keccak-256](https://tstwo-benchmarks.vercel.app/?sweep=sha3) | 32–512 bytes | Hash little-endian 64-bit words equal to 1. The book calls this SHA3. |
+| [Keccak-256 chain](https://tstwo-benchmarks.vercel.app/?sweep=sha3-chain) | 1–8 hashes | Hash the **same** 32-byte seed each time, matching the book's Stwo program. |
+| [BLAKE2s-256](https://tstwo-benchmarks.vercel.app/?sweep=blake) | 256–4,096 bytes | Hash a message using Cairo's BLAKE compression opcode. |
+| [BLAKE2s-256 chain](https://tstwo-benchmarks.vercel.app/?sweep=blake-chain) | 8–128 hashes | Hash a 32-byte seed, then the previous digest. |
+| [Matrix multiplication](https://tstwo-benchmarks.vercel.app/?sweep=mat-mul) | 2–32 rows | Multiply two n × n matrices filled with ones and twos. |
+| [secp256k1 doubling](https://tstwo-benchmarks.vercel.app/?sweep=ec) | 16–256 doublings | Repeatedly double the generator. The book calls this elliptic curve addition. |
+| [Executed code](https://tstwo-benchmarks.vercel.app/?sweep=linear) | 64–32,768 words | Execute extra instructions before returning. |
+| [Padded program](https://tstwo-benchmarks.vercel.app/?sweep=words&metric=bytes) | 64–32,768 words | Add unused public words while execution stays at 673 steps. |
+| [Bitwise loop](https://tstwo-benchmarks.vercel.app/?sweep=iterations&metric=steps) | 1–512 iterations | Add 13 steps per iteration in a fixed 52-word program. |
 
-The input axis uses a base-2 logarithmic scale. **Log Y** helps compare
-backends with very different speeds. Hover, tap or use the keyboard to
-compare measurements at one size. Select a point or a history row for proof
-details. If a median falls between two samples, the chart opens the nearest
-measured run. Copy the URL to share the experiment, metric, phase and scale
-with the reference data. Export JSON to save the local run.
+## Read the measurements
 
-The curves draw on the approach in the
-[Stwo book benchmarks](https://github.com/zksecurity/stwo-book/tree/c2db2af18d87abb3f944a53d8c06e7b0f169c67f/src/benchmarks).
-All points come from this lab. Latency can vary across inputs even when
-their trace lengths are similar. Check VM steps and proof size alongside
-timings, and repeat a sweep before drawing conclusions about small changes.
+Each input and backend gets a fresh [worker](worker.ts). **Cold** is the
+first proof and includes public table preparation. **Warm** takes the median
+of later runs per metric. Inspecting a median opens the nearest real run.
+**Latest** follows new results.
 
-Use a desktop browser with WebAssembly SIMD and several GiB of free memory.
-Keep the tab active and close other heavy workloads. Parallel SIMD requires
-cross-origin isolation and shared memory. It defaults to the largest of 2, 4
-or 8 lanes supported by the reported logical processor count, including the
-coordinator. WebGPU uses the selected SIMD lanes for CPU work and requires a
-hardware adapter. The single-lane baseline always uses one lane.
+The browser references were recorded in Chrome 160 on an Apple M5 Max.
+The nine book workloads have one cold and one warm sample per input and
+backend. The other references have two warm samples. Increase the run count
+to assess variation.
+
+| Browser metric | Measurement |
+| --- | --- |
+| VM time (ms) | Instantiate the C VM in WebAssembly and execute Cairo. |
+| Proving time (ms) | Prove the VM output, including internal checks and serialization. |
+| Steps proved / s | Divide VM steps by proving seconds per run, then take the median for Warm. |
+| Verify time (ms) | Replay Cairo in TypeScript and verify the proof. |
+| Proof size (bytes) | Count the serialized bincode proof bytes. |
+| VM steps | Count entries in the execution trace. |
+
+Timers exclude downloads, worker and kernel setup, adapter selection, program
+generation and proof digest checks. This also excludes preparing hints such
+as the [elliptic curve](book-ec.ts) slopes and reduction constants embedded
+in the generated program. Cairo checks the arithmetic during execution.
+The seven standard proofs must match their [Rust digests](../cairo/vectors/proofs.json).
+Generated inputs use the first verified proof as the length and SHA-256
+baseline for all repetitions and backends for that input.
+
+The [Stwo book report](https://github.com/zksecurity/stwo-book/blob/c2db2af18d87abb3f944a53d8c06e7b0f169c67f/src/benchmarks/index.md)
+ran on a 48-thread AMD EPYC Rome CPU in July 2025. Its five metrics are
+proving time, verification time, proof size, cycle count and peak memory.
+The chart converts proving seconds to milliseconds and decimal KB to bytes.
+Verification uses milliseconds. Peak memory is in GiB. Exports retain the
+published units. Errors, out-of-memory runs and missing values remain distinct.
+
+Use the book to compare trends. Its cycles and the browser's VM steps count
+different work. Hardware, programs, precompiles and proof settings differ.
+The lab uses 18 queries and 8 final proof-of-work bits for interoperability
+testing. It makes no claim of byte-for-byte or security equivalence with the
+published systems.
 
 ## Run locally
 
-Run these commands from the repository root with Bun installed.
+Use a desktop browser with WebAssembly SIMD and several GiB of free memory.
+Keep the tab active. Parallel SIMD needs cross-origin isolation and shared
+memory. The lane count includes the coordinator. WebGPU requires a hardware
+adapter and also uses SIMD for CPU work.
 
-```sh
-bun install --frozen-lockfile
-bun run dev
-```
-
-Open the localhost URL printed by Vite. To preview the production build, use
+From the repository root, run `bun install --frozen-lockfile` and `bun run dev`.
+Open the URL printed by Vite. To preview the production build, run
 
 ```sh
 bun run build:site
 ./node_modules/.bin/vite preview packages/app --host 127.0.0.1 --port 4173 --strictPort
 ```
 
-The dev and build scripts prepare the worker assets. After editing
-the VM, prover, kernels or worker, restart the dev server or rebuild the site.
-The [asset builder](../../bench/build-site.ts) checks the 4 MiB public Merkle
-frontier and bundles the [pinned C VM](vendor/cairo-vm-c/README.md). A clean
-build computes the frontier locally. The site serves no full public archive.
+Restart the dev server or rebuild after changing the VM, kernels, prover or
+worker. The [asset builder](../../bench/build-site.ts) prepares the public
+Merkle frontier and both [C VM builds](vendor/cairo-vm-c/README.md).
+`node bench/site-ui.mjs` checks the UI with simulated worker replies.
 
-After the build, run `node bench/site-ui.mjs` with Chromium installed through
-Playwright or set `BROWSER_PATH`. This checks the controls and error handling
-using simulated worker replies. The reference runner below runs real proofs.
+## Refresh the datasets
 
-## Interpret a result
-
-The [app](lab.ts) schedules one program and backend at a time. In a sweep
-it fills a curve at a time, starting with WebGPU when selected. Each input
-and backend pair gets a fresh [worker](worker.ts). The first call is **Cold**
-and includes public table preparation. **Warm** shows the
-[median](measurements.ts) of subsequent calls in that worker, computed
-separately for each metric. **Latest** updates as each proof completes.
-Use Cold or Warm to compare the same phase across backends.
-
-| Metric | Timed work |
-| --- | --- |
-| VM | Instantiate the C VM in WebAssembly and execute the program |
-| Prove | Prove the VM output with TStwo, including internal checks and serialization |
-| Steps proved / s | Divide VM steps by proving seconds for each run before computing medians |
-| Verify | Replay the original program in TypeScript and verify the proof |
-| Proof size | Count bytes in the serialized bincode proof |
-| VM steps | Count entries in the VM execution trace |
-
-Asset downloads, worker startup, kernel initialization, adapter selection and
-digest checks are outside these timers. For the seven standard programs each
-proof must match the byte length and SHA-256 of its
-[Rust reference](../cairo/vectors/proofs.json). Generated sizes have no
-pinned Rust digest. Each undergoes independent TypeScript replay and proof
-verification. Subsequent runs across all selected backends must match the
-first verified length and digest for that exact input. The settings
-of 18 queries and 8 final proof-of-work bits are for interoperability testing.
-The [paged archive benchmarks](../../BROWSER.md#cold-proofs-with-a-local-public-archive)
-use different preprocessing and timing boundaries.
-
-The app downloads static assets and keeps proofs and results in your browser.
-**Export JSON** saves individual samples and failures, including browser,
-device and sweep information. You can export a partial run while it is in
-progress or after stopping. Starting another run replaces the previous one.
-
-## Refresh the reference chart
-
-With the production preview running, use Node 24 and a hardware-enabled Chromium
-executable. The [reference runner](../../bench/site-reference.mjs) checks all
-three backends and the applicable digest for each input before writing the
-measurements.
+Keep the preview running. In another terminal, use Node 24 and a
+hardware-enabled Chromium executable. The [reference runner](../../bench/site-reference.mjs)
+runs real proofs. This command writes the nine workloads to
+`book-reference.json`, preserving `reference.json` and `scaling-reference.json`.
 
 ```sh
-unset CASE SWEEP
-export BROWSER_PATH="/path/to/chrome" SITE_URL=http://127.0.0.1:4173 LANES=8 RUNS=3
+unset CASE SWEEP SIZES BACKENDS
+export BROWSER_PATH="/path/to/chrome" SITE_URL=http://127.0.0.1:4173 LANES=8
 out=$(mktemp)
-node bench/site-reference.mjs > "$out" && \
-  mv "$out" packages/app/reference.json && bun run build:site
-
-out=$(mktemp)
-SWEEP=linear,words,iterations node bench/site-reference.mjs > "$out" && \
-  mv "$out" packages/app/scaling-reference.json && \
-  bun test packages/app/reference.test.ts && bun run build:site
+SWEEP=fib,mat-mul,sha2,sha3,blake,sha2-chain,sha3-chain,blake-chain,ec RUNS=2 \
+  node bench/site-reference.mjs > "$out" &&
+  mv "$out" packages/app/book-reference.json
 ```
 
-Leave `CASE` unset for all seven programs. For a quick check, run with
-`CASE=bitwise` and write the output to a separate file.
+For a quick standalone check, filter a sweep by size and backend. Keep
+partial results separate from the reference files.
+
+```sh
+SWEEP=sha2 SIZES=32,256 BACKENDS=simd,parallel RUNS=2 node bench/site-reference.mjs
+```
+
+`BACKENDS` accepts `simd`, `parallel` and `webgpu`. Each selected sweep must
+contain at least one selected size. With `RUNS=3`, omit `SWEEP` for the seven
+standard programs or use `SWEEP=linear,words,iterations` for the Bitwise data.
+
+To rebuild the historical tables, use a local Stwo book checkout at
+`c2db2af18d87abb3f944a53d8c06e7b0f169c67f`. The
+[importer](../../bench/import-stwo-book.mjs) checks the Markdown digest first.
+
+```sh
+out=$(mktemp)
+node bench/import-stwo-book.mjs /path/to/stwo-book/src/benchmarks/index.md > "$out" &&
+  mv "$out" packages/app/book-data.json &&
+  bun test packages/app/reference.test.ts packages/app/book-*.test.ts &&
+  bun run build:site
+```
 
 ## Deploy on Vercel
 
-Use the repository root as the Vercel project root. The root
-[vercel.json](../../vercel.json) runs `bun run build:site`, publishes
-`packages/app/dist` and sets the same isolation headers as
-[Vite](vite.config.ts). Deploy a preview with `vercel deploy`, check that
-`crossOriginIsolated` is true and run a proof. Use `vercel deploy --prod`
-from the same linked project to publish.
+Use the repository root as the Vercel project root. [vercel.json](../../vercel.json)
+builds `packages/app/dist` with the same isolation headers as [Vite](vite.config.ts).
+Deploy a preview with `vercel deploy`, check that `crossOriginIsolated` is true
+and run a proof. Use `vercel deploy --prod` from the same linked project to publish.

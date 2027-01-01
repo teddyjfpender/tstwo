@@ -20,11 +20,13 @@ proves in TypeScript. Rust provides a separate interoperability oracle. See the 
 for measured results and limitations.
 
 **[Run the browser benchmarks](https://tstwo-benchmarks.vercel.app)** to compare
-single-lane SIMD, parallel SIMD and hardware WebGPU on seven Cairo Zero
-programs with pinned Rust references. Each program runs in the C VM compiled
-to WebAssembly. The [scaling charts](https://tstwo-benchmarks.vercel.app/?sweep=linear)
-vary executed code, program padding and loop count across 24 generated inputs.
-Every result undergoes independent TypeScript replay before it appears.
+single-lane SIMD, parallel SIMD and hardware WebGPU as inputs grow.
+Run the nine [Stwo book workloads](https://tstwo-benchmarks.vercel.app/?sweep=fib)
+in the C VM compiled to WebAssembly, then explore the
+[published CPU results](https://tstwo-benchmarks.vercel.app/?sweep=fib&source=book).
+The lab also includes three Bitwise sweeps and seven standard Cairo Zero
+programs with pinned Rust references. Each browser result undergoes independent
+TypeScript replay before it appears.
 See the [benchmark app guide](packages/app/README.md) to run it yourself.
 
 For browser proving, start with the [WebGPU and SIMD worker setup](BROWSER.md#cairo-browser-acceleration).
