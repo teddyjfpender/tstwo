@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
 import pinned from '../cairo/vectors/proofs.json';
+import book from './book-reference.json';
+import { reportInputs } from './book-report';
+import { bookSweeps } from './book-sweeps';
 import { backends, fixtures } from './measurements';
 import reference from './reference.json';
 import scaling from './scaling-reference.json';
@@ -10,15 +13,27 @@ test('browser references cover every fixture and every configured input size', (
     sweep.sizes.map(size => `bitwise-${axis}-${size}`));
   expect(Object.keys(reference.cases).sort()).toEqual([...fixtures.keys()].sort());
   expect(Object.keys(scaling.cases).sort()).toEqual(sizes.sort());
-  for (const report of [reference, scaling]) {
+  const programs = Object.entries(bookSweeps).flatMap(([axis, sweep]) => {
+    expect(sweep.sizes.some(n => reportInputs(axis).includes(n))).toBe(true);
+    return sweep.sizes.map(n => `book-${axis}-${n}`);
+  });
+  expect(Object.keys(book.cases).sort()).toEqual(programs.sort());
+  for (const report of [reference, scaling, book]) {
     expect(report.machine).toMatch(/\S/);
     expect(report.browser).toMatch(/\S/);
   }
 });
 
-for (const [id, samples] of Object.entries({ ...reference.cases, ...scaling.cases })) {
+for (const [id, samples] of Object.entries({ ...reference.cases, ...scaling.cases, ...book.cases })) {
   test(`all recorded backends agree on the proof for ${id}`, () => {
     expect(new Set(samples.map(s => s.backend))).toEqual(new Set(backends));
+    if (id.startsWith('book-')) {
+      for (const backend of backends) {
+        const rows = samples.filter(s => s.backend === backend);
+        expect(rows.map(s => s.run)).toEqual([1, 2]);
+        expect(rows.map(s => s.lanes)).toEqual(backend === 'simd' ? [1, 1] : [8, 8]);
+      }
+    }
     const { bytes, sha256, steps } = samples[0]!;
     expect(sha256).toMatch(/^[0-9a-f]{64}$/);
     for (const count of [bytes, steps]) {
