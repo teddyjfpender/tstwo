@@ -2,15 +2,17 @@
 // This is a source metric. It does not estimate runtime branch coverage.
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const ref = process.argv[2];
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
-const files = ref ? git('ls-tree', '-r', '--name-only', ref, 'packages/core') : git('ls-files', 'packages/core');
+const files = ref
+  ? git('ls-tree', '-rz', '--name-only', ref, 'packages/core').split('\0')
+  : git('ls-files', '-z', '--cached', '--others', '--exclude-standard', 'packages/core').split('\0').filter(existsSync);
 const logic = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.QuestionQuestionToken]);
 for (const scope of ['src', 'test']) {
   let lines = 0, decisions = 0, explicitAny = 0;
-  for (const path of files.split('\n')) {
+  for (const path of files) {
     if (!path.startsWith('packages/core/' + scope + '/') || !path.endsWith('.ts')) continue;
     const code = ref ? git('show', ref + ':' + path) : readFileSync(path, 'utf8');
     lines += code.split('\n').length - Number(code.endsWith('\n'));

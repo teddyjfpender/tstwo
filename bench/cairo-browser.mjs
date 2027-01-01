@@ -3,14 +3,17 @@ import { chromium } from 'playwright-core';
 import { readFileSync, readSync, fstatSync, openSync, closeSync, writeFileSync } from 'node:fs';
 import { cairoCase } from './cairo-cases.mjs';
 
-const fixture = process.env.CASE ?? 'bitwise';
-const { expected, program } = cairoCase(fixture);
+// A comma-separated list switches programs within the same prover session.
+const cases = (process.env.CASE ?? 'bitwise').split(',').map(fixture => ({ fixture, ...cairoCase(fixture) }));
 const lanes = Number(process.env.LANES ?? 1);
-const runs = Number(process.env.RUNS ?? 2);
+const rounds = Number(process.env.RUNS ?? 2);
+const runs = rounds * cases.length;
 const hardware = process.env.HARDWARE === '1';
+const lowMemory = process.env.LOW_MEMORY === '1';
 if (hardware && (process.env.GPU !== '1' || process.env.SOFTWARE === '1'))
   throw Error('HARDWARE=1 requires GPU=1 without SOFTWARE=1');
-if (!Number.isSafeInteger(runs) || runs < 1 || ![1,2,4,8].includes(lanes)) throw Error('invalid runs or lanes');
+if (!Number.isSafeInteger(rounds) || !Number.isSafeInteger(runs) || runs < 1 || ![1,2,4,8].includes(lanes))
+  throw Error('invalid runs or lanes');
 const kernels = process.env.KERNEL_BUILD ?? 'kernels/target';
 const build = process.env.BROWSER_BUILD ?? kernels + '/browser';
 const worker = `
@@ -19,8 +22,16 @@ onmessage = async ({ data }) => {
   try {
     if (!data.gpu) Object.defineProperty(navigator, "gpu", { value: undefined });
     // Capture the adapter actually selected by createProver, outside proof timing.
-    let adapter;
+    let adapter, upload = 0;
     if (data.gpu && navigator.gpu) {
+      // Measure the same queue calls on older builds without counters.
+      // Typed array offsets and sizes count elements, buffer offsets count bytes.
+      const write = GPUQueue.prototype.writeBuffer;
+      GPUQueue.prototype.writeBuffer = function(buffer, offset, source, start = 0, size) {
+        const width = source.BYTES_PER_ELEMENT ?? 1;
+        upload += size === undefined ? source.byteLength - start * width : size * width;
+        return write.apply(this, arguments);
+      };
       const gpu = navigator.gpu, request = gpu.requestAdapter.bind(gpu);
       gpu.requestAdapter = async options => {
         const selected = await request(options);
@@ -48,14 +59,18 @@ onmessage = async ({ data }) => {
       publicBytes += bytes.length;
       return bytes;
     } : undefined;
-    const prover = await createCairoProver(false, { readPublic, threshold: data.threshold, required: data.gpu });
+    const prover = await createCairoProver(false, {
+      readPublic, threshold: data.threshold, required: data.gpu, lowMemory: data.lowMemory,
+    });
     if (data.hardware && (!adapter || adapter.fallback !== false ||
-        /swiftshader|llvmpipe|software/i.test(JSON.stringify(adapter))))
+        /swiftshader|llvmpipe|lavapipe|software/i.test(JSON.stringify(adapter))))
       throw Error('expected a non-fallback hardware adapter');
-    const program = new TextEncoder().encode(JSON.stringify(data.program));
+    const programs = data.programs.map(program => new TextEncoder().encode(JSON.stringify(program)));
     for (let i = 0; i < data.runs; i++) {
+      const program = programs[i % programs.length];
       const stages = [];
       publicBytes = 0;
+      upload = 0;
       const start = performance.now();
       let previous = start;
       const { bincode, json } = await prover.prove(program, {
@@ -74,7 +89,7 @@ onmessage = async ({ data }) => {
       const digest = await crypto.subtle.digest('SHA-256', bincode);
       const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
       if (i + 1 === data.runs) prover.close();
-      postMessage({ ms, verifyMs, publicBytes, stages, cold: i === 0, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
+      postMessage({ ms, verifyMs, publicBytes, upload, stages, cold: i === 0, sha256, adapter, bytes: bincode.length, stats: prover.stats, coverage: globalThis.__coverage__ });
     }
   } catch (e) { postMessage({ error: String(e) + ' ' + e.stack }); }
 };`;
@@ -117,24 +132,34 @@ try {
       if (results.length === data.runs) { worker.terminate(); resolve(results); }
     };
     worker.postMessage(data);
-  }), { program, paged: archive !== undefined, gpu, hardware, lanes, trace: process.env.TRACE === '1', threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs });
-  let previousRead = 0;
-  for (const result of results) {
+  }), { programs: cases.map(c => c.program), paged: archive !== undefined, gpu, hardware, lanes,
+    trace: process.env.TRACE === '1', threshold: gpu ? 65536 : Number.MAX_SAFE_INTEGER, runs, lowMemory });
+  const proofs = new Map();
+  let previous;
+  for (const [i, result] of results.entries()) {
+    const { fixture, expected } = cases[i % cases.length];
     if (result.coverage) writeFileSync(process.env.COVERAGE_FILE, JSON.stringify(result.coverage));
     delete result.coverage;
-    const readback = result.stats.readBytes - previousRead;
-    const reference = expected ?? results[0];
+    const delta = key => result.stats[key] - (previous?.[key] ?? 0);
+    const readback = delta('readBytes');
+    const reference = expected ?? proofs.get(fixture) ?? result;
+    proofs.set(fixture, reference);
     if (result.bytes !== reference.bytes || result.sha256 !== reference.sha256)
       throw Error(expected ? 'Rust proof mismatch' : 'non-deterministic proof');
     const parity = expected ? 'rust' : 'execution-only';
-    console.log(JSON.stringify({ fixture, lanes, chromium: browser.version(), readback, parity, ...result }));
-    if (gpu && (!result.stats.trees || result.stats.failures)) throw Error('GPU missing or failed');
-    if (gpu && fixture === 'all_opcode_components' && !process.env.BROWSER_BUILD) {
-      const {readByStage,readBytes,transforms,air,quotient,fold,scan} = result.stats;
-      if (![transforms,air,quotient,fold,scan].every(n => n > 0)) throw Error('missing GPU pass');
-      if (readByStage.reduce((a,b) => a+b,0) !== readBytes || readByStage[2] || readByStage[5] ||
+    if (gpu && (!delta('trees') || result.stats.failures)) throw Error('GPU missing or failed');
+    if (result.stats.uploadBytes !== undefined && delta('uploadBytes') !== result.upload)
+      throw Error('GPU upload counter mismatch');
+    if (lowMemory && (result.stats.twiddleBytes || result.stats.publicTableBytes || result.stats.peakResident))
+      throw Error('low-memory session retained columns');
+    if (gpu && !lowMemory && fixture === 'all_opcode_components' && !process.env.BROWSER_BUILD) {
+      const {readByStage,readBytes} = result.stats;
+      if (!['transforms','air','quotient','fold','scan'].every(key => delta(key) > 0)) throw Error('missing GPU pass');
+      const reads = index => readByStage[index] - (previous?.readByStage[index] ?? 0);
+      if (readByStage.reduce((a,b) => a+b,0) !== readBytes || reads(2) || reads(5) ||
           readback > 16 * 1048576) throw Error('GPU transfer budget exceeded');
     }
-    previousRead = result.stats.readBytes;
+    console.log(JSON.stringify({ fixture, lanes, lowMemory, chromium: browser.version(), readback, parity, ...result }));
+    previous = result.stats;
   }
 } finally { if (archive !== undefined) closeSync(archive); await browser.close(); }

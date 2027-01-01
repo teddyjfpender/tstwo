@@ -2,12 +2,13 @@
 // lane worker and WASM from one build. All inputs and checks are shared.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { createReadStream, readFileSync, statSync } from 'node:fs';
 import { arch, cpus, platform } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 
 type Measurement = {
   fixture: string;
+  lowMemory: boolean;
   chromium: string;
   adapter?: object;
   lanes: number;
@@ -18,6 +19,7 @@ type Measurement = {
   ms: number;
   stages: [string, number][];
   readback: number;
+  upload: number;
   publicBytes: number;
 };
 
@@ -31,11 +33,13 @@ function median(times: number[]) {
 export function summarize(samples: [Measurement[], Measurement[]]) {
   const reference = samples[0][0];
   if (!reference || samples[0].length !== samples[1].length) throw Error('unbalanced samples');
-  const identity = ({ fixture, chromium, adapter, lanes, bytes, sha256, parity }: Measurement) =>
-    ({ fixture, chromium, adapter, lanes, bytes, sha256, parity });
+  const identity = ({ fixture, chromium, adapter, lanes, lowMemory, bytes, sha256, parity }: Measurement) =>
+    ({ fixture, chromium, adapter, lanes, lowMemory, bytes, sha256, parity });
   for (const sample of samples.flat()) {
     if (!isDeepStrictEqual(identity(reference), identity(sample))) throw Error('mismatched proof, browser or backend');
     if (!Number.isFinite(sample.ms) || sample.ms <= 0) throw Error('invalid prover timing');
+    if (![sample.upload, sample.readback, sample.publicBytes].every(n => Number.isSafeInteger(n) && n >= 0))
+      throw Error('invalid byte count');
   }
   function compare(cold: boolean) {
     const [before, after] = samples.map(group => {
@@ -52,6 +56,7 @@ export function summarize(samples: [Measurement[], Measurement[]]) {
         medianMs: median(ms), ms,
         medianStagesMs: Object.fromEntries([...stages].map(([key, times]) => [key, median(times)])),
         readback: median(runs.map(s => s.readback)),
+        upload: median(runs.map(s => s.upload)),
         publicBytes: median(runs.map(s => s.publicBytes)),
       };
     });
@@ -67,6 +72,8 @@ if (import.meta.main) {
   if (!BEFORE || process.env.BROWSER_BUILD || process.env.COVERAGE_FILE)
     throw Error('provide BEFORE=<kernels/target> and unset BROWSER_BUILD and COVERAGE_FILE');
   if (GPU !== '0' && GPU !== '1') throw Error('expected GPU=0 or GPU=1');
+  if (!['1', '2', '4', '8'].includes(LANES)) throw Error('expected LANES=1, 2, 4 or 8');
+  if (CASE.includes(',')) throw Error('paired comparisons require a single case');
   const pairs = Number(process.env.PAIRS ?? 4), runs = Number(process.env.RUNS ?? 3);
   if (![pairs, runs].every(n => Number.isSafeInteger(n) && n >= 2)) throw Error('expected PAIRS and RUNS >= 2');
   const targets = [BEFORE, AFTER];
@@ -91,9 +98,11 @@ if (import.meta.main) {
       samples[j]!.push(...results);
     }
   }
+  const archive = createHash('sha256');
+  for await (const chunk of createReadStream(PUBLIC_ARCHIVE)) archive.update(chunk);
   console.log(JSON.stringify({
     machine: { os: platform(), arch: arch(), cpu: cpus()[0]?.model },
-    pairs, runs, publicArchiveBytes: statSync(PUBLIC_ARCHIVE).size, artifacts,
+    pairs, runs, publicArchiveBytes: statSync(PUBLIC_ARCHIVE).size, publicArchiveSha256: archive.digest('hex'), artifacts,
     ...summarize(samples),
   }, (_, v) => typeof v === 'number' ? Number(v.toFixed(3)) : v, 2));
 }

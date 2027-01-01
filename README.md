@@ -25,19 +25,26 @@ backend against its previous implementation on the same machine.
 
 ## Workspace entry points
 
-Bun loads the public `@tstwo/core` API directly from source after
-`bun install --frozen-lockfile`. For a plain Node ESM import, first build the
-JavaScript entry point with `bun run build:core`. The TypeScript workspaces
-also expose the following source entry points.
+Bun loads the workspace packages directly from source after
+`bun install --frozen-lockfile`. For Node ESM, run `bun run build:core` to
+generate JavaScript and declarations for all five core entry points.
+They share one kernel registry. The Cairo frontend is a TypeScript workspace.
 
 | Entry point | Use |
 | --- | --- |
+| `@tstwo/core` | Compact API plus field arithmetic, GKR and the Fibonacci example |
 | `@tstwo/core/compact` | STARK proving and verification, WebGPU and optional SIMD workers |
+| `@tstwo/core/verify` | Single and batch STARK verification without a WebGPU dependency |
 | `@tstwo/core/protocol` | Low-level helpers for frontends that supply their own transcript, statement and AIR checks |
+| `@tstwo/core/protocol/webgpu` | Device scheduling for frontends that own immutable public tables |
 | `@tstwo/cairo` | Cairo VM, witness generation, standalone proving and the native driver |
 | `@tstwo/cairo/browser` | Browser prover and execution verifier |
 
-Use `bun run build:browser` to embed the Cairo schedule for browser delivery.
+Use `bun run test:exports` after building core to check the declarations
+with TypeScript's Bundler and NodeNext resolvers and run a proof through
+Node's ESM loader. Run `bun run build:browser` before bundling
+`@tstwo/cairo/browser` to generate its public schedule. This also produces
+standalone modules for [direct browser delivery](BROWSER.md#build-and-run).
 Install SIMD kernels in the same worker and module as the prover. Each
 independently built browser bundle has its own kernel state.
 
@@ -217,6 +224,20 @@ portable path. Keep the module under application control.
 
 Use `bun run dev` for the app. The core build emits JavaScript and declarations
 in `packages/core/dist`.
+
+## Where to change the prover
+
+The [core prover](packages/core/src/stark/prover.ts) emits [jobs](packages/core/src/stark/plan.ts)
+in protocol order. The [verifier](packages/core/src/stark/verify.ts) reconstructs
+the transcript and checks the constraints and openings. The [Cairo frontend](packages/cairo/prove.ts)
+supplies its own statement and [witness columns](packages/cairo/witness.ts)
+through the [protocol API](packages/core/src/protocol.ts).
+
+To tune an FFT, follow a `transform` job to the [SIMD adapter](packages/core/src/stark/packed-domain.ts)
+and [WASM kernel](kernels/transform.asc), or the [WebGPU scheduler](packages/core/src/stark/webgpu.ts)
+and [shader passes](packages/core/src/stark/tiles.ts). Check [domain arithmetic](packages/core/test/stark/domain.test.ts)
+and [GPU dispatch](packages/core/test/gpu-queue.test.ts), then use `bun run test:kernels`
+and `bun run test:browser` to compare proofs against the pinned vectors.
 
 ## License
 

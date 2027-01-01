@@ -80,14 +80,20 @@ jobs:
         if: matrix.engine == 'chromium'
         run: SOFTWARE=1 LOW_MEMORY=1 node bench/browser.mjs
 
-      - name: Measure the cold all-opcode worker and check the Rust proof
+      - name: Check Rust parity across program switches and fresh Cairo workers
         if: matrix.engine == 'chromium'
+        env:
+          LANES: '4'
+          RUNS: '1'
+          PUBLIC_ARCHIVE: kernels/target/public.bin
         run: |
           STWO_THREADS=1 bun run build:kernels
           bun run build:browser
           bun run build:public
-          for runs in 2 1 1; do
-            LANES=4 RUNS=$runs PUBLIC_ARCHIVE=kernels/target/public.bin bun run bench:cairo:scaling all_opcode_components
+          # Reuse the first worker after a different program changes its scratch state.
+          CASE=all_opcode_components,bitwise,all_opcode_components node bench/cairo-browser.mjs
+          for _ in 1 2; do
+            bun run bench:cairo:scaling all_opcode_components
           done
 
   models:
