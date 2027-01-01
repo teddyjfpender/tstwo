@@ -9,8 +9,8 @@ the original program during verification.
 This directory contains the unmodified `browser/vm.mjs`, the upstream
 [Apache 2.0 license](LICENSE) and the compiled `build/web/cairo.wasm`.
 The static build copies them to `/bench/` so deployments do not need a C
-compiler. Only the seven bundled programs with Rust proof references run
-in the benchmark.
+compiler. The lab runs seven programs with Rust proof references and
+[generated inputs](../../sweep.ts) derived from the Bitwise program.
 
 ## Reproduce the VM
 

@@ -34,6 +34,26 @@ export function median(samples: number[]) {
   return (sorted[m]! + sorted[(sorted.length - 1) >> 1]!) / 2;
 }
 
+/** VM steps per second of proving. A zero-duration timer reading has no finite rate. */
+export function throughput({ steps, proveMs }: Pick<Sample, 'steps' | 'proveMs'>) {
+  if (!(proveMs > 0) || !Number.isFinite(proveMs)) return;
+  const rate = steps * 1000 / proveMs;
+  return Number.isFinite(rate) && rate >= 0 ? rate : undefined;
+}
+
+/** Evaluate derived metrics on individual runs before aggregating. The closest
+ * real proof remains available for inspection when the median falls between runs. */
+export function medianSample(runs: Sample[], read: (sample: Sample) => number | undefined) {
+  const points = runs.flatMap(sample => {
+    const value = read(sample);
+    return value === undefined ? [] : [{ sample, value }];
+  });
+  if (!points.length) return;
+  const value = median(points.map(p => p.value));
+  const nearest = points.reduce((a, b) => Math.abs(a.value - value) < Math.abs(b.value - value) ? a : b);
+  return { sample: nearest.sample, value };
+}
+
 /** Each backend starts in a fresh worker. Cold and warm calls never share a median. */
 export function summaries(samples: Sample[], id: string, warm: boolean) {
   const selected = samples.filter(s => s.id === id && (s.run > 1) === warm);

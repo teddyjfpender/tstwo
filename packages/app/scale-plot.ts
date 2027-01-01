@@ -1,43 +1,49 @@
-import { backends, median, names, type Sample } from './measurements';
+import { backends, medianSample, names, throughput, type Sample } from './measurements';
 import type { Backend } from './protocol';
 import { sweepPoint, sweeps } from './sweep';
 import './scale-plot.css';
 
 type Mode = 'latest' | 'cold' | 'warm';
-export type Metric = 'proveMs' | 'verifyMs' | 'vmMs' | 'bytes' | 'steps';
+export type Metric = 'proveMs' | 'verifyMs' | 'vmMs' | 'bytes' | 'steps' | 'throughput';
 type Point = { sample: Sample; value: number; size: number };
 const short = { simd: 'SIMD', parallel: 'Parallel', webgpu: 'WebGPU' };
-const metrics = { proveMs: 'proving time', verifyMs: 'verification time', vmMs: 'VM time', bytes: 'proof size', steps: 'steps' };
+const metrics = {
+  proveMs: 'proving time', verifyMs: 'verification time', vmMs: 'VM time', bytes: 'proof size',
+  steps: 'steps', throughput: 'proving throughput in VM steps per second',
+};
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format;
 const compact = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 5 }).format;
+const shortRate = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 }).format;
 
 function measure(runs: Sample[], mode: Mode, metric: Metric, size: number): Point | undefined {
   if (!runs.length) return;
-  if (mode === 'latest') {
-    const sample = runs.reduce((a, b) => a.run > b.run ? a : b);
-    return { sample, value: sample[metric], size };
-  }
-  const value = median(runs.map(s => s[metric]));
-  // The median can fall between two runs. Open the closest real proof for inspection.
-  const sample = runs.reduce((a, b) => Math.abs(a[metric] - value) < Math.abs(b[metric] - value) ? a : b);
-  return { sample, value, size };
+  const selected = mode === 'latest' ? [runs.reduce((a, b) => a.run > b.run ? a : b)] : runs;
+  const point = medianSample(selected, s => metric === 'throughput' ? throughput(s) : s[metric]);
+  return point && { ...point, size };
+}
+
+function axisUnits(metric: Metric, max: number) {
+  if (metric === 'throughput') return { factor: 1, unit: 'steps/s' };
+  if (metric === 'steps') return { factor: 1, unit: 'steps' };
+  if (metric === 'bytes') return max >= 1024 ? { factor: 1024, unit: 'KiB' } : { factor: 1, unit: 'B' };
+  return max >= 1000 ? { factor: 1000, unit: 's' } : { factor: 1, unit: 'ms' };
 }
 
 function linearScale(max: number, metric: Metric, height: number) {
-  const bytes = metric === 'bytes', steps = metric === 'steps';
-  const factor = bytes && max >= 1024 ? 1024 : !steps && !bytes && max >= 1000 ? 1000 : 1;
-  const unit = bytes ? (factor === 1 ? 'B' : 'KiB') : steps ? 'steps' : factor === 1 ? 'ms' : 's';
+  const { factor, unit } = axisUnits(metric, max);
   const target = (max || 1) / factor / Math.max(2, Math.min(5, Math.floor(height / 30)));
   const base = 10 ** Math.floor(Math.log10(target));
   const step = [1, 2, 2.5, 5, 10].find(n => n * base >= target)! * base;
   const count = Math.max(1, Math.ceil((max || 1) / (factor * step)));
   const ticks = Array.from({ length: count + 1 }, (_, i) => ({
-    value: i * step * factor, label: number(i * step) + ' ' + unit,
+    value: i * step * factor,
+    label: (metric === 'throughput' ? shortRate : number)(i * step) + ' ' + unit,
   }));
   return { ticks, fraction: (value: number) => value / (count * step * factor) };
 }
 
 function logLabel(value: number, metric: Metric) {
+  if (metric === 'throughput') return shortRate(value) + ' steps/s';
   if (metric === 'steps' || metric === 'bytes') {
     if (value >= 1e6) return number(value / 1e6) + (metric === 'steps' ? 'M steps' : ' MB');
     if (value >= 1e3) return number(value / 1e3) + (metric === 'steps' ? 'k steps' : ' kB');
@@ -144,7 +150,7 @@ export function drawScalePlot(samples: Sample[], axis: string, mode: Mode, metri
   const svg = plot.querySelector('svg')!;
   const legend = plot.querySelectorAll('b');
   const buttons = plot.querySelectorAll('button');
-  const suffix = metric === 'bytes' ? ' B' : metric === 'steps' ? '' : ' ms';
+  const suffix = metric === 'throughput' ? ' steps/s' : metric === 'bytes' ? ' B' : metric === 'steps' ? '' : ' ms';
   const exact = (p: Point) => number(p.value) + suffix;
   const description = (p: Point) => `${names[p.sample.backend]}, ${number(p.size)} ${unit}, ${exact(p)}` +
     (mode === 'warm' ? ', median · inspect nearest run ' : ' · inspect run ') + p.sample.run;
@@ -182,7 +188,10 @@ export function drawScalePlot(samples: Sample[], axis: string, mode: Mode, metri
         button.title = p ? description(p) : 'No result';
         button.setAttribute('aria-label', p ? button.title : names[order[i]!] + ', no result');
         let label = p ? exact(p) : '—';
-        if (p && width < 380 && label.length > 10) {
+        if (p && metric === 'throughput') {
+          const formatted = width < 560 ? shortRate(p.value) : compact(p.value);
+          label = formatted + (width < 410 ? '/s' : ' steps/s');
+        } else if (p && width < 380 && label.length > 10) {
           label = (suffix === ' ms' ? compact(p.value) : String(p.value)) + suffix;
         }
         legend[i + 1]!.textContent = label;

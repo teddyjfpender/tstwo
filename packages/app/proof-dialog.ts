@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { fixtureName, names, type Sample } from './measurements';
+import { fixtureName, names, throughput, type Sample } from './measurements';
 import { sweepPoint } from './sweep';
 import './proof-dialog.css';
 
@@ -57,6 +57,8 @@ export function showProof(sample: Sample, origin: string): void {
   const add = (key: string, value: string) => facts.append(node('dt', key), node('dd', value));
   add('SIMD lanes', String(sample.lanes));
   add('VM steps', sample.steps.toLocaleString());
+  const rate = throughput(sample);
+  add('Steps proved / s', rate === undefined ? '—' : rate.toLocaleString('en-US', { maximumFractionDigits: 1 }));
   add('Proof size', sample.bytes.toLocaleString() + ' bytes');
   if (sample.backend === 'webgpu') {
     add('GPU adapter', sample.adapter ?? 'Hardware WebGPU');

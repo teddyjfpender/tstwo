@@ -40,7 +40,7 @@
     <section class="hero">
       <div class="intro">
         <h1>Cairo <span>proof </span>benchmarks</h1>
-        <p id="estimate" role="status">Compare proving times locally on this device.</p>
+        <p id="estimate">Compare proving times locally on this device.</p>
       </div>
       <svg id="mesh" viewBox="0 0 450 206" aria-hidden="true"></svg>
       <div class="tabs" role="group" aria-label="Benchmark mode">
@@ -79,7 +79,8 @@
           <h2 id="chart-title"><svg><use href="#chart"/></svg>Proving time</h2>
           <select id="metric" aria-label="Scaling metric" hidden>
             <option value="proveMs">Proving time</option>
-            <option value="verifyMs">Verification time</option>
+            <option value="throughput">Steps proved / s</option>
+            <option value="verifyMs">Verify time</option>
             <option value="vmMs">VM time</option>
             <option value="bytes">Proof size</option>
             <option value="steps">VM steps</option>
@@ -103,7 +104,7 @@
     </div>
     <section class="card history" aria-label="Individual runs">
       <div class="title">
-        <h2><span class="dot"></span>Run history <span id="count"></span></h2>
+        <h2><span class="dot"></span><span id="history-title">Run history</span><span id="count"></span></h2>
         <div id="trend" aria-label="Proving time per run"></div>
         <button id="export" title="Export local results as JSON" disabled><svg><use href="#download"/></svg>Export JSON</button>
       </div>
@@ -138,7 +139,8 @@
     <p>Latest shows the most recent proof for each backend. Cold is the first proof, including public table preparation. Warm is the median of all later calls in that worker. Each call uses a fresh VM. Downloads, worker startup, kernel initialization and the GPU adapter request are outside the timers.</p>
     <h3>Scaling with input size</h3>
     <p>Each sweep varies one property of the Bitwise program. Executed code adds instructions before the return. Padded program adds unused data after it. Bitwise loop changes the iteration count in the same 52 words. Each size starts a fresh worker per backend.</p>
-    <p>Input size uses a base-2 logarithmic axis. Slide across the chart to compare backends. Select a point to inspect a proof. For a median between two measurements, the nearest actual run opens. The <a href="https://github.com/zksecurity/stwo-book/tree/c2db2af18d87abb3f944a53d8c06e7b0f169c67f/src/benchmarks" target="_blank" rel="noopener">Stwo book charts ↗</a> inspired this view.</p>
+    <p>Input size uses a base-2 logarithmic axis. Log Y also scales the vertical axis logarithmically. Steps proved per second divides VM steps by proving time alone. Select a point to inspect its proof or slide across the chart to compare backends. For a median between two measurements, the nearest actual run opens.</p>
+    <p>Copy the URL to share a chart with the recorded reference measurements. Local results stay on your device. The <a href="https://github.com/zksecurity/stwo-book/tree/c2db2af18d87abb3f944a53d8c06e7b0f169c67f/src/benchmarks" target="_blank" rel="noopener">Stwo book charts ↗</a> inspired this view.</p>
     <h3>What gets checked</h3>
     <p>Every proof undergoes an independent TypeScript replay. The seven standard programs also have pinned Rust byte lengths and SHA-256 digests. Generated sizes use the first verified proof for that input to check later runs and other backends. Digest checks run outside the timers. These are experimental interoperability settings with 18 queries and 8 final proof-of-work bits.</p>
     <h3>Choosing a backend</h3>

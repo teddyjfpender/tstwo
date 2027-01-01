@@ -86,7 +86,7 @@ function configure() {
   const description = axis ? axis.sizes.length + ' sizes · ' + axis.title :
     (program.value === '*' ? '7 programs' : fixtureName(program.value));
   get('action').textContent = axis ? 'Run sweep' : 'Run benchmarks';
-  get('estimate').textContent = total ? total + (total === 1 ? ' proof' : ' proofs') +
+  get('estimate').textContent = total ? 'Run ' + total + (total === 1 ? ' proof' : ' proofs') +
     ' · ' + description
     : 'Select at least one backend.';
   get('limitations').hidden = !gpu.disabled && !parallel.disabled;
@@ -153,6 +153,7 @@ function historyRows() {
   get('follow').hidden = page === 0;
   get('hint').hidden = page !== 0;
   get('count').textContent = String(all.length);
+  get('history-title').textContent = local() ? 'Run history' : 'Reference runs';
   const max = Math.max(...all.map(s => s.proveMs));
   get('trend').replaceChildren(...all.map(s => {
     const point = el('i', '', s.backend);
@@ -203,6 +204,8 @@ const checkpoints = new Map<string, [number, string]>([
   ['grind', [8, 'Generating lookups']],
   ['logup', [9, 'Committing lookups']],
   ['interaction', [10, 'Evaluating constraints']],
+  ['table', [10, 'Evaluating constraints']],
+  ['evaluated', [10, 'Committing constraints']],
   ['composition', [11, 'Sampling polynomials']],
   ['samples', [12, 'Computing quotients']],
   ['quotients', [13, 'Folding FRI layers']],
@@ -215,7 +218,8 @@ const bar = get<HTMLProgressElement>('bar');
 function showProgress(job: BenchmarkRequest, position: number, run: number, stage: string) {
   const [step, label] = checkpoints.get(stage) ?? [0, stage];
   const current = position * job.runs + run;
-  bar.value = (current - 1) * stepsPerRun + step;
+  // New or repeated substages within a checkpoint must not rewind the bar.
+  bar.value = Math.max(bar.value, (current - 1) * stepsPerRun + step);
   get('progress').textContent = current + '/' + bar.max / stepsPerRun;
   get('run-title').textContent = shortNames[job.backend] + ' · ' + fixtureName(job.id);
   get('status').textContent = label;
@@ -248,6 +252,7 @@ function runOne(job: BenchmarkRequest, position: number, signal: AbortSignal) {
         if (prior && (msg.sha256 !== prior.sha256 || msg.bytes !== prior.bytes))
           return finish('Proof differs across backends for this input.');
         samples.push({ ...msg, backend: job.backend, id: job.id });
+        get('verified').textContent = samples.length + ' verified';
         bar.value = (position * job.runs + ++complete) * stepsPerRun;
         if (page) page++;
         if (!view.matches(':focus')) view.value = job.id;
@@ -267,6 +272,7 @@ async function start() {
   started = new Date().toISOString();
   lastRun = program.value;
   mode = 'latest';
+  shareView();
   page = 0;
   samples.length = failures.length = 0;
   view.replaceChildren(...[...new Set(queue.map(q => q.id))].map(id => new Option(fixtureName(id), id)));
@@ -278,9 +284,10 @@ async function start() {
   document.body.classList.add('busy');
   get('action').textContent = 'Stop';
   const begin = performance.now();
-  const tick = () => {
-    get('estimate').textContent = samples.length + ' verified · ' + ((performance.now() - begin) / 1000).toFixed(1) + ' s elapsed';
-  };
+  const count = el('span', '0 verified'), elapsed = el('span');
+  count.id = 'verified';
+  get('estimate').replaceChildren(count, ' · ', elapsed);
+  const tick = () => { elapsed.textContent = ((performance.now() - begin) / 1000).toFixed(1) + ' s elapsed'; };
   tick();
   const timer = setInterval(tick, 200);
   try {
@@ -311,8 +318,10 @@ async function start() {
 }
 
 function exportResults() {
+  const axis = sweep();
   const result = {
     started, browser: browserName, hardwareConcurrency: hardware, crossOriginIsolated: globalThis.crossOriginIsolated, queue, samples, failures,
+    sweep: axis ? { axis: program.value, ...axis } : undefined,
   };
   const link = document.createElement('a');
   const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
@@ -339,22 +348,38 @@ get('newer').onclick = () => { page = Math.max(0, page - perPage); historyRows()
 get('older').onclick = () => { page += perPage; historyRows(); };
 get('follow').onclick = () => { page = 0; historyRows(); };
 new ResizeObserver(historyRows).observe(get('table-area'));
-for (const key of modes) get(key).onclick = () => { mode = key; render(); };
+for (const key of modes) get(key).onclick = () => { mode = key; shareView(); render(); };
 
-function changeInput() {
+// A link restores a reference chart. Device information and results stay local.
+function shareView() {
+  const url = new URL(location.href);
+  for (const key of ['sweep', 'metric', 'log', 'phase']) url.searchParams.delete(key);
+  if (sweep()) {
+    url.searchParams.set('sweep', program.value);
+    if (metric.value !== 'proveMs') url.searchParams.set('metric', metric.value);
+    if (logScale.getAttribute('aria-pressed') === 'true') url.searchParams.set('log', '1');
+    if (mode !== 'warm') url.searchParams.set('phase', mode);
+  }
+  if (url.href === location.href) return;
+  try {
+    history.replaceState(null, '', url);
+  } catch (error) {
+    // WebKit limits rapid history changes. Keep the chart interactive.
+    if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+  }
+}
+
+function changeInput(phase: typeof mode = 'warm') {
   const current = sweep() ? preferences.scaling : preferences.compare;
   current.program = program.value;
-  const url = new URL(location.href);
-  if (sweep()) url.searchParams.set('sweep', program.value);
-  else url.searchParams.delete('sweep');
-  history.replaceState(null, '', url);
   page = 0;
-  mode = 'warm';
+  mode = phase;
+  shareView();
   configure();
   render();
 }
 
-function chooseMode(scale: boolean) {
+function chooseMode(scale: boolean, phase?: typeof mode) {
   if (active) return;
   const options = scale ? preferences.scaling : preferences.compare;
   compare.setAttribute('aria-pressed', String(!scale));
@@ -372,7 +397,7 @@ function chooseMode(scale: boolean) {
   }
   program.value = options.program;
   runs.value = options.runs;
-  changeInput();
+  changeInput(phase);
 }
 
 terrain();
@@ -390,14 +415,21 @@ form.onchange = event => {
 };
 compare.onclick = () => chooseMode(false);
 scaling.onclick = () => chooseMode(true);
-metric.onchange = render;
+metric.onchange = () => { shareView(); render(); };
 logScale.onclick = () => {
   logScale.setAttribute('aria-pressed', String(logScale.getAttribute('aria-pressed') !== 'true'));
+  shareView();
   render();
 };
 view.onchange = render;
 download.onclick = exportResults;
-const initial = new URL(location.href).searchParams.get('sweep');
-if (initial && Object.hasOwn(sweeps, initial)) preferences.scaling.program = initial;
-chooseMode(!!initial && Object.hasOwn(sweeps, initial));
+const params = new URL(location.href).searchParams;
+const initial = params.get('sweep');
+if (initial && Object.hasOwn(sweeps, initial)) {
+  preferences.scaling.program = initial;
+  const selected = Array.from(metric.options).find(option => option.value === params.get('metric'));
+  if (selected) metric.value = selected.value;
+  logScale.setAttribute('aria-pressed', String(params.get('log') === '1'));
+  chooseMode(true, modes.find(key => key === params.get('phase')));
+} else chooseMode(false);
 void checkGpu();

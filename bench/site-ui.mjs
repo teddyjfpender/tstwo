@@ -6,8 +6,10 @@ import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
 async function reply({ data: { id, backend, lanes, runs } }) {
-  if (id === 'all_opcode_components')
+  if (id === 'all_opcode_components') {
+    postMessage({ type: 'progress', stage: 'trace committed', run: 1 });
     return postMessage({ type: 'progress', stage: 'Waiting for cancellation', run: 1 });
+  }
   if (backend === 'webgpu') return postMessage({ type: 'error', message: 'Device lost' });
   const pause = () => new Promise(resolve => { self.onmessage = resolve; });
   const words = id.startsWith('bitwise-linear-') ? Number(id.split('-').at(-1)) : 0;
@@ -98,6 +100,7 @@ try {
   await page.selectOption('#program', '*');
   await page.click('#start');
   await page.getByText(/Waiting for cancellation/).waitFor();
+  assert(await page.locator('#bar').evaluate(bar => bar.value > 0 && bar.value < bar.max));
   assert(await page.isDisabled('#program'));
   await page.click('#start');
   assert.deepEqual(await page.evaluate(() => window.jobs.map(j => j.stopped)), [true]);
@@ -116,12 +119,14 @@ try {
   await page.waitForSelector('#times tr[data-run="1"][data-backend="parallel"]');
   assert.equal(await rows.count(), 1);
   assert.match(await latest.innerText(), /888\.0 ms/);
+  assert.equal(await page.innerText('#verified'), '1 verified');
   assert.equal(await chart.textContent(), '888.0 ms');
   assert(await page.isVisible('#failures'));
   assert.equal(await page.evaluate(() => window.jobs.at(-1).stopped), false);
   await page.evaluate(() => window.advance());
   await page.waitForSelector('#times tr[data-run="2"][data-backend="parallel"]');
   assert.equal(await rows.count(), 2);
+  assert.equal(await page.innerText('#verified'), '2 verified');
   assert.equal(await latest.getAttribute('data-run'), '2');
   assert.equal(await chart.textContent(), '14.1 ms');
   await fits(page, 360, 640);
@@ -208,7 +213,8 @@ try {
   assert.equal(await rows.count(), 1);
   assert.equal(await page.evaluate(() => window.jobs.at(-1).stopped), false);
   for (const [metric, value] of [
-    ['verifyMs', '0.456 ms'], ['vmMs', '1.2345 ms'], ['bytes', '128 B'], ['steps', '679'], ['proveMs', '64 ms'],
+    ['verifyMs', '0.456 ms'], ['vmMs', '1.2345 ms'], ['bytes', '128 B'], ['steps', '679'],
+    ['throughput', '10,609.375 steps/s'], ['proveMs', '64 ms'],
   ]) {
     await page.selectOption('#metric', metric);
     assert((await first.getAttribute('aria-label')).includes(value), 'Wrong chart value for ' + metric);
@@ -247,6 +253,22 @@ try {
   if (await page.isDisabled('#program')) await page.click('#start');
   await page.click('#compare');
   assert.equal(await page.locator('#chart-area .scale-plot').count(), 0);
+  assert(!new URL(page.url()).searchParams.has('sweep'));
+  await page.click('#scaling');
+  await page.selectOption('#metric', 'throughput');
+  await page.click('#log-scale');
+  await page.click('#cold');
+  const shared = new URL(page.url());
+  assert.deepEqual(Object.fromEntries(shared.searchParams), {
+    sweep: 'iterations', metric: 'throughput', log: '1', phase: 'cold',
+  });
+  await page.reload();
+  assert.equal(await page.inputValue('#program'), 'iterations');
+  assert.equal(await page.inputValue('#metric'), 'throughput');
+  assert.equal(await page.getAttribute('#cold', 'aria-pressed'), 'true');
+  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
+  assert.match(await page.innerText('#origin'), /Reference/);
+  assert.equal(await marks.count(), 30);
   assert.deepEqual(errors, []);
   console.log('PASS responsive controls, live proofs, scaling curves, digest checks, pagination, cancellation and JSON export');
 } finally {

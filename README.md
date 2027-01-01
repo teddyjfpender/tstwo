@@ -21,8 +21,10 @@ for measured results and limitations.
 
 **[Run the browser benchmarks](https://tstwo-benchmarks.vercel.app)** to compare
 single-lane SIMD, parallel SIMD and hardware WebGPU on seven Cairo Zero
-programs. Each program runs in the C VM compiled to WebAssembly. The site
-checks each result against Rust and exports timings locally.
+programs with pinned Rust references. Each program runs in the C VM compiled
+to WebAssembly. The [scaling charts](https://tstwo-benchmarks.vercel.app/?sweep=linear)
+vary executed code, program padding and loop count across 24 generated inputs.
+Every result undergoes independent TypeScript replay before it appears.
 See the [benchmark app guide](packages/app/README.md) to run it yourself.
 
 For browser proving, start with the [WebGPU and SIMD worker setup](BROWSER.md#cairo-browser-acceleration).

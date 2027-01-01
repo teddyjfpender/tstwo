@@ -45,9 +45,10 @@ select { width: 100%; margin-top: 8px; padding: 0 36px 0 13px; height: 43px; bor
 select:enabled:hover { border-color: #aab2be; }
 .checks input { appearance: none; width: 17px; height: 17px; margin: 0 0 0 auto; border-radius: 5px; border: 1px solid #bcc4cd; background: white; }
 .checks input:checked { background: #e15128 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 8 3.2 3L13 4.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat; border-color: #d94b23; }
-#start:enabled:hover { background: #bb3512; }
+#start:enabled:not(.running):hover { background: #bb3512; }
 .play { background: white; width: 11px; height: 13px; clip-path: polygon(0 0,100% 50%,0 100%); }
 #start.running { background: var(--ink); }
+#start.running:hover { background: #3d4556; }
 .running .play { clip-path: none; width: 10px; height: 10px; }
 #export { font-size: 12px; color: #434d5c; gap: 6px; font-weight: 650; }
 #export svg { width: 15px; }
@@ -218,6 +219,7 @@ dialog h2 { white-space:normal; }
  .run { padding:0 12px; font-size:11px; gap:6px; height:34px; }
  #run-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
  #status { flex:none; }
+ #progress { flex:none; }
  .pager { min-height:37px; padding-inline:12px; }
  #export { font-size:11px; gap:2px; white-space:nowrap; }
  #trend { gap:1px; }

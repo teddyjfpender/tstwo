@@ -54,8 +54,10 @@ in browsers and may exceed browser limits. Existing Cairo hint restrictions appl
 ## Cairo browser acceleration
 
 Try the [benchmark lab](https://tstwo-benchmarks.vercel.app) on your own
-device. The [site guide](packages/app/README.md) describes the seven
-programs, the independent replay check and the JSON export.
+device. The [scaling view](https://tstwo-benchmarks.vercel.app/?sweep=linear)
+compares proving time, steps proved per second, VM time, verification time,
+proof size and VM steps across input sizes. The [site guide](packages/app/README.md)
+explains the seven programs, three sweeps, independent checks and JSON export.
 
 On the [measured Apple silicon machine](#hardware-webgpu-measurements),
 hardware WebGPU with four WASM SIMD lanes had the lowest median for
