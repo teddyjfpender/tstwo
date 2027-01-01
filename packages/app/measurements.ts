@@ -20,7 +20,7 @@ export type Failure = { id: string; backend: Backend; message: string };
 
 export function median(samples: number[]) {
   if (!samples.length) throw Error('Missing benchmark samples');
-  const sorted = samples.toSorted((a, b) => a - b);
+  const sorted = [...samples].sort((a, b) => a - b);
   const m = sorted.length >> 1;
   return (sorted[m]! + sorted[(sorted.length - 1) >> 1]!) / 2;
 }

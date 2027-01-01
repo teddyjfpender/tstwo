@@ -1,7 +1,10 @@
 /// <reference lib="dom" />
 import '@fontsource-variable/manrope';
 import reference from './reference.json';
-import { backends, fixtures, laneCount, names, summaries, type Failure, type Sample } from './measurements';
+import { backends, fixtures, laneCount, names, type Failure, type Sample } from './measurements';
+import { showProof } from './proof-dialog';
+import { drawChart } from './live-chart';
+import { hardwareLabel } from './protocol';
 import type { BenchmarkRequest, Lanes, WorkerMessage } from './protocol';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -10,15 +13,14 @@ const program = get<HTMLSelectElement>('program'), view = get<HTMLSelectElement>
 const runs = get<HTMLSelectElement>('runs'), lanes = get<HTMLSelectElement>('lanes');
 const controls = get<HTMLFieldSetElement>('controls'), form = get<HTMLFormElement>('config');
 const button = get<HTMLButtonElement>('start'), download = get<HTMLButtonElement>('export');
-const warm = get<HTMLButtonElement>('warm'), cold = get<HTMLButtonElement>('cold');
 const gpu = document.querySelector<HTMLInputElement>('[value="webgpu"]')!;
 const parallel = document.querySelector<HTMLInputElement>('[value="parallel"]')!;
 const hardware = navigator.hardwareConcurrency || 1;
-const capacity = laneCount(hardware, crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined');
-const browser = navigator.userAgent.match(/(Firefox|Edg|Chrome|Version)\/(\d+)/);
+const capacity = laneCount(hardware, globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined');
+const browser = navigator.userAgent.match(/(Edg)\/(\d+)/) ?? navigator.userAgent.match(/(Firefox|Edg|Chrome|Version)\/(\d+)/);
 const browserName = browser ? browser[1]!.replace('Version', 'Safari').replace('Edg', 'Edge') + ' ' + browser[2] : 'Browser';
 const samples: Sample[] = [], failures: Failure[] = [];
-let active: AbortController | undefined, useWarm = true, local = false;
+let active: AbortController | undefined, local = false;
 let started = '', queue: BenchmarkRequest[] = [];
 
 function el(tag: string, text = '', cls = '') {
@@ -50,7 +52,7 @@ function terrain() {
 function selection() {
   const ids = program.value === '*' ? [...fixtures.keys()] : [program.value];
   const requested = new FormData(form).getAll('backend');
-  const enabled = backends.filter(k => requested.includes(k));
+  const enabled = [...backends].reverse().filter(k => requested.includes(k));
   return ids.flatMap(id => enabled.map(backend => ({
     id, backend, lanes: (backend === 'simd' || capacity < 2 ? 1 : Number(lanes.value)) as Lanes,
     runs: Number(runs.value),
@@ -62,90 +64,130 @@ function configure() {
   const plan = selection();
   lanes.disabled = capacity < 2 || !plan.some(s => s.backend !== 'simd');
   button.disabled = plan.length === 0;
-  const count = plan.length * Number(runs.value);
-  get('estimate').textContent = count ? count + (count === 1 ? ' proof' : ' proofs') + ' · Runs locally, one at a time' : 'Select at least one backend.';
+  const total = plan.length * Number(runs.value);
+  get('estimate').textContent = total ? total + (total === 1 ? ' proof' : ' proofs') +
+    ' · ' + (program.value === '*' ? '7 programs' : fixtures.get(program.value)!) + ' · On this device'
+    : 'Select at least one backend.';
   get('limitations').hidden = !gpu.disabled && !parallel.disabled;
-  get('limitations').textContent = [
-    parallel.disabled ? 'Parallel SIMD needs an isolated browser with at least two threads.' : '',
-    gpu.disabled ? 'Hardware WebGPU unavailable. CPU tests still work.' : '',
-  ].filter(Boolean).join(' ');
+  get('limitations').textContent = parallel.disabled ? 'Only single-lane SIMD is supported.' : 'Hardware WebGPU unavailable';
 }
 
 async function checkGpu() {
-  let ready = false;
   try {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
-    const info = adapter?.info;
-    ready = !!info && info.isFallbackAdapter === false && !/software|swiftshader|llvmpipe|lavapipe/i.test(
-      [info.architecture, info.vendor, info.description].join(' '));
-  } catch { /* The CPU backends work without WebGPU. */ }
-  get('gpu-state').textContent = ready ? 'WebGPU available' : 'WebGPU unavailable';
-  get('gpu-dot').classList.toggle('available', ready);
-  gpu.disabled = !ready;
-  gpu.checked = ready;
+    if (adapter && hardwareLabel(adapter)) {
+      gpu.disabled = false;
+      gpu.checked = !active;
+    }
+  } catch { /* Keep the CPU options even if the GPU probe fails. */ }
+  get('gpu-state').textContent = gpu.disabled ? 'CPU only' : 'WebGPU available';
+  get('gpu-dot').classList.toggle('available', !gpu.disabled);
   configure();
 }
 
-function duration(ms: number) {
-  return ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : ms.toFixed(ms < 10 ? 2 : 1) + ' ms';
+const duration = (ms: number) => ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : ms.toFixed(ms < 10 ? 2 : 1) + ' ms';
+const source = () => local ? 'This device · ' + browserName : 'Reference · ' + reference.machine;
+const fixture = () => local ? view.value : program.value === '*' ? 'all_opcode_components' : program.value;
+const records = () => local ? samples : cases[fixture()] ?? [];
+let page = 0, perPage = 1;
+const shortNames = { webgpu: 'WebGPU', parallel: 'Parallel', simd: 'SIMD' };
+
+function historyRows() {
+  const all = records();
+  const area = get('table-area');
+  const height = parseFloat(getComputedStyle(area).getPropertyValue('--row-height'));
+  perPage = Math.max(1, Math.floor((area.clientHeight - area.querySelector('thead')!.offsetHeight) / height));
+  page = Math.min(page, Math.max(0, all.length - perPage));
+  const rows = all.slice().reverse().slice(page, page + perPage);
+  const table = get('times');
+  table.replaceChildren();
+  for (const s of rows) {
+    const tr = el('tr');
+    tr.dataset.backend = s.backend;
+    tr.dataset.run = String(s.run);
+    const detail = el('button', '↗', 'inspect');
+    detail.setAttribute('aria-label', 'Inspect ' + s.id + ' ' + names[s.backend] + ' run ' + s.run);
+    tr.onclick = () => showProof(s, source());
+    const test = el('td', fixtures.get(s.id));
+    test.title = test.textContent ?? '';
+    const backend = el('td', shortNames[s.backend]);
+    backend.prepend(el('i', '', 'swatch ' + s.backend));
+    if (s.lanes > 1) backend.append(el('small', ' ×' + s.lanes));
+    tr.append(test, backend, el('td', s.run === 1 ? 'Cold' : 'Warm ' + (s.run - 1)));
+    for (const ms of [s.vmMs, s.proveMs, s.verifyMs]) tr.append(el('td', duration(ms), 'numbers'));
+    const proof = el('td');
+    proof.append(el('span', '✓ Verified', 'match'));
+    const last = el('td');
+    last.append(detail);
+    tr.append(proof, last);
+    table.append(tr);
+  }
+  get('empty').hidden = !!all.length;
+  get('empty').textContent = active ? 'Verifying each proof before it appears here…' : 'No completed proofs.';
+  get('position').textContent = all.length ? (page + 1) + '–' + (page + rows.length) + ' of ' + all.length : '0 runs';
+  get<HTMLButtonElement>('newer').disabled = !page;
+  get<HTMLButtonElement>('older').disabled = page + perPage >= all.length;
+  get('follow').hidden = page === 0;
+  get('hint').hidden = page !== 0;
+  get('count').textContent = String(all.length);
+  const max = Math.max(...all.map(s => s.proveMs));
+  get('trend').replaceChildren(...all.map(s => {
+    const point = el('i', '', s.backend);
+    point.style.height = Math.max(10, 100 * s.proveMs / max) + '%';
+    point.title = fixtures.get(s.id)! + ' · ' + names[s.backend] + ' · ' + duration(s.proveMs);
+    return point;
+  }));
 }
 
+const modes = ['latest', 'cold', 'warm'] as const;
+let mode: typeof modes[number] = 'warm';
 function render() {
-  const id = local ? view.value : program.value === '*' ? 'all_opcode_components' : program.value;
-  const data = local ? samples : cases[id] ?? [];
+  const id = fixture(), data = records();
   const available = data.some(s => s.id === id && s.run > 1);
-  const rows = summaries(data, id, useWarm && available);
-  warm.disabled = !available;
-  warm.setAttribute('aria-pressed', String(useWarm && available));
-  cold.setAttribute('aria-pressed', String(!useWarm || !available));
+  const shown = mode === 'warm' && !available ? 'latest' : mode;
+  for (const key of modes) get(key).setAttribute('aria-pressed', String(shown === key));
+  get<HTMLButtonElement>('warm').disabled = !available;
   view.hidden = !local || view.options.length < 2;
-  const source = get('origin');
-  source.replaceChildren(el('span', local ? 'This device' : 'Reference', 'badge'),
-    el('span', local ? browserName + ' · ' + fixtures.get(id)! : reference.machine + ' · ' + fixtures.get(id)!));
-  if (!local && !data.length) source.replaceChildren(el('span', 'Ready to run', 'badge'));
-  const chart = get('chart-area'), table = get('times');
-  chart.replaceChildren();
-  table.replaceChildren();
-  get('basis').textContent = (useWarm && available ? 'Median after first run' : 'First call per worker') + ' · Lower is better';
-  get('breakdown').hidden = rows.length === 0;
-  const min = Math.min(...rows.map(s => s.proveMs)), max = Math.max(...rows.map(s => s.proveMs));
-  const current = local ? queue.filter(q => q.id === id).map(q => q.backend) : backends;
-  for (const backend of current) {
-    const r = rows.find(item => item.backend === backend);
-    const label = el('div', '', 'bar-label');
-    label.append(el('span', names[backend]));
-    if (r && r.lanes > 1) label.append(el('span', r.lanes + ' lanes', 'fine'));
-    if (r && rows.length > 1 && r.proveMs === min) label.append(el('span', 'Fastest', 'winner'));
-    label.append(el('b', r ? duration(r.proveMs) : '—', 'numbers'));
-    const track = el('div', '', 'track');
-    if (r) {
-      const fill = el('div', '', backend);
-      fill.style.width = Math.max(0.6, r.proveMs * 100 / max) + '%';
-      track.append(fill);
-      const tr = el('tr');
-      tr.append(el('td', names[backend]));
-      for (const time of [r.vmMs, r.proveMs, r.verifyMs]) tr.append(el('td', duration(time), 'numbers'));
-      table.append(tr);
-    }
-    chart.append(label, track);
-  }
-  if (rows.length) {
-    const first = rows[0]!;
-    get('verified').textContent = '✓ Rust match';
-    const meta = get('metadata');
-    meta.replaceChildren(
-      el('p', first.steps.toLocaleString() + ' VM steps · ' + first.bytes.toLocaleString() + ' proof bytes'),
-      el('p', 'SHA-256'), el('code', first.sha256),
-    );
-    const device = rows.find(r => r.backend === 'webgpu');
-    if (device) meta.append(el('p', (device.adapter ?? 'WebGPU') + ' · ' +
-      (device.upload / 1048576).toFixed(1) + ' MiB uploaded · ' +
-      (device.readback / 1048576).toFixed(1) + ' MiB read back'));
-    if (!local) meta.append(el('p', 'Reference measured in ' + reference.browser + ' on ' + reference.machine + '.'));
-  }
-  get('failures').replaceChildren(...failures.filter(e => e.id === id)
-    .map(e => el('p', names[e.backend] + ' · ' + e.message)));
+  const origin = get('origin');
+  origin.replaceChildren(el('span', local ? 'This device' : 'Reference · ' + reference.machine, 'badge'));
+  if (view.hidden) origin.append(el('span', fixtures.get(id)));
+  get('basis').textContent = shown === 'latest' ? 'Last completed run' : shown === 'warm' ? 'Median of repeats' : 'First run';
+  drawChart(data, id, shown, local ? queue.filter(q => q.id === id).map(q => q.backend) : backends);
+  historyRows();
+  get('failures').hidden = failures.length === 0;
+  get('failures').textContent = failures.length ? failures.length + ' failed · ' + failures.at(-1)!.message + ' ↗' : '';
   download.disabled = !local || !samples.length;
+}
+
+// Each value follows a completed checkpoint from the actual worker. Stage
+// widths indicate protocol progress and make no prediction of time remaining.
+const checkpoints = new Map<string, [number, string]>([
+  ['Loading benchmark assets', [0, 'Loading assets']],
+  ['Preparing the prover', [1, 'Starting prover']],
+  ['Running Cairo VM', [2, 'Executing Cairo']],
+  ['Preparing public data', [3, 'Preparing public tables']],
+  ['public data ready', [4, 'Building witness']],
+  ['Proving', [4, 'Building witness']],
+  ['witness', [5, 'Preparing trace']],
+  ['preprocessing', [6, 'Committing trace']],
+  ['trace committed', [7, 'Proof of work']],
+  ['grind', [8, 'Generating lookups']],
+  ['logup', [9, 'Committing lookups']],
+  ['interaction', [10, 'Evaluating constraints']],
+  ['composition', [11, 'Sampling polynomials']],
+  ['samples', [12, 'Computing quotients']],
+  ['quotients', [13, 'Folding FRI layers']],
+  ['fri', [14, 'Serializing proof']],
+  ['Verifying execution', [15, 'Checking execution and proof']],
+]);
+const bar = get<HTMLProgressElement>('bar');
+function showProgress(job: BenchmarkRequest, position: number, run: number, stage: string) {
+  const [step, label] = checkpoints.get(stage) ?? [0, stage];
+  const current = position * job.runs + run;
+  bar.value = (current - 1) * 16 + step;
+  get('progress').textContent = current + '/' + bar.max / 16;
+  get('run-title').textContent = shortNames[job.backend] + ' · ' + fixtures.get(job.id)!;
+  get('status').textContent = label;
 }
 
 function runOne(job: BenchmarkRequest, position: number, signal: AbortSignal) {
@@ -169,10 +211,12 @@ function runOne(job: BenchmarkRequest, position: number, signal: AbortSignal) {
       if (msg.type === 'error') return finish(msg.message);
       if (msg.type === 'done') return finish(complete === job.runs ? undefined : 'Incomplete benchmark.');
       if (msg.type === 'progress') {
-        get('status').textContent = 'Run ' + msg.run + ' of ' + job.runs + ' · ' + msg.stage;
+        showProgress(job, position, msg.run, msg.stage);
       } else {
         samples.push({ ...msg, backend: job.backend, id: job.id });
-        get<HTMLProgressElement>('bar').value = position * job.runs + ++complete;
+        bar.value = (position * job.runs + ++complete) * 16;
+        if (page) page++;
+        if (!view.matches(':focus')) view.value = job.id;
         render();
       }
     };
@@ -184,50 +228,58 @@ async function start() {
   if (active) { active.abort(); return; }
   queue = selection();
   if (!queue.length) return;
+  settings(false);
   active = new AbortController();
   started = new Date().toISOString();
   local = true;
-  useWarm = true;
+  mode = 'latest';
+  page = 0;
   samples.length = failures.length = 0;
   view.replaceChildren(...[...new Set(queue.map(q => q.id))].map(id => new Option(fixtures.get(id), id)));
   get('live').hidden = false;
-  const bar = get<HTMLProgressElement>('bar');
-  bar.max = queue.length * Number(runs.value);
+  bar.max = queue.length * Number(runs.value) * 16;
   bar.value = 0;
   controls.disabled = true;
   button.classList.add('running');
-  get('action').textContent = 'Stop benchmark';
+  document.body.classList.add('busy');
+  get('action').textContent = 'Stop';
+  const begin = performance.now();
+  const tick = () => {
+    get('estimate').textContent = samples.length + ' verified · ' + ((performance.now() - begin) / 1000).toFixed(1) + ' s elapsed';
+  };
+  tick();
+  const timer = setInterval(tick, 200);
   try {
+    render();
     for (const [i, job] of queue.entries()) {
-      view.value = job.id;
-      get('run-title').textContent = fixtures.get(job.id)! + ' · ' + names[job.backend];
-      get('progress').textContent = (i + 1) + ' / ' + queue.length;
-      get('status').textContent = 'Starting worker…';
-      render();
+      showProgress(job, i, 1, 'Starting worker');
       try {
         await runOne(job, i, active.signal);
       } catch (e) {
         failures.push({ id: job.id, backend: job.backend, message: e instanceof Error ? e.message : 'Unexpected error' });
+        render();
       }
       if (active.signal.aborted) break;
     }
   } finally {
     const stopped = active.signal.aborted;
+    clearInterval(timer);
     active = undefined;
     controls.disabled = false;
     button.classList.remove('running');
+    document.body.classList.remove('busy');
     get('action').textContent = 'Run benchmarks';
     get('live').hidden = true;
-    get('estimate').textContent = (stopped ? 'Stopped · ' : '') + samples.length + ' of ' + bar.max +
-      ' proofs verified' + (failures.length ? ' · ' + failures.length + ' failed tests' : '');
-    get('estimate').setAttribute('role', 'status');
+    configure();
+    get('estimate').textContent = (stopped ? 'Stopped · ' : '') + samples.length + ' of ' + bar.max / 16 +
+      ' verified · ' + ((performance.now() - begin) / 1000).toFixed(1) + ' s';
     render();
   }
 }
 
 function exportResults() {
   const result = {
-    started, browser: browserName, hardwareConcurrency: hardware, crossOriginIsolated, queue, samples, failures,
+    started, browser: browserName, hardwareConcurrency: hardware, crossOriginIsolated: globalThis.crossOriginIsolated, queue, samples, failures,
   };
   const link = document.createElement('a');
   const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
@@ -237,6 +289,24 @@ function exportResults() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function settings(open: boolean) {
+  get('settings').classList.toggle('open', open);
+  get('settings-toggle').setAttribute('aria-expanded', String(open));
+  if (open) program.focus();
+}
+get('settings-toggle').onclick = () => settings(!get('settings').classList.contains('open'));
+get('settings-apply').onclick = () => settings(false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') settings(false); });
+get('failures').onclick = () => {
+  const dialog = get<HTMLDialogElement>('errors');
+  dialog.querySelector('div')!.replaceChildren(...failures.map(f => el('p', fixtures.get(f.id)! + ' · ' + names[f.backend] + ' · ' + f.message)));
+  dialog.showModal();
+};
+get('newer').onclick = () => { page = Math.max(0, page - perPage); historyRows(); };
+get('older').onclick = () => { page += perPage; historyRows(); };
+get('follow').onclick = () => { page = 0; historyRows(); };
+new ResizeObserver(historyRows).observe(get('table-area'));
+for (const key of modes) get(key).onclick = () => { mode = key; render(); };
 terrain();
 get('browser').textContent = browserName;
 get('threads').textContent = hardware + ' logical ' + (hardware === 1 ? 'core' : 'cores');
@@ -249,8 +319,6 @@ get('about').onclick = () => get<HTMLDialogElement>('method').showModal();
 form.onsubmit = event => { event.preventDefault(); void start(); };
 form.onchange = () => { configure(); if (!local) render(); };
 view.onchange = render;
-warm.onclick = () => { useWarm = true; render(); };
-cold.onclick = () => { useWarm = false; render(); };
 download.onclick = exportResults;
 configure();
 render();

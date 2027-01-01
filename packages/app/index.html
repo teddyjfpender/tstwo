@@ -23,9 +23,14 @@
   </svg>
   <header>
     <div class="wrap nav">
-      <div class="brand"><img src="./mark.svg" alt="" width="33" height="33">TStwo</div>
+      <div class="brand"><img src="./mark.svg" alt="" width="29" height="29">TStwo</div>
+      <div class="device" id="device">
+        <span><svg><use href="#monitor"/></svg><span id="browser">Browser</span></span>
+        <span><svg><use href="#cpu"/></svg><span id="threads"></span></span>
+        <span><i id="gpu-dot"></i><span id="gpu-state">Checking WebGPU</span></span>
+      </div>
       <nav>
-        <button id="about"><svg><use href="#book"/></svg>Methodology</button>
+        <button id="about" aria-label="Methodology"><svg><use href="#book"/></svg><span>Methodology</span></button>
         <a href="https://github.com/teddyjfpender/tstwo/tree/codex/prover-throughput" target="_blank" rel="noopener">GitHub <svg><use href="#arrow"/></svg></a>
       </nav>
     </div>
@@ -33,88 +38,93 @@
   <main class="wrap">
     <section class="hero">
       <div class="intro">
-        <div class="eyebrow">Browser benchmark lab</div>
         <h1>Cairo proof benchmarks</h1>
-        <p>Run Cairo in WebAssembly and compare CPU and GPU proving times on your device.</p>
-        <div class="device" id="device">
-          <span><svg><use href="#monitor"/></svg><span id="browser">Browser</span></span>
-          <span><svg><use href="#cpu"/></svg><span id="threads"></span></span>
-          <span><i id="gpu-dot"></i><span id="gpu-state">Checking WebGPU</span></span>
-        </div>
+        <p id="estimate" role="status">Compare proving times locally on this device.</p>
       </div>
       <svg id="mesh" viewBox="0 0 450 206" aria-hidden="true"></svg>
+      <button id="settings-toggle" aria-controls="settings" aria-expanded="false" aria-label="Configure benchmarks"><svg><use href="#adjust"/></svg></button>
+      <button type="submit" form="config" id="start"><span class="play"></span><span id="action">Run benchmarks</span></button>
     </section>
     <div class="grid">
-      <section class="card settings">
-        <h2><svg><use href="#adjust"/></svg>Configuration</h2>
+      <section class="card settings" id="settings">
+        <div class="title">
+          <h2><svg><use href="#adjust"/></svg>Configuration</h2>
+          <button id="settings-apply">Done</button>
+        </div>
         <form id="config">
           <fieldset id="controls">
             <label for="program">Program</label>
             <select id="program"></select>
             <div class="label" id="backend-title">Backends</div>
             <div class="checks" role="group" aria-labelledby="backend-title">
-              <label><svg><use href="#cpu"/></svg>WASM SIMD <input name="backend" type="checkbox" value="simd" checked></label>
-              <label><svg><use href="#icon-lanes"/></svg>Parallel SIMD <input name="backend" type="checkbox" value="parallel" checked></label>
-              <label><svg><use href="#gpu"/></svg>WebGPU + SIMD <input name="backend" type="checkbox" value="webgpu" disabled></label>
+              <label title="One WASM SIMD lane"><input name="backend" type="checkbox" value="simd" checked>SIMD</label>
+              <label title="Multiple WASM SIMD lanes"><input name="backend" type="checkbox" value="parallel" checked>Parallel</label>
+              <label title="Hardware WebGPU and SIMD"><input name="backend" type="checkbox" value="webgpu" disabled>WebGPU</label>
             </div>
-            <div id="limitations" class="fine" hidden></div>
             <div class="twos">
               <label>SIMD lanes<select id="lanes"><option>2</option><option>4</option><option>8</option></select></label>
               <label>Runs per test<select id="runs"><option>1</option><option selected>3</option><option>5</option></select></label>
             </div>
+            <div id="limitations" class="fine" hidden></div>
           </fieldset>
-          <button type="submit" id="start"><span class="play"></span><span id="action">Run benchmarks</span></button>
-          <p class="fine" id="estimate">Tests run locally, one at a time.</p>
         </form>
       </section>
-      <section class="card results" aria-labelledby="heading">
+      <section class="card results" aria-label="Backend comparison">
         <div class="title">
-          <h2 id="heading"><svg><use href="#chart"/></svg>Results</h2>
-          <button id="export" title="Export local results as JSON" disabled><svg><use href="#download"/></svg>Export JSON</button>
-        </div>
-        <div class="run" id="live" hidden>
-          <div><strong id="run-title"></strong><span id="progress" class="numbers"></span></div>
-          <progress id="bar"></progress>
-          <p class="fine" id="status" role="status"></p>
+          <h2><svg><use href="#chart"/></svg>Proving time</h2>
+          <div class="switch" role="group" aria-label="Proof timing">
+            <button id="latest" aria-pressed="false">Latest</button>
+            <button id="cold" aria-pressed="false">Cold</button>
+            <button id="warm" aria-pressed="true">Warm</button>
+          </div>
         </div>
         <div class="report">
-          <div class="source"><span id="origin"></span><select id="view" aria-label="Program to display" hidden></select></div>
-          <div class="subheading">
-            <div><h3>Proving time</h3><span class="fine" id="basis">Lower is better</span></div>
-            <div class="switch" role="group" aria-label="Proof timing">
-              <button id="cold" aria-pressed="false">Cold</button><button id="warm" aria-pressed="true">Warm</button>
-            </div>
-          </div>
+          <div class="source"><span id="origin"></span><select id="view" aria-label="Program to compare" hidden></select><span class="fine" id="basis"></span></div>
           <div id="chart-area"></div>
-          <div id="breakdown">
-            <div class="details-heading"><h3>Timing breakdown</h3><span id="verified"></span></div>
-            <div class="table-scroll">
-              <table><thead><tr><th>Backend</th><th>VM</th><th>Prove</th><th>Verify</th></tr></thead><tbody id="times"></tbody></table>
-            </div>
-            <details id="proof"><summary>Proof details</summary><div id="metadata"></div></details>
-          </div>
-          <div id="failures" role="alert"></div>
         </div>
       </section>
     </div>
+    <section class="card history" aria-label="Individual runs">
+      <div class="title">
+        <h2><span class="dot"></span>Run history <span id="count"></span></h2>
+        <div id="trend" aria-label="Proving time per run"></div>
+        <button id="export" title="Export local results as JSON" disabled><svg><use href="#download"/></svg>Export JSON</button>
+      </div>
+      <div class="run" id="live" hidden>
+        <span id="run-title"></span><span id="status" role="status"></span><span id="progress"></span>
+        <progress id="bar"></progress>
+      </div>
+      <button id="failures" hidden></button>
+      <div class="table-area" id="table-area">
+        <table>
+          <thead><tr><th>Program</th><th>Backend</th><th>Run</th><th>VM</th><th>Prove</th><th>Verify</th><th>Proof</th><th></th></tr></thead>
+          <tbody id="times"></tbody>
+        </table>
+        <p id="empty">Verified runs will appear here as they finish.</p>
+      </div>
+      <div class="pager">
+        <span id="hint">Select a run to inspect its proof and timings.</span>
+        <button id="follow" hidden>Jump to latest</button>
+        <span id="position" aria-live="polite"></span>
+        <button id="newer" aria-label="Newer runs">‹</button>
+        <button id="older" aria-label="Older runs">›</button>
+      </div>
+    </section>
     <noscript>This benchmark requires JavaScript and WebAssembly SIMD.</noscript>
   </main>
-  <footer class="wrap">
-    <span>Cairo VM C × TStwo</span>
-    <span><a href="/bench/cairo-vm-c-LICENSE.txt">VM license</a> · <a href="/bench/tstwo-LICENSE.txt">Prover license</a></span>
-  </footer>
+  <dialog id="errors"><form method="dialog"><button aria-label="Close">×</button></form><h2>Test errors</h2><div></div></dialog>
   <dialog id="method">
     <form method="dialog"><button aria-label="Close">×</button></form>
     <h2>How the benchmark works</h2>
     <p>Each program runs in a fresh worker for each backend. The C virtual machine executes the compiled Cairo Zero program in WebAssembly. TStwo then proves the VM output. All inputs and results stay in this browser.</p>
-    <h3>Cold and warm timings</h3>
-    <p>Cold is the first proof, including public table preparation. Warm is the median of all later calls in that worker. Each call uses a fresh VM. Downloads, worker startup, kernel initialization and the GPU adapter request are outside the timers.</p>
+    <h3>Latest, cold and warm timings</h3>
+    <p>Latest shows the most recent proof for each backend. Cold is the first proof, including public table preparation. Warm is the median of all later calls in that worker. Each call uses a fresh VM. Downloads, worker startup, kernel initialization and the GPU adapter request are outside the timers.</p>
     <h3>What gets checked</h3>
     <p>The verification timer includes an independent TypeScript replay. Each serialized proof must also match the pinned Rust byte length and SHA-256 digest. Digest checks run outside the timers. These are experimental interoperability settings with 18 queries and 8 final proof-of-work bits.</p>
     <h3>Choosing a backend</h3>
     <p>WASM SIMD uses one lane. Parallel SIMD and WebGPU use your selected lane count, including the coordinator. The GPU option requires a hardware adapter. Unsupported backends are skipped or reported as errors.</p>
     <p>Use a desktop browser with several GiB of available memory. Close other heavy tabs and keep this tab active. A full suite on one SIMD lane may take several minutes. Stop a run to release its worker.</p>
-    <a href="https://github.com/teddyjfpender/tstwo/blob/codex/prover-throughput/BROWSER.md" target="_blank" rel="noopener">Read the benchmark guide ↗</a>
+    <a href="https://github.com/teddyjfpender/tstwo/blob/codex/prover-throughput/BROWSER.md" target="_blank" rel="noopener">Benchmark guide ↗</a> · <a href="/bench/cairo-vm-c-LICENSE.txt">VM license</a> · <a href="/bench/tstwo-LICENSE.txt">Prover license</a>
   </dialog>
   <script type="module" src="./lab.ts"></script>
 </body>
