@@ -1,4 +1,4 @@
-import { SIGMA } from '../core/src/vcs/blake2s_ref';
+import { SIGMA } from '@tstwo/core/protocol';
 import keys from './protocol/keys.json';
 import { mod } from './vm';
 

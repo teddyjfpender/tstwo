@@ -1,3 +1,5 @@
+import { hashOps } from './kernel-ops';
+
 // One coordinator in a dedicated Worker. Its synchronous plan owns the shared
 // arena until all lanes report completion. Arguments are byte offsets or u32s.
 const ops = [
@@ -6,23 +8,19 @@ const ops = [
   'tableRange',
   'quotientRange',
   'foldRange',
-  'hash1',
-  'hash4',
-  'hash8',
-  'hash10',
-  'hash16',
-  'hash17',
-  'hash20',
-  'hash32',
-  'hash73',
-  'hash21',
-  'hash24',
-  'hash48',
-  'hash18',
-  'hash26',
+  ...hashOps,
   'hashCols16',
   'hashCols32',
   'hashPrefix',
+  'hashRows',
+  'airRange',
+  'mergeRange',
+  'treeRange',
+  'domainRange',
+  'inverseRange',
+  'sampleRange',
+  'packedQuotientRange',
+  'scanRange',
 ] as const;
 type Op = (typeof ops)[number];
 type Functions = Record<Op, (...args: number[]) => number>;
@@ -40,7 +38,7 @@ function runLane(f: Functions, c: Int32Array, id: number) {
     end = start + n / lanes;
   const a = c.subarray(6, 6 + c[5]!);
   if (op.startsWith('hash')) {
-    f[op](a[0]! + start * a[2]! * 4, a[1]! + start * 32, end - start, a[3] ?? 0);
+    f[op](a[0]! + start * a[2]! * 4, a[1]! + start * 32, end - start, op === 'hashRows' ? a[2]! : a[3] ?? 0);
   } else if (!f[op](start, end, ...a)) throw Error('invalid kernel result');
 }
 
@@ -68,6 +66,9 @@ export async function createLanes(bytes: Uint8Array, workerURL: string, count: n
   const module = await WebAssembly.compile(Uint8Array.from(bytes));
   const memory = new WebAssembly.Memory({ initial: 4097, maximum: 8192, shared: true });
   const exports = new WebAssembly.Instance(module, { env: { memory } }).exports;
+  // A standalone module silently ignores env.memory. Its workers would
+  // acknowledge jobs after writing to unrelated, private memory.
+  if (exports.memory !== memory) throw Error('parallel kernels require shared threads.wasm');
   const c = new Int32Array(new SharedArrayBuffer(128));
   const workers: Worker[] = [];
   let state: 'idle' | 'busy' | 'closed' = 'idle';

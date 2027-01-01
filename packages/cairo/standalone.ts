@@ -1,11 +1,20 @@
-import { truncateSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, truncateSync, writeFileSync,
+} from 'node:fs';
 import { resolve, join } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
-import { enableProverKernels } from '../core/src/stark/accelerator';
-import { check } from '../core/src/stark/math';
+import { check, enableProverKernels } from '@tstwo/core/protocol';
 import { parallelPreprocess, parallelHashing, prepareMappedPoints } from './parallel';
 import { preprocess } from './public';
 import { proveCairoStandalone } from './prove';
+
+function archiveReader(fd: number) {
+  return (offset: number, length: number) => {
+    const bytes = new Uint8Array(length);
+    const n = readSync(fd, bytes, 0, length, offset);
+    return bytes.subarray(0, n);
+  };
+}
 
 async function main() {
   const [params, ...args] = process.argv.slice(2);
@@ -49,12 +58,18 @@ async function main() {
     return mappedFile;
   };
   let stop: (() => Promise<void>) | undefined;
+  let archive: number | undefined;
   try {
+    if (process.env.PUBLIC_ARCHIVE) {
+      check(!pedersen, 'public archive does not contain Pedersen points');
+      archive = openSync(process.env.PUBLIC_ARCHIVE, 'r');
+    }
     const pointColumns =
       dir && pedersen && workers > 1 ? await prepareMappedPoints(dir, wasm, workers) : undefined;
     if (mapped || pedersen) stop = await parallelHashing(wasm, workers);
-    const preprocessed =
-      mapped || pedersen || workers === 1
+    const preprocessed = archive !== undefined
+      ? preprocess({ store, readPublicSync: archiveReader(archive) })
+      : mapped || pedersen || workers === 1
         ? preprocess({ pedersen, store, pointColumns })
         : await parallelPreprocess(wasm, workers);
     // The ordered preprocessing arrays now own the column references.
@@ -108,6 +123,7 @@ async function main() {
       );
     }
   } finally {
+    if (archive !== undefined) closeSync(archive);
     await stop?.();
     if (dir) rmSync(dir, { recursive: true, force: true });
   }

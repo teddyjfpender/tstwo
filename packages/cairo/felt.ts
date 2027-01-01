@@ -1,5 +1,4 @@
-import { prime } from '../core/src/channel/hades';
-import { check } from '../core/src/stark/math';
+import { prime, check } from '@tstwo/core/protocol';
 export { prime };
 export const mod = (a: bigint) => (a < 0n || a >= prime ? ((a % prime) + prime) % prime : a);
 export function inv(v: bigint) {

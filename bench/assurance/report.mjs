@@ -24,7 +24,7 @@ for (const path of merged.files().sort()) {
 const { lines, functions, branches } = merged.getCoverageSummary();
 console.log({ files: merged.files().length, lines, functions, branches });
 if (process.argv.includes('--strict')) {
-  for (const job of ['default', 'simd', 'browser-0', 'browser-1', 'limits-0', 'usage-0', 'node-0', 'cairo-browser', 'cairo-gpu', 'mapped-0'])
+  for (const job of ['default', 'simd', 'browser-0', 'browser-1', 'limits-0', 'usage-0', 'node-0', 'archive-0', 'cairo-browser', 'cairo-gpu', 'mapped-0'])
     if (!snapshots.includes(job + '.json')) throw Error('missing coverage for ' + job);
   if (!lines.total || !functions.total || lines.covered !== lines.total || functions.covered !== functions.total)
     process.exitCode = 1;

@@ -11,7 +11,8 @@ const hardware = process.env.HARDWARE === '1';
 if (hardware && (process.env.GPU !== '1' || process.env.SOFTWARE === '1'))
   throw Error('HARDWARE=1 requires GPU=1 without SOFTWARE=1');
 if (!Number.isSafeInteger(runs) || runs < 1 || ![1,2,4,8].includes(lanes)) throw Error('invalid runs or lanes');
-const build = process.env.BROWSER_BUILD ?? 'kernels/target/browser';
+const kernels = process.env.KERNEL_BUILD ?? 'kernels/target';
+const build = process.env.BROWSER_BUILD ?? kernels + '/browser';
 const worker = `
 import { createCairoProver, enableProverKernels, enableParallelKernels, checkCairoExecution } from './browser.js';
 onmessage = async ({ data }) => {
@@ -30,8 +31,14 @@ onmessage = async ({ data }) => {
       };
     }
     const bytes = new Uint8Array(await (await fetch('/stwo.wasm')).arrayBuffer());
-    if (data.lanes > 1) await enableParallelKernels(bytes, '/lane.js', data.lanes);
-    else enableProverKernels(bytes);
+    if (data.lanes > 1) {
+      // Some Chromium versions abort intercepted requests by nested workers.
+      // Fetch through the coordinator and keep the URL until all lanes boot.
+      const source = await (await fetch('/lane.js')).text();
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      try { await enableParallelKernels(bytes, url, data.lanes); }
+      finally { URL.revokeObjectURL(url); }
+    } else enableProverKernels(bytes);
     console.log('kernels ready');
     let publicBytes = 0;
     const readPublic = data.paged ? async (offset, length) => {
@@ -80,7 +87,7 @@ try {
   const routes = {
     '/worker.js': ['text/javascript', worker],
     '/browser.js': ['text/javascript', readFileSync(process.env.COVERAGE_FILE ? 'coverage/cairo.js' : build + '/cairo/browser.js')],
-    '/stwo.wasm': ['application/wasm', readFileSync(lanes > 1 ? 'kernels/target/threads.wasm' : 'kernels/target/stwo.wasm')],
+    '/stwo.wasm': ['application/wasm', readFileSync(kernels + (lanes > 1 ? '/threads.wasm' : '/stwo.wasm'))],
   };
   if (lanes > 1) routes['/lane.js'] = ['text/javascript', readFileSync(build + '/core/src/stark/lane-worker.js')];
   await page.route('**/*', route => {

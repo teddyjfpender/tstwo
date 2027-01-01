@@ -1,12 +1,10 @@
 import { pedersenLookup } from './pedersen';
 import { blakeG, blakeRound, poseidonFull, poseidonPartial, width27, roundKeys } from './deduce';
-import { SIGMA } from '../core/src/vcs/blake2s_ref';
+import { SIGMA, P, addM31, subM31, mulM31, check, inv } from '@tstwo/core/protocol';
 import { inv as reciprocal, mod } from './vm';
 import { type adaptCairo } from './adapter';
-import { rowPrograms, cairoProgram } from './schedule';
+import { rowPrograms, cairoProgram, type RowProgram } from './schedule';
 import { publicColumns, ranges } from './public';
-import { P, addM31, subM31, mulM31 } from '../core/src/fields/m31';
-import { check, inv } from '../core/src/stark/math';
 
 export type Input = ReturnType<typeof adaptCairo>;
 export type Component = {
@@ -64,6 +62,42 @@ const builtinNames = [
   'range_check_128',
 ];
 const width = [7, 5, 7, 3, 6, 1, 1];
+// Rows for these relations are already transferred by the witness schedule.
+// Only memory, public tables and instruction lookups need multiplicity counts.
+const transferred = new Set([
+  'Opcodes',
+  'BlakeG',
+  'BlakeRound',
+  'TripleXor32',
+  'Poseidon3PartialRoundsChain',
+  'PoseidonFullRoundChain',
+  'Cube252',
+  'RangeCheckFelt252Width27',
+  'PartialEcMul',
+]);
+
+// Decode the common operations once per component. The long arithmetic
+// chains in Cairo's 252-bit multiplication then read fixed-width operands
+// instead of inspecting heterogeneous instruction tuples on every row.
+const rowCode = { c: 1, get: 2, '+': 3, '-': 4, '*': 5 };
+function decodeRows(ops: RowProgram[1], registers: unknown[]) {
+  const code = new Uint32Array(3 * ops.length);
+  const tags: Record<string, number> = rowCode;
+  for (let i = 0; i < ops.length; i++) {
+    const [op, a, b] = ops[i]!;
+    if (op === 'c' || op === 'big') {
+      // Keep literals out of the u32 operand stream. Some are full felts.
+      registers[i] = op === 'big' ? BigInt(a!) : a;
+      code[3 * i] = rowCode.c;
+    } else {
+      code[3 * i] = tags[op] ?? 0;
+      code[3 * i + 1] = a ?? 0;
+      code[3 * i + 2] = b ?? 0;
+    }
+  }
+  return code;
+}
+
 function opcode(s: string) {
   if (s === 'qm31') return 'qm_31_add_mul_opcode';
   if (s === 'blake') return 'blake_compress_opcode';
@@ -118,10 +152,13 @@ export function expandWitness(input: Input) {
     ? arr(16).map(() => new Uint32Array(1 << 20))
     : [];
   const vmult = new Map<number, number>();
-  const counts = new Map<string, Uint32Array>();
-  for (const r of ranges)
-    counts.set('RangeCheck_' + r.join('_'), new Uint32Array(2 ** r.reduce((a, b) => a + b)));
-  for (const n of [4, 7, 8, 9]) counts.set('VerifyBitwiseXor_' + n, new Uint32Array(2 ** (2 * n)));
+  const tables = new Map<string, { counts: Uint32Array; radices: number[] }>();
+  function tableCounts(name: string, widths: number[]) {
+    const counts = new Uint32Array(2 ** widths.reduce((a, b) => a + b));
+    tables.set(name, { counts, radices: widths.slice(1).map((bits) => 2 ** bits) });
+  }
+  for (const r of ranges) tableCounts('RangeCheck_' + r.join('_'), r);
+  for (const n of [4, 7, 8, 9]) tableCounts('VerifyBitwiseXor_' + n, [n, n]);
   function idMult(id: number) {
     if (id >= big) bigMult[id - big]!++;
     else smallMult[id]!++;
@@ -130,70 +167,75 @@ export function expandWitness(input: Input) {
     addrMult[addr - 1]!++;
     idMult(ids[addr]!);
   }
-  function add(name: string, path: string[], cols: Uint32Array[], start = 0, collect = true) {
+  function add(
+    name: string,
+    path: string[],
+    cols: Uint32Array[],
+    start = 0,
+    collect = true,
+    repetitions?: Uint32Array,
+  ) {
     const log = Math.log2(cols[0]!.length),
       p = cairoProgram(name, log, start);
     check(p.offsets.length === cols.length + p.fixed, 'incorrect width ' + name);
     components.push({ name, path, cols, p });
     if (!collect) return;
     const pp = p.fixedIds.map((k) => fixed.get(k)!);
-    for (let i = 0; i < 2 ** log; i++) {
+    const counters = p.relations
+      .filter(({ id }) => !transferred.has(id))
+      .map((relation) => ({ ...relation, table: tables.get(relation.id) }));
+    // Identical copied rows have identical constraints and range checks
+    // unless the AIR reads a row-specific public column.
+    const weights = repetitions && !p.fixed && counters.every(c => c.table)
+      ? repetitions : undefined;
+    for (let i = 0; i < cols[0]!.length; i++) {
+      const copies = weights?.[i] ?? 1;
+      if (!copies) continue;
       const regs = p.base((k) => (k < p.fixed ? pp[k]!.value(i) : cols[k - p.fixed]![i]!));
       for (const j of p.constraints)
-        check(regs[j] === 0, 'invalid ' + name + ' constraint ' + j + ' row ' + i);
-      for (const { id, values, multiplicity } of p.relations) {
-        if (id === 'Opcodes' || regs[multiplicity] !== 1) continue;
-        const v = values.map((k) => regs[k]!);
+        if (regs[j] !== 0) throw Error('invalid ' + name + ' constraint ' + j + ' row ' + i);
+      for (const { id, values, multiplicity, table } of counters) {
+        if (regs[multiplicity] !== 1) continue;
+        const first = regs[values[0]!]!;
+        if (table) {
+          // Pack only the key limbs. XOR's third argument is the output.
+          let index = first;
+          for (let j = 0; j < table.radices.length; j++)
+            index = index * table.radices[j]! + regs[values[j + 1]!]!;
+          check(index < table.counts.length, 'lookup out of range');
+          table.counts[index]! += copies;
+          continue;
+        }
         if (id === 'MemoryAddressToId') {
-          addrMult[v[0]! - 1]!++;
+          addrMult[first - 1]!++;
           continue;
         }
         if (id === 'MemoryIdToBig') {
-          idMult(v[0]!);
+          idMult(first);
           continue;
         }
         if (id === 'VerifyInstruction') {
-          vmult.set(v[0]!, 1 + (vmult.get(v[0]!) ?? 0));
+          vmult.set(first, 1 + (vmult.get(first) ?? 0));
           continue;
         }
         if (id === 'BlakeRoundSigma') {
-          sigma[v[0]!]!++;
+          sigma[first]!++;
           continue;
         }
         if (id === 'PedersenPointsTable') {
-          pointCounts[v[0]!]!++;
+          pointCounts[first]!++;
           continue;
         }
         if (id === 'PoseidonRoundKeys') {
-          keys[v[0]!]!++;
+          keys[first]!++;
           continue;
         }
         if (id === 'VerifyBitwiseXor_12') {
-          const [a, b] = v as [number, number];
-          xor12[(a >>> 10) * 4 + (b >>> 10)]![(a & 1023) * 1024 + (b & 1023)]!++;
+          const b = regs[values[1]!]!;
+          xor12[(first >>> 10) * 4 + (b >>> 10)]![(first & 1023) * 1024 + (b & 1023)]!++;
           continue;
         }
-        if (
-          [
-            'BlakeG',
-            'BlakeRound',
-            'TripleXor32',
-            'Poseidon3PartialRoundsChain',
-            'PoseidonFullRoundChain',
-            'Cube252',
-            'RangeCheckFelt252Width27',
-            'PartialEcMul',
-          ].includes(id)
-        )
-          continue;
-        const c = counts.get(id);
-        check(c, 'unsupported subsidiary relation ' + id);
-        const bits = id.split('_').slice(1).map(Number);
-        const index = id.startsWith('RangeCheck')
-          ? bits.reduce((acc, n, j) => acc * 2 ** n + v[j]!, 0)
-          : v[0]! * 2 ** bits[0]! + v[1]!;
-        check(index < c.length, 'lookup out of range');
-        c[index]!++;
+        throw Error('unsupported subsidiary relation ' + id);
       }
     }
   }
@@ -212,13 +254,49 @@ export function expandWitness(input: Input) {
       dst.length += size * indices.length;
       return { dst, offset, indices };
     });
-    const reg: any[] = [];
+    const reg: any[] = new Array(ops.length);
+    const code = decodeRows(ops, reg);
+    const blake = name === 'blake_g', wide = name.endsWith('_mod_builtin');
+    // Both Poseidon leaf programs depend only on a full field element and
+    // the enabled bit. Remember source rows, never witness data across calls.
+    const leaf = name === 'cube_252' || name === 'range_check_felt_252_width_27';
+    const reuse = leaf && !transfers.length && !ops.some(([op]) => op === 'i' || op === 'mult')
+      ? { seen: new Map<bigint, number>(), counts: new Uint32Array(size) }
+      : undefined;
     for (let i = 0; i < size; i++) {
       const input = inputs[i < n ? i : deps.has(name) ? i % 16 : 0];
-      for (let j = 0; j < ops.length; j++) {
-        const inst = ops[j]!,
-          u = reg[inst[1]!],
-          v = reg[inst[2]!];
+      if (reuse) {
+        if (i === n) reuse.seen.clear(); // Padding has a different enabled bit.
+        const key = (input as { v: bigint }).v;
+        const prior = reuse.seen.get(key);
+        if (prior !== undefined) {
+          for (const col of cols) col[i] = col[prior]!;
+          reuse.counts[prior]!++;
+          continue;
+        }
+        // Bound memory even for a program with entirely distinct inputs.
+        if (reuse.seen.size < 4096) reuse.seen.set(key, i);
+        reuse.counts[i] = 1;
+      }
+      for (let j = 0, pc = 0; pc < code.length; j++, pc += 3) {
+        const op = code[pc]!;
+        if (op === rowCode.c) continue;
+        const u = reg[code[pc + 1]!], b = code[pc + 2]!;
+        if (op === rowCode.get) {
+          reg[j] = u[b];
+          continue;
+        }
+        const v = reg[b];
+        if (op) {
+          if (typeof u === 'bigint') {
+            const t = op === rowCode['+'] ? u + v : op === rowCode['-'] ? u - v : u * v;
+            reg[j] = wide ? t : mod(t);
+          } else if (op === rowCode['+']) reg[j] = blake ? (u + v) >>> 0 : addM31(u, v);
+          else if (op === rowCode['-']) reg[j] = subM31(u, v);
+          else reg[j] = mulM31(u, v);
+          continue;
+        }
+        const inst = ops[j]!;
         let x;
         switch (inst[0]) {
           case 'input':
@@ -227,14 +305,9 @@ export function expandWitness(input: Input) {
           case 'mult':
             x = i < n ? (vmult.get(instructions[i]![0]) ?? 0) : 0;
             break;
-          case 'c':
-            x = inst[1];
-            break;
-          case 'get':
-            x = u[inst[2]!];
-            break;
           case 'tuple':
-            x = inst.slice(1).map((k) => reg[Number(k)]);
+            x = new Array(inst.length - 1);
+            for (let k = 1; k < inst.length; k++) x[k - 1] = reg[Number(inst[k])];
             break;
           case 'memory_address_to_id':
             x = ids[u];
@@ -247,13 +320,11 @@ export function expandWitness(input: Input) {
               x = Number((u.v >> BigInt(27 * v)) & 0x7ffffffn);
               break;
             }
-            const bits = ops[inst[1]!]![0].startsWith('PackedBigUInt') ? 12 : 9;
-            x = Number((u >> BigInt(bits * v)) & ((1n << BigInt(bits)) - 1n));
+            x = ops[inst[1]!]![0].startsWith('PackedBigUInt')
+              ? Number((u >> BigInt(12 * v)) & 0xfffn)
+              : Number((u >> BigInt(9 * v)) & 0x1ffn);
             break;
           }
-          case 'big':
-            x = BigInt(inst[1]!);
-            break;
           case 'PackedFelt252::from_limbs':
             x = u.reduceRight((a: bigint, b: number) => a * 512n + BigInt(b), 0n);
             break;
@@ -292,32 +363,6 @@ export function expandWitness(input: Input) {
             break;
           case 'i':
             x = i;
-            break;
-          case '+':
-            x =
-              name === 'blake_g'
-                ? (u + v) >>> 0
-                : typeof u === 'bigint'
-                  ? name.endsWith('_mod_builtin')
-                    ? u + v
-                    : mod(u + v)
-                  : addM31(u, v);
-            break;
-          case '-':
-            x =
-              typeof u === 'bigint'
-                ? name.endsWith('_mod_builtin')
-                  ? u - v
-                  : mod(u - v)
-                : subM31(u, v);
-            break;
-          case '*':
-            x =
-              typeof u === 'bigint'
-                ? name.endsWith('_mod_builtin')
-                  ? u * v
-                  : mod(u * v)
-                : mulM31(u, v);
             break;
           case 'neg':
             x = subM31(0, u);
@@ -388,11 +433,11 @@ export function expandWitness(input: Input) {
         for (let k = 0; k < indices.length; k++) dst[offset + k * size + i] = reg[indices[k]!];
       for (let k = 0; k < cols.length; k++) {
         const v = reg[outs[k]!];
-        check(Number.isInteger(v) && v >= 0 && v < P, 'invalid witness ' + name + ' col ' + k);
+        if (!Number.isInteger(v) || v < 0 || v >= P) throw Error('invalid witness ' + name + ' col ' + k);
         cols[k]![i] = v;
       }
     }
-    add(name, path, cols, start);
+    add(name, path, cols, start, true, reuse?.counts);
     return Math.log2(size);
   }
   const opcodes = items(opcodeNames, (k) => {
@@ -496,14 +541,14 @@ export function expandWitness(input: Input) {
   const range_checks = items(
     ranges.map((r) => 'rc_' + r.join('_')),
     (k, i) => {
-      add(k, ['range_checks', k], [counts.get('RangeCheck_' + k.slice(3))!], 0, false);
+      add(k, ['range_checks', k], [tables.get('RangeCheck_' + k.slice(3))!.counts], 0, false);
       return { log_ranges: ranges[i]! };
     },
   );
   const xor = items(
     [4, 7, 8, 9].map((n) => 'verify_bitwise_xor_' + n),
     (k) => {
-      add(k, [k], [counts.get('VerifyBitwiseXor_' + k.split('_').pop())!], 0, false);
+      add(k, [k], [tables.get('VerifyBitwiseXor_' + k.split('_').pop())!.counts], 0, false);
       return {};
     },
   );

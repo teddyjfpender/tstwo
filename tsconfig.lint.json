@@ -1,5 +1,7 @@
 {
   "extends": "./tsconfig.json",
+  // Resolve the Bun workspace entry before checking a fresh, unbuilt tree.
+  "compilerOptions": { "customConditions": ["bun"] },
   "include": ["packages/core/**/*.ts", "packages/cairo/*.ts", "packages/app/*.ts", "test-equivalence/**/*.ts", "bench/**/*.ts", "kernels/*.ts"],
   "exclude": ["**/dist", "**/target", "**/node_modules"]
 }

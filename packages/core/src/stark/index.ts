@@ -1,21 +1,13 @@
-import { tryArithmetic, commitTree, run, type Plan, extend } from './plan';
+import { tryArithmetic, commitTree, run, type Plan, type SparseColumns, extend } from './plan';
+import { bindClaims, drawRelations, interactionPlan, lookupConstraints, type Elements } from './logup';
 import {
-  type PublicTerm,
-  batches,
-  bindClaims,
-  drawRelations,
-  interactionPlan,
-  interactionMasks,
-  lookupConstraints,
-  isMultiplicityTable,
-  tableCoefficients,
-} from './logup';
-import type { Rows, Positions } from './merkle';
-import { blockSampler, fastComposition, fastTable } from './accelerator';
-import { Poseidon252Channel } from '../channel/poseidon';
-import { P, mulM31, addM31 } from '../fields/m31';
-import { Blake2sChannel } from '../channel/blake2';
-import { type Air, compile } from './air';
+  points, positions, rowReader, rowsBySize, select, setup, type Layout, type Options,
+} from './layout';
+import { composition } from './composition';
+import type { Rows } from './merkle';
+import { sampleColumns, type SampleRequest } from './sampling';
+import { P } from '../fields/m31';
+import type { Air } from './air';
 import { type Proof, type Config, encode, decode } from './codec';
 import {
   type FriColumn,
@@ -32,21 +24,15 @@ import {
   type Point,
   Domain,
   at,
-  basis,
   box,
   check,
-  doubleBaseX,
   doubleX,
   equal,
   inv,
   inverse,
-  one,
   plus,
   randomPoint,
-  reverse,
-  sample,
   scale,
-  shiftedIndex,
   shiftedPoint,
   times,
   zero,
@@ -56,18 +42,7 @@ import { prepareGroups, quotients } from './quotients';
 
 export type { Air, Row, Expr } from './air';
 export type { Config } from './codec';
-
-/** Parameters belong to the verifier. Use mixLogSize for the Stwo Book transcript. */
-export interface Options extends Config {
-  /** Absorb config before any commitment (as in the Rust state machine). */
-  mixConfig?: boolean;
-  publicLookups?: readonly PublicTerm[];
-  mixLogSize?: boolean;
-  /** Pin the statement to a specific trace commitment when required. */
-  traceRoot?: Uint8Array;
-  /** Required and verifier-owned when the AIR reads public columns. */
-  preprocessedRoot?: Uint8Array;
-}
+export type { Col, Options } from './layout';
 export type { PublicTerm } from './logup';
 export type { Q } from './math';
 export interface BatchProof {
@@ -81,13 +56,6 @@ const units: Q[] = [
   [0, 0, 1, 0],
   [0, 0, 0, 1],
 ];
-const rowReader = (cols: Uint32Array[]) => {
-  const row = new Uint32Array(cols.length);
-  return (i: number) => {
-    for (let j = 0; j < cols.length; j++) row[j] = cols[j]![i]!;
-    return row;
-  };
-};
 
 // Cache immutable twiddles only. No witness data survives a proof.
 const cache = new Map<number, Domain>();
@@ -100,100 +68,6 @@ function domain(log: number) {
   return d;
 }
 
-export type Col = { log: number; mask: number[]; tree: number; idx: number };
-type Layout = ReturnType<typeof setup>;
-function setup(airs: readonly Air[], c: Options) {
-  check(airs.length > 0, 'empty batch');
-  const programs = airs.map(compile);
-  const comp = Math.max(...programs.map((p) => p.comp)),
-    log = Math.min(...programs.map((p) => p.log));
-  check(
-    [c.logLast, c.logBlowup, c.queries, c.powBits].every(Number.isSafeInteger) &&
-      c.logLast >= 0 &&
-      c.logLast <= 10 &&
-      c.logLast <= log - 2 &&
-      c.logBlowup >= 1 &&
-      c.logBlowup <= 16 &&
-      comp + c.logBlowup <= 30 &&
-      c.queries > 0 &&
-      c.queries <= 0xffffffff &&
-      c.powBits >= 0 &&
-      c.powBits <= 32,
-    'invalid PCS config',
-  );
-  check(c.hash === undefined || c.hash === 'blake2s' || c.hash === 'poseidon252', 'unsupported channel');
-  const ch = c.hash === 'poseidon252' ? Poseidon252Channel.create() : Blake2sChannel.create();
-  const hasLookup = programs.some((p) => p.relations.length);
-  check(hasLookup || !c.publicLookups?.length, 'unexpected public lookups');
-  const trees: Col[][] = Array.from({ length: hasLookup ? 4 : 3 }, () => []);
-  const fixed = new Map<string, Col>();
-  const append = (tree: number, log: number, mask: number[]) => {
-    const col = { log, mask, tree, idx: trees[tree]!.length };
-    trees[tree]!.push(col);
-    return col;
-  };
-  const components = programs.map((p) => {
-    const input = p.offsets.map((mask, i) => {
-      if (i >= p.fixed) return append(1, p.log, mask);
-      const id = p.fixedIds[i]!;
-      if (!fixed.has(id)) fixed.set(id, append(0, p.log, mask));
-      const col = fixed.get(id)!;
-      check(col.log === p.log, 'inconsistent public column height');
-      return col;
-    });
-    const lookup = interactionMasks(p).map((mask) => append(2, p.log, mask));
-    return { p, input, lookup };
-  });
-  const last = trees.length - 1;
-  for (let i = 0; i < 4; i++) append(last, comp, [0]);
-  check(
-    fixed.size ? c.preprocessedRoot?.length === 32 : !c.preprocessedRoot,
-    'incorrect preprocessed root configuration',
-  );
-  const root = c.preprocessedRoot ?? emptyRoot(c.hash);
-  if (c.mixConfig) for (const v of [c.powBits, c.logBlowup, c.queries, c.logLast]) ch.mix_u64(v);
-  mix(ch, root);
-  if (c.mixLogSize) for (const p of programs) ch.mix_u64(p.log);
-  const groups = new Map<number, Col[]>();
-  for (const t of trees)
-    for (const col of t) {
-      const l = col.log + c.logBlowup;
-      if (!groups.has(l)) groups.set(l, []);
-      groups.get(l)!.push(col);
-    }
-  const sizes = [...groups.keys()].sort((a, b) => b - a);
-  const total = programs.reduce((s, p) => s + p.constraints.length + batches(p), 0);
-  return {
-    ch,
-    programs,
-    components,
-    trees,
-    groups,
-    sizes,
-    total,
-    comp,
-    max: sizes[0]!,
-    last,
-    root,
-    c,
-    hasLookup,
-  };
-}
-
-function select<T>(tree: T[][], col: Col) {
-  return tree[col.tree]![col.idx]!;
-}
-function positions(layout: Pick<Layout, 'sizes' | 'max'>, qs: number[]) {
-  const pos: Positions = new Map();
-  for (const l of layout.sizes) pos.set(l, [...new Set(qs.map((i) => i >>> (layout.max - l)))]);
-  return pos;
-}
-function points(cols: Col[], p: Point) {
-  const map = new Map([[0, p]]);
-  for (const col of cols) for (const m of col.mask) if (!map.has(m)) map.set(m, shiftedPoint(p, col.log, m));
-  return map;
-}
-type Elements = ReturnType<typeof drawRelations>;
 function combine(parts: Q[]) {
   let v = zero;
   for (let k = 0; k < 4; k++) v = plus(v, times(parts[k]!, units[k]!));
@@ -228,151 +102,33 @@ export function checkSamples(
   check(equal(sum, combine(samples[layout.last]!.map((v) => v[0]!))), 'AIR constraints not satisfied');
 }
 
-function* composition(
-  layout: Layout,
-  el: Elements,
-  claims: Q[],
-  alpha: Q,
-  trace: readonly Uint32Array[],
-  evalAt: (col: Col, log: number) => Uint32Array,
-  get: (log: number) => Domain,
-  progress?: (s: string) => void,
-): Plan<Uint32Array[]> {
-  const weights: Q[] = [one];
-  while (weights.length < layout.total) weights.push(times(weights[weights.length - 1]!, alpha));
-  weights.reverse();
-  const result = units.map(() => new Uint32Array(2 ** layout.comp));
-  // Interpolation is linear. Sum the evaluations at one height before
-  // transforming, then merge their coefficient prefixes in canonical order.
-  const buckets = new Map<number, Uint32Array[]>();
-  let start = 0,
-    ci = 0;
-  for (const { p, input, lookup } of layout.components) {
-    if (p.log >= 22) progress?.('table');
-    const shift = lookup.length ? scale(claims[ci++]!, inv(2 ** p.log)) : zero;
-    const table = isMultiplicityTable(p);
-    // A multiplicity column vanishes identically iff its trace does.
-    if (table && input.slice(p.fixed).every((col) => trace[col.idx]!.every((x) => x === 0))) {
-      start += batches(p);
-      continue;
-    }
-    const d = get(p.comp),
-      cols = units.map(() => new Uint32Array(d.x.length));
-    const base = input.map((col) => evalAt(col, p.comp));
-    const extra = lookup.map((col) => evalAt(col, p.comp));
-    // The vanishing polynomial is constant within each bit-reversed coset.
-    const block = 2 ** p.log;
-    const reciprocals = new Map<number, number>();
-    let row = 0;
-    const read = (col: number, m: number) =>
-      base[col]![shiftedIndex(row, p.comp, p.log, input[col]!.mask[m]!)]!;
-    const readExtra = (k: number, j: number): Q => {
-      const i = shiftedIndex(row, p.comp, p.log, lookup[k]!.mask[j]!);
-      return [extra[k]![i]!, extra[k + 1]![i]!, extra[k + 2]![i]!, extra[k + 3]![i]!];
-    };
-    const reciprocalAt = (i: number) => {
-      let x = d.x[i]!;
-      for (let j = 1; j < p.log; j++) x = doubleBaseX(x);
-      if (!reciprocals.has(x)) reciprocals.set(x, inv(x));
-      return reciprocals.get(x)!;
-    };
-    const gpuTable = table && block >= 32768 && p.batchSize <= 2;
-    if (!gpuTable) yield { kind: 'host', cols: base.concat(extra) };
-    const delta = (block - 1) * 2 ** (p.comp - p.log - 1),
-      bits = p.comp - 1,
-      mask = (1 << bits) - 1;
-    const previous = (i: number) =>
-      2 * reverse((reverse(i >>> 1, bits) + (i & 1 ? -delta : delta)) & mask, bits) + (i & 1);
-    const coefficients = table ? tableCoefficients(p, el) : [];
-    const accelerated =
-      table &&
-      ((gpuTable &&
-        (yield {
-          kind: 'air',
-          n: d.x.length,
-          block,
-          fixed: p.fixed,
-          step: p.batchSize,
-          coefficients,
-          weights: weights.slice(start, start + batches(p)),
-          shift,
-          cols: base.concat(extra),
-          out: cols,
-          inverse: reciprocalAt,
-          previous,
-        }) === true) ||
-        fastTable(p, base, extra, weights, start, cols, shift, coefficients, reciprocalAt, previous));
-    if (!accelerated && !fastComposition(p, base, weights, start, cols, reciprocalAt))
-      for (let i = 0; i < d.x.length; i += block) {
-        const reciprocal = reciprocalAt(i);
-        for (row = i; row < i + block; row++) {
-          const regs = p.base(read);
-          let a = 0,
-            b = 0,
-            c = 0,
-            e = 0;
-          for (let j = 0; j < p.constraints.length; j++) {
-            const v = regs[p.constraints[j]!]!,
-              w = weights[start + j]!;
-            a = addM31(a, mulM31(w[0], v));
-            b = addM31(b, mulM31(w[1], v));
-            c = addM31(c, mulM31(w[2], v));
-            e = addM31(e, mulM31(w[3], v));
-          }
-          if (lookup.length) {
-            let t: Q = [a, b, c, e],
-              j = start + p.constraints.length;
-            for (const v of lookupConstraints(p, el, regs, shift, readExtra))
-              t = plus(t, times(v, weights[j++]!));
-            [a, b, c, e] = t;
-          }
-          cols[0]![row] = mulM31(a, reciprocal);
-          cols[1]![row] = mulM31(b, reciprocal);
-          cols[2]![row] = mulM31(c, reciprocal);
-          cols[3]![row] = mulM31(e, reciprocal);
-        }
-      }
-    if (p.log >= 22) progress?.('evaluated');
-    start += p.constraints.length + batches(p);
-    const prior = buckets.get(p.comp);
-    if (!prior) buckets.set(p.comp, cols);
-    else
-      for (let k = 0; k < 4; k++) {
-        const dst = prior[k]!,
-          src = cols[k]!;
-        if (!(yield* tryArithmetic({ kind: 'sum', src, dst })))
-          for (let i = 0; i < src.length; i++) dst[i] = addM31(dst[i]!, src[i]!);
-      }
-  }
-  for (const [log, columns] of [...buckets].sort(([a], [b]) => a - b))
-    for (let k = 0; k < 4; k++) {
-      const dst = result[k]!,
-        src = columns[k]!,
-        domain = get(log);
-      if (yield* tryArithmetic({ kind: 'sum', src, dst, domain })) continue;
-      const poly = domain.transform(src, true);
-      for (let i = 0; i < poly.length; i++) dst[i] = addM31(dst[i]!, poly[i]!);
-    }
-  return result;
-}
-
-function validate(v: Uint32Array, log: number) {
+// Collect nonzero row numbers while validating large witness columns.
+// Stop recording dense columns early, but always check every input word.
+function validate(v: Uint32Array, log: number, sparse?: SparseColumns) {
   check(v instanceof Uint32Array && v.length === 2 ** log, 'trace length mismatch');
-  for (let i = 0; i < v.length; i++) check(v[i]! < P, 'noncanonical trace');
-}
-function rowsBySize(cols: Col[], values: Uint32Array[], blowup: number) {
-  const grouped = new Map<number, Uint32Array[]>();
-  for (const col of cols) {
-    const l = col.log + blowup;
-    if (!grouped.has(l)) grouped.set(l, []);
-    grouped.get(l)!.push(values[col.idx]!);
+  let i = 0;
+  if (sparse && log >= 14) {
+    const indices: number[] = [];
+    const limit = Math.min(4096, v.length >>> 6);
+    // Large trace lengths are multiples of eight. Check whole zero
+    // groups first, then inspect each occupied group in row order.
+    for (; i < v.length; i += 8) {
+      if (!(v[i]! | v[i + 1]! | v[i + 2]! | v[i + 3]! |
+            v[i + 4]! | v[i + 5]! | v[i + 6]! | v[i + 7]!)) continue;
+      for (let j = i; j < i + 8; j++) {
+        const x = v[j]!;
+        if (x >= P) throw Error('noncanonical trace');
+        if (x) indices.push(j);
+      }
+      if (indices.length > limit) {
+        i += 8;
+        break;
+      }
+    }
+    if (indices.length <= limit) sparse.set(v, indices);
   }
-  const rows: Rows = new Map();
-  rows.columns = grouped;
-  for (const [l, group] of grouped) rows.set(l, rowReader(group));
-  return rows;
+  for (; i < v.length; i++) if (v[i]! >= P) throw Error('noncanonical trace');
 }
-
 /** Columns follow component order. Shared public IDs occur once in first-use order. */
 export function proveBatch(...args: Parameters<typeof batchPlan>) {
   return run(batchPlan(...args));
@@ -385,7 +141,7 @@ export function* batchPlan(
 ): Plan<BatchProof> {
   const layout = setup(airs, c);
   const proof = yield* layoutPlan(layout, trace, preprocessed, {
-    draw: () => drawRelations(layout.ch, layout.programs),
+    *draw() { return drawRelations(layout.ch, layout.programs); },
     bind: (el, sums) => bindClaims(layout.ch, el, sums, c.publicLookups ?? []),
   });
   return { proof: encode(proof.proof), claimedSums: proof.claimedSums };
@@ -398,14 +154,15 @@ export function* layoutPlan(
   trace: readonly Uint32Array[],
   preprocessed: readonly Uint32Array[],
   protocol: {
-    draw: () => Elements;
+    draw: () => Plan<Elements>;
     bind: (el: Elements, sums: Q[]) => void;
     store?: LayerStore;
-    cached?: { tree: Tree; polys: Uint32Array[]; ext: Uint32Array[] };
+    cached?: { tree: Tree; polys: Uint32Array[]; ext: Uint32Array[]; rows?: Rows };
     progress?: (stage: string) => void;
   },
 ) {
   const { ch, trees, groups, sizes, root, hasLookup, c } = layout;
+  const sparse: SparseColumns = new WeakMap();
   const domains = new Map<number, Domain>();
   const get = (log: number) => {
     if (!domains.has(log)) domains.set(log, domain(log));
@@ -425,13 +182,22 @@ export function* layoutPlan(
       const l = cols[i]!.log;
       let j = i;
       while (j < values.length && cols[j]!.log === l) {
-        if (!isPoly) validate(values[j]!, l);
+        if (!isPoly) {
+          const v = values[j]!;
+          const positions = t === 2 ? sparse.get(v) : undefined;
+          if (positions) {
+            // Internal snapshots write exactly these rows into a fresh zero column.
+            check(v.length === 2 ** l, 'trace length mismatch');
+            for (const row of positions) check(v[row]! < P, 'noncanonical trace');
+          } else validate(v, l, t === 1 && hasLookup ? sparse : undefined);
+        }
         j++;
       }
       const part = yield* extend({
         columns: values.slice(i, j),
         from: isPoly ? undefined : get(l),
         to: get(l + c.logBlowup),
+        sparse,
       });
       for (let k = 0; k < j - i; k++) {
         coefficients.push(part.coefficients[k]!);
@@ -462,7 +228,7 @@ export function* layoutPlan(
   } else yield* commit(preprocessed);
   yield* commit(trace);
   protocol.progress?.('trace committed');
-  const el = protocol.draw();
+  const el = yield* protocol.draw();
   const claimedSums: Q[] = [];
   if (hasLookup) {
     const cols: Uint32Array[] = [];
@@ -472,6 +238,7 @@ export function* layoutPlan(
           p,
           el,
           input.map((col) => (col.tree === 0 ? preprocessed : trace)[col.idx]!),
+          sparse,
         );
         cols.push(...generated.columns);
         claimedSums.push(generated.claim);
@@ -481,11 +248,6 @@ export function* layoutPlan(
     cols.length = 0;
   }
   protocol.progress?.('interaction');
-  // Some components need an alternate evaluation domain on the CPU.
-  for (const { p, input, lookup } of layout.components) {
-    const other = input.concat(lookup).filter((col) => col.log + c.logBlowup !== p.comp);
-    if (other.length) yield { kind: 'host' as const, cols: other.map((col) => select(polys, col)) };
-  }
   const alpha = draw(ch);
   yield* commit(
     yield* composition(
@@ -493,9 +255,7 @@ export function* layoutPlan(
       el,
       claimedSums,
       alpha,
-      trace,
-      (col, l) =>
-        col.log + c.logBlowup === l ? select(extended, col) : get(l).transform(select(polys, col), false),
+      { trace, sparse, polys, extended },
       get,
       protocol.progress,
     ),
@@ -504,43 +264,20 @@ export function* layoutPlan(
   protocol.progress?.('composition');
   const point = randomPoint(draw(ch));
   const samples: Q[][][] = trees.map((t) => t.map(() => []));
-  const bases = new Map<string, Q[]>();
-  for (const l of sizes) {
-    const cols = groups.get(l)!,
-      ps = points(cols, point);
-    for (const col of cols)
-      for (const m of col.mask) {
+  const requests = new Map<string, { point: Point; columns: SampleRequest[] }>();
+  for (const l of sizes)
+    for (const col of groups.get(l)!)
+      for (const [mask, m] of col.mask.entries()) {
         const key = m === 0 ? 'zero' : col.log + '/' + m;
-        if (!bases.has(key)) bases.set(key, basis(ps.get(m)!, Math.min(col.log, 14)));
-        const low = bases.get(key)!,
-          poly = select(polys, col);
-        if (col.log <= 14) select(samples, col).push(sample(poly, low));
-        else {
-          // Tensor-product basis: reuse the low factors in each block.
-          let x = ps.get(m)!.x;
-          const high = [one];
-          for (let j = 1; j < col.log; j++) {
-            if (j >= 14) for (let k = 0; k < 2 ** (j - 14); k++) high.push(times(high[k]!, x));
-            x = doubleX(x);
-          }
-          let v = zero;
-          const blocks = new Uint32Array(4 * high.length);
-          const sampled = yield* tryArithmetic({ kind: 'sample', poly, low, blocks });
-          const fast = !sampled && col.log >= 17 ? blockSampler(low) : undefined;
-          for (let i = 0; i < high.length; i++) {
-            const block = poly.subarray(i * 16384, (i + 1) * 16384);
-            const j = 4 * i;
-            const part: Q = sampled
-              ? [blocks[j]!, blocks[j + 1]!, blocks[j + 2]!, blocks[j + 3]!]
-              : fast
-                ? fast(block)
-                : sample(block, low);
-            v = plus(v, times(high[i]!, part));
-          }
-          select(samples, col).push(v);
+        let group = requests.get(key);
+        if (!group) {
+          group = { point: m ? shiftedPoint(point, col.log, m) : point, columns: [] };
+          requests.set(key, group);
         }
+        group.columns.push({ poly: select(polys, col), target: select(samples, col), mask });
       }
-  }
+  for (const group of requests.values()) yield* sampleColumns(group.point, group.columns);
+  requests.clear();
   yield { kind: 'release' as const, cols: polys.flat() };
   polys.length = 0;
   checkSamples(layout, el, claimedSums, samples, point, alpha);
@@ -561,19 +298,19 @@ export function* layoutPlan(
       values = cols.map((col) => select(samples, col));
     const sources = cols.map((col) => select(extended, col));
     const row = rowReader(sources);
-    const packed = packedColumn(d.x.length, protocol.store);
+    const packed = packedColumn(d.size, protocol.store);
     const prepared = prepareGroups(values, masks, ps, random);
     const handled = yield* tryArithmetic({
       kind: 'quotient',
-      n: d.x.length,
+      n: d.size,
       groups: prepared,
-      x: d.x,
-      y: d.y,
+      xTwiddles: d.forward[1]!,
+      yTwiddles: d.forward[0]!,
       cols: sources,
       out: packed,
     });
     if (handled !== true)
-      for (let i = 0; i < d.x.length; i += 32768) {
+      for (let i = 0; i < d.size; i += 32768) {
         const chunk = quotients(
           values,
           masks,
@@ -605,7 +342,9 @@ export function* layoutPlan(
   const pos = positions(layout, qs);
   const values = trees.map((t, i) => {
     const out: number[] = [];
-    const rows = rowsBySize(t, extended[i]!, c.logBlowup);
+    const rows = i === 0 && protocol.cached?.rows
+      ? protocol.cached.rows
+      : rowsBySize(t, extended[i]!, c.logBlowup);
     for (const l of sizes) {
       const read = rows.get(l);
       if (!read) continue;
@@ -756,5 +495,5 @@ export function traceCommitment(
     domain(log + logBlowup).transform(domain(log).transform(trace[idx]!, true), false),
   );
   const rows = rowsBySize(cols, evals, logBlowup);
-  return new Tree(Math.max(...rows.keys()), rows, hash).root;
+  return Tree.commit(Math.max(...rows.keys()), rows, hash).root;
 }

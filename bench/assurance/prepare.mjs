@@ -11,7 +11,8 @@ for (const dir of ['coverage/subject', 'coverage/runs']) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
 }
-const files = execFileSync('git', ['ls-files', 'packages'], {encoding:'utf8'}).split('\n');
+const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'packages'],
+  { encoding: 'utf8' }).split('\n');
 for (const path of files) {
   if (!/^packages\/(core\/(index|src\/.+)|app\/index|cairo\/[^/]+)\.ts$/.test(path) ||
       /(\.test|\/bench|\/golden)\.ts$/.test(path)) continue;

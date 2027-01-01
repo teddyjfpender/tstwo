@@ -1,4 +1,6 @@
 {
   "extends": "./tsconfig.json",
+  // Emit browser declarations without picking up ambient Bun globals from the workspace.
+  "compilerOptions": { "types": [], "lib": ["ESNext", "DOM"] },
   "include": ["./index.ts", "./src/**/*.ts"]
 }

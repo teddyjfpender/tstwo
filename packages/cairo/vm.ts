@@ -1,7 +1,5 @@
 import { pedersen } from './pedersen';
-import { poseidonSmall } from '../core/src/channel/hades';
-import { compress } from '../core/src/vcs/blake2s_ref';
-import { type Q, plus, times, minus, inverse, check } from '../core/src/stark/math';
+import { poseidonSmall, compress, type Q, plus, times, minus, inverse, check } from '@tstwo/core/protocol';
 import type { VmOutput } from './adapter';
 
 import { prime, mod, inv } from './felt';

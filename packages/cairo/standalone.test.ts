@@ -4,10 +4,11 @@ import { createHash } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
 import { executeCairo } from './vm';
 import { adaptCairo } from './adapter';
-import { expandWitness } from './witness';
+import { expandWitness, type Component } from './witness';
 import { checkCairoExecution } from './prove';
 import { first, pedersenLookup } from './pedersen';
-import { rowPrograms } from './schedule';
+import { cairoProgram, rowPrograms, type Rule } from './schedule';
+import components from './components';
 import { publicColumns, preprocess } from './public';
 
 const read = (name: string) =>
@@ -20,6 +21,16 @@ const cases: { name: string; program: object; vm: string; claim: string; trace: 
   read('executions');
 const bytes = (x: unknown) => Buffer.from(JSON.stringify(x));
 const digest = (x: unknown) => createHash('sha256').update(bytes(x)).digest('hex');
+function traceDigest(components: Component[]) {
+  const hash = createHash('sha256');
+  for (const { cols } of components)
+    for (const col of cols) {
+      const n = Buffer.alloc(4);
+      n.writeUInt32LE(col.length);
+      hash.update(n).update(new Uint8Array(col.buffer, col.byteOffset, col.byteLength));
+    }
+  return hash.digest('hex');
+}
 for (const v of cases)
   test(
     'Rust VM, claim and every trace column: ' + v.name,
@@ -28,17 +39,32 @@ for (const v of cases)
       expect(digest(vm)).toBe(v.vm);
       const { claim, components } = expandWitness(adaptCairo(vm));
       expect(digest(claim)).toBe(v.claim);
-      const hash = createHash('sha256');
-      for (const { cols } of components)
-        for (const col of cols) {
-          const n = Buffer.alloc(4);
-          n.writeUInt32LE(col.length);
-          hash.update(n).update(new Uint8Array(col.buffer, col.byteOffset, col.byteLength));
-        }
-      expect(hash.digest('hex')).toBe(v.trace);
+      expect(traceDigest(components)).toBe(v.trace);
     },
     60000,
   );
+
+test('Poseidon rows and range multiplicities match with and without repeated-row sharing', () => {
+  const fixture = cases.find(c => c.name === 'poseidon')!;
+  const input = adaptCairo(executeCairo(bytes(fixture.program)));
+  const leaves = ['cube_252', 'range_check_felt_252_width_27'].map(name => rowPrograms.get(name)!);
+  try {
+    // Make the first output read the row index through i - i. Index-dependent
+    // programs must execute every row, including the disabled padding rows.
+    for (const [name, ops, outs, targets] of leaves) {
+      const i = ops.length;
+      rowPrograms.set(name, [
+        name,
+        [...ops, ['i'], ['-', i, i], ['+', outs[0]!, i + 1]],
+        [i + 2, ...outs.slice(1)],
+        targets,
+      ]);
+    }
+    expect(traceDigest(expandWitness(input).components)).toBe(fixture.trace);
+  } finally {
+    for (const program of leaves) rowPrograms.set(program[0], program);
+  }
+}, 60000);
 
 test('replay Rust proof with standalone AIR and reject a different program or parameter set', () => {
   const [, proof] = read('opcodes');
@@ -111,6 +137,32 @@ test('row interpreter preserves double negation and rejects unknown instructions
     expect(() => expandWitness(input)).toThrow('unsupported row operation');
   } finally { rowPrograms.set(program[0], program); }
 }, 60000);
+
+test('Cairo shares commutative expressions and preserves ordered differences and relation checks', () => {
+  const [rules]: [Rule[]] = components;
+  const rule = rules.find(([name]) => name === 'verify_instruction')!;
+  const constraints = rule[4], relations = rule[5];
+  const count = constraints.length, arity = relations.length;
+  try {
+    constraints.push(['*', 't0', 't1'], ['*', 't1', 't0'], ['-', 't0', 't1'], ['-', 't1', 't0']);
+    const program = cairoProgram('verify_instruction', 4);
+    const [xy, yx, xMinusY, yMinusX] = program.constraints.slice(count);
+    expect(xy).toBe(yx!);
+    expect(xMinusY).not.toBe(yMinusX!);
+    const regs = program.base(col => col === program.fixed ? 9 : 3);
+    expect(regs[xy!]).toBe(27);
+    expect(regs[xMinusY!]).toBe(6);
+    expect(regs[yMinusX!]).toBe(0x7fffffff - 6);
+
+    constraints.length = count;
+    relations.push(['UnknownRelation', 1, ['t0']]);
+    const input = adaptCairo(executeCairo(bytes(cases.find(c => c.name === 'bitwise')!.program)));
+    expect(() => expandWitness(input)).toThrow('unsupported subsidiary relation');
+  } finally {
+    constraints.length = count;
+    relations.length = arity;
+  }
+});
 
 test('the single-worker table propagates a storage failure before filling points', () => {
   expect(() => preprocess({ pedersen: true, store(name, data) {

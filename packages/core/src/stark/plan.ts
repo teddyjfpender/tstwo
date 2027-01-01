@@ -1,32 +1,43 @@
-import { extendColumns } from './accelerator';
+import { extendColumns } from './packed-domain';
 import { Tree } from './merkle';
 import type { Domain, Q } from './math';
 
 export type TreeArgs = ConstructorParameters<typeof Tree>;
-export type Transform = { columns: readonly Uint32Array[]; from?: Domain; to: Domain };
+/** Proof-local row indices of nonzero entries, in ascending order. */
+export type SparseColumns = WeakMap<Uint32Array, readonly number[]>;
+export type Transform = {
+  columns: readonly Uint32Array[];
+  from?: Domain;
+  to: Domain;
+  sparse?: SparseColumns;
+};
 export type Extended = { coefficients: Uint32Array[]; evals: Uint32Array[] };
 export type Arithmetic =
   | { kind: 'scan'; n: number; shift: Q; cols: Uint32Array[]; out: Uint32Array[] }
-  | {
+  | ({
       kind: 'air';
       n: number;
-      fixed: number;
-      step: number;
-      coefficients: Q[][];
       weights: Q[];
-      shift: Q;
       cols: Uint32Array[];
       out: Uint32Array[];
       inverse: (i: number) => number;
-      previous: (i: number) => number;
       block: number;
-    }
+    } & (
+      | { bytecode: Uint32Array; constraints: number[] }
+      | {
+          fixed: number;
+          step: number;
+          coefficients: Q[][];
+          shift: Q;
+          previous: (i: number) => number;
+        }
+    ))
   | {
       kind: 'quotient';
       n: number;
       groups: SampleGroup[];
-      x: Uint32Array;
-      y: Uint32Array;
+      xTwiddles: Uint32Array;
+      yTwiddles: Uint32Array;
       cols: Uint32Array[];
       out: Uint32Array;
     }
@@ -52,10 +63,23 @@ export interface SampleGroup {
   x: Q;
   y: Q;
 }
+export interface SampleColumn {
+  poly: Uint32Array;
+  /** Present only for a column evaluated on the device. */
+  blocks?: Uint32Array;
+}
+export interface Grind {
+  kind: 'grind';
+  n: number;
+  bits: number;
+  digest: Uint8Array;
+  nonce?: bigint;
+}
 export type Job =
   | Arithmetic
+  | Grind
   | { kind: 'sum'; src: Uint32Array; dst: Uint32Array; domain?: Domain }
-  | { kind: 'sample'; poly: Uint32Array; low: Q[]; blocks: Uint32Array }
+  | { kind: 'sample'; low: Q[]; columns: SampleColumn[] }
   | { kind: 'release'; cols: Uint32Array[] }
   | { kind: 'host'; cols: Uint32Array[] }
   | { kind: 'open'; max: number; qs: number[] }
@@ -77,6 +101,7 @@ export function execute(job: Job) {
   switch (job.kind) {
     case 'sum':
     case 'sample':
+    case 'grind':
     case 'release':
     case 'open':
     case 'host':
@@ -86,7 +111,7 @@ export function execute(job: Job) {
     case 'fold':
       return false;
     case 'tree':
-      return new Tree(...job.args);
+      return Tree.commit(...job.args);
     case 'transform': {
       const packed = extendColumns(job.args);
       if (packed) return packed;
@@ -96,12 +121,17 @@ export function execute(job: Job) {
     }
   }
 }
-export function run<T>(plan: Plan<T>): T {
+/** Synchronous schedulers can fetch query-dependent public data at opening time. */
+export function run<T>(plan: Plan<T>, open?: (qs: number[], max: number) => void): T {
   let step = plan.next();
-  while (!step.done) step = plan.next(execute(step.value));
+  while (!step.done) {
+    const job = step.value;
+    if (job.kind === 'open') open?.(job.qs, job.max);
+    step = plan.next(execute(job));
+  }
   return step.value;
 }
 
-export function* tryArithmetic(job: Arithmetic | Extract<Job, { kind: 'sample' | 'sum' }>): Plan<boolean> {
+export function* tryArithmetic(job: Arithmetic | Extract<Job, { kind: 'sum' }>): Plan<boolean> {
   return (yield job) === true;
 }

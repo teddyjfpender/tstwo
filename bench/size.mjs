@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 // Physical lines including comments and blank lines, excluding test/bench code.
-const paths = execFileSync('git', ['ls-files'], {encoding: 'utf8'}).trim().split('\n');
+const paths = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'kernels', 'packages'],
+  { encoding: 'utf8' }).trim().split('\n');
 const counts = { core: 0, cairo: 0, kernels: 0 };
 for (const path of paths) {
   let bucket;
   if (/^packages\/core\/(src\/.*|index)\.ts$/.test(path)) bucket = 'core';
   else if (/^packages\/cairo\/[^/]+\.ts$/.test(path) && !/(\.test|\/bench|\/golden)\.ts$/.test(path)) bucket = 'cairo';
-  else if (path === 'kernels/field.asc') bucket = 'kernels';
+  else if (/^kernels\/[^/]+\.asc$/.test(path)) bucket = 'kernels';
   else continue;
   const lines = readFileSync(path, 'utf8').split('\n');
   counts[bucket] += lines.length - Number(lines.at(-1) === '');

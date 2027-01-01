@@ -1,10 +1,12 @@
+import { hashWidths } from '../packages/core/src/stark/kernel-ops';
 import { IV, SIGMA } from '../packages/core/src/vcs/blake2s_ref';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 // Generate a fixed ten-round SIMD schedule. Each lane is an independent row.
 // Include single-column leaves, mixed-height parents and the 10-word PoW input.
-let code = readFileSync('kernels/field.asc', 'utf8');
+let code = ['field', 'domain', 'transform', 'air', 'table', 'scan', 'sampling', 'quotient', 'fri', 'merkle']
+  .map(name => readFileSync(`kernels/${name}.asc`, 'utf8')).join('\n');
 const emit = (s: string) => {
   code += '\n' + s;
 };
@@ -54,9 +56,70 @@ for (const n of [7, 12])
   emit(
     `@inline function rot${n}(v:v128):v128 {return v128.or(i32x4.shr_u(v,${n}),i32x4.shl(v,${32 - n}));}`,
   );
-for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -16, -32, -20]) {
+const init = IV.map((x, i) => (x ^ (i === 0 ? 0x1010020 : 0)) | 0);
+function rounds() {
+  for (const schedule of SIGMA) {
+    for (let j = 0; j < 8; j++) {
+      const i = j % 4,
+        d = j >> 2;
+      mix(
+        i,
+        4 + ((i + d) % 4),
+        8 + ((i + 2 * d) % 4),
+        12 + ((i + 3 * d) % 4),
+        schedule[j * 2]!,
+        schedule[j * 2 + 1]!,
+      );
+    }
+  }
+  init.forEach((_, i) => emit(`h${i}=v128.xor(h${i},v128.xor(v${i},v${i + 8}));`));
+}
+function storeDigests() {
+  for (let j = 0; j < 8; j += 4) {
+    transpose4(
+      Array.from({ length: 4 }, (_, i) => 'h' + (i + j)),
+      'r',
+      j,
+    );
+    for (let i = 0; i < 4; i++) emit(`v128.store(dst+${i * 32 + 4 * j},r${i + j});`);
+  }
+}
+
+// Uncommon mixed-height nodes have arbitrary row widths. Keep a single
+// compression loop for them, with zero padding only in the final block.
+emit(`export function hashRows(src:usize,dst:usize,n:u32,words:usize):void {
+  const stride=words*4;
+  for(let row:u32=0;row<n;row+=4){`);
+init.forEach((v, i) => emit(`let h${i}=i32x4.splat(${v});`));
+emit(`for(let offset:usize=0;offset<words;offset+=16){
+  const count=min<usize>(words-offset,16),ptr=src+4*offset;
+  const final=offset+count==words;`);
+for (let j = 0; j < 16; j++) emit(`const m${j}=hashWord(ptr,stride,${j},count);`);
+init.forEach((_, i) => emit(`let v${i}=h${i};`));
+IV.forEach((v, i) => {
+  const flag = i === 4 ? '^i32((offset+count)*4)' : i === 6 ? '^(final?-1:0)' : '';
+  emit(`let v${i + 8}=i32x4.splat(${v | 0}${flag});`);
+});
+rounds();
+emit('}');
+storeDigests();
+emit('src+=4*stride;dst+=128;}}');
+
+emit('function hashTile(words:usize,src:usize,dst:usize,n:u32):void {');
+for (const w of hashWidths) emit(`if(words==${w}) return hash${w}(src,dst,n);`);
+emit('hashRows(src,dst,n,words);}');
+for (const size of [...hashWidths, -10, -16, -32, -20]) {
   const width = Math.abs(size);
   const grind = size === -10, prefix = size === -20, columns = size === -16 || size === -32;
+  // Keep the original kernel exports for existing workers. Only the
+  // busiest single-block leaves and binary parents need a separate copy
+  // of the ten rounds. Mixed heights share the variable-width loop.
+  if (size > 0 && size !== 1 && size !== 4 && size !== 16) {
+    emit(`export function hash${size}(src:usize,dst:usize,n:u32):void {
+      hashRows(src,dst,n,${size});
+    }`);
+    continue;
+  }
   if (grind)
     emit(`export function grindRange(first:u32,last:u32,src:usize,hi:u32,lo:u32,mask:u32):u32 {
     const slot=src+32+4*(first/(last-first));
@@ -67,7 +130,6 @@ for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -1
   else
     emit(`export function hash${columns ? 'Cols' : ''}${width}(src:usize,dst:usize,n:u32${columns ? ',stride:usize' : ''}):void {
    for(let row:u32=0;row<n;row+=4){`);
-  const init = IV.map((x, i) => (x ^ (i === 0 ? 0x1010020 : 0)) | 0);
   init.forEach((v, i) => emit(`let h${i}=i32x4.splat(${v});`));
   for (let block = 0; block < width; block += 16) {
     const count = Math.min(16, width - block);
@@ -101,21 +163,7 @@ for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -1
     const iv = IV.map((x, i) => x ^ (i === 4 ? 4 * (block + count) : i === 6 && final ? -1 : 0));
     init.forEach((_, i) => emit(`let v${i}=h${i};`));
     iv.forEach((v, i) => emit(`let v${i + 8}=i32x4.splat(${v});`));
-    for (const schedule of SIGMA) {
-      for (let j = 0; j < 8; j++) {
-        const i = j % 4,
-          d = j >> 2;
-        mix(
-          i,
-          4 + ((i + d) % 4),
-          8 + ((i + 2 * d) % 4),
-          12 + ((i + 3 * d) % 4),
-          schedule[j * 2]!,
-          schedule[j * 2 + 1]!,
-        );
-      }
-    }
-    init.forEach((_, i) => emit(`h${i}=v128.xor(h${i},v128.xor(v${i},v${i + 8}));`));
+    rounds();
     emit('}');
   }
   if (grind) {
@@ -124,14 +172,7 @@ for (const size of [1, 4, 8, 10, 16, 17, 18, 20, 21, 24, 26, 32, 48, 73, -10, -1
     }return 1;}`);
     continue;
   }
-  for (let j = 0; j < 8; j += 4) {
-    transpose4(
-      Array.from({ length: 4 }, (_, i) => 'h' + (i + j)),
-      'r',
-      j,
-    );
-    for (let i = 0; i < 4; i++) emit(`v128.store(dst+${i * 32 + 4 * j},r${i + j});`);
-  }
+  storeDigests();
   emit(`src+=${prefix ? 64 : columns ? 16 : 16 * width};dst+=128;}}`);
 }
 mkdirSync('kernels/target', { recursive: true });

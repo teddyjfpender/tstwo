@@ -1,6 +1,4 @@
-import { type Proof, encode, decode } from '../core/src/stark/codec';
-import { type Q, check } from '../core/src/stark/math';
-import { P } from '../core/src/fields/m31';
+import { type Proof, encode, decode, type Q, check, P } from '@tstwo/core/protocol';
 type Felt = [[number, number], [number, number]];
 type Path = { hash_witness: number[][]; column_witness: unknown[] };
 type Layer = { fri_witness: Felt[]; decommitment: Path; commitment: number[] };

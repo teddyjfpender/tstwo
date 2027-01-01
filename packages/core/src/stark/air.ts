@@ -1,7 +1,8 @@
 import { P, addM31, subM31, mulM31 } from '../fields/m31';
 import { check, plus, minus, times, type Q } from './math';
 
-type Op = 'input' | 'const' | 'add' | 'sub' | 'mul';
+const opcode = { input: 0, const: 1, add: 2, sub: 3, mul: 4 } as const;
+type Op = keyof typeof opcode;
 type Instruction = [Op, number, number];
 
 /** Algebraic expressions are recorded once, then evaluated over M31 and QM31. */
@@ -57,7 +58,9 @@ export interface Air {
 
 export function compile(air: Air) {
   const log = air.logSize(),
-    comp = air.maxConstraintLogDegreeBound();
+    comp = air.maxConstraintLogDegreeBound(),
+    batchSize = air.lookupBatchSize ?? 2;
+  check(batchSize === 1 || batchSize === 2, 'invalid lookup batch size');
   check(
     Number.isInteger(log) && log >= 2 && log < 30 && Number.isInteger(comp) && comp > log && comp <= 30,
     'invalid AIR size',
@@ -117,27 +120,24 @@ export function compile(air: Air) {
     offsets.unshift(...fixedIds.map(() => [0]));
     for (const op of ops) if (op[0] === 'input') op[1] = op[1] < 0 ? -op[1] - 1 : op[1] + fixed;
   }
+  // Pack after public column remapping. Both the row interpreter and SIMD
+  // kernel consume [opcode, a, b] with the instruction index as destination.
+  const bytecode = new Uint32Array(3 * ops.length);
+  for (let i = 0; i < ops.length; i++) {
+    const [op, a, b] = ops[i]!;
+    bytecode[3 * i] = opcode[op];
+    bytecode[3 * i + 1] = a;
+    bytecode[3 * i + 2] = b;
+  }
   const regs = new Uint32Array(ops.length);
   function base(get: (col: number, mask: number) => number) {
-    for (let i = 0; i < ops.length; i++) {
-      const [op, a, b] = ops[i]!;
-      switch (op) {
-        case 'input':
-          regs[i] = get(a, b);
-          break;
-        case 'const':
-          regs[i] = a;
-          break;
-        case 'add':
-          regs[i] = addM31(regs[a]!, regs[b]!);
-          break;
-        case 'sub':
-          regs[i] = subM31(regs[a]!, regs[b]!);
-          break;
-        case 'mul':
-          regs[i] = mulM31(regs[a]!, regs[b]!);
-          break;
-      }
+    for (let i = 0, pc = 0; pc < bytecode.length; i++, pc += 3) {
+      const op = bytecode[pc]!, a = bytecode[pc + 1]!, b = bytecode[pc + 2]!;
+      if (op === opcode.input) regs[i] = get(a, b);
+      else if (op === opcode.const) regs[i] = a;
+      else if (op === opcode.add) regs[i] = addM31(regs[a]!, regs[b]!);
+      else if (op === opcode.sub) regs[i] = subM31(regs[a]!, regs[b]!);
+      else regs[i] = mulM31(regs[a]!, regs[b]!);
     }
     return regs;
   }
@@ -169,7 +169,7 @@ export function compile(air: Air) {
     return constraints.map((i) => values[i]!);
   }
   return {
-    batchSize: air.lookupBatchSize ?? 2,
+    batchSize,
     log,
     comp,
     fixed,
@@ -177,6 +177,7 @@ export function compile(air: Air) {
     offsets,
     constraints,
     ops,
+    bytecode,
     base,
     secure,
     secureRegs,

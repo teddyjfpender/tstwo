@@ -43,7 +43,8 @@ test('fold tiles keep the same tree and line across tile boundaries', async () =
       expect(kind).toBe(4);
       const size = passes[0]![0];
       expect(input[8]).toBe(tiles * 8 * size);
-      expect(input[8 + 16 * size]).toBe(tiles * size + 1);
+      expect(input.length).toBe(8 + 9 * size);
+      expect(input[8 + 8 * size]).toBe(tiles * size + 1);
       const values = input.slice(8, 8 + 4 * size);
       dst.set(values);
       const log = Math.log2(size);

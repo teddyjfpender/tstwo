@@ -1,4 +1,5 @@
 import { IV, SIGMA } from '../vcs/blake2s_ref';
+import { fftTileLog, maxConstraintRegisters } from './tiles';
 
 // Ordered dispatches in one compute pass avoid host round trips.
 const bindings = `
@@ -29,19 +30,27 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   if(p.y==0u){data[i]=aux[i];}
   else{data[i]=add(data[i],aux[p.x+i]);}
 }`;
+// The host has already cleared the sparse columns of the reused arena.
+export const scatterShader = bindings + `
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  if(id.x>=p.x){return;}
+  let at=p.y+2u*id.x;
+  data[aux[at]]=aux[at+1u];
+}`;
 export const transformShader = field + `
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id:vec3u) {
   if(id.x>=p.x/2u){return;}
   let h=p.y;
-  let j=id.x/h;
-  let local=j*h+id.x;
+  let j=id.x>>firstTrailingBit(h);
+  let local=(id.x&~(h-1u))+id.x;
   let forward=p.w==0u || p.w==0xffffffffu;
   let i=select(0u,aux[0],forward)+id.y*p.x+local;
   // Initial forward stage expands the coefficient prefix directly into
   // repeated subtrees. No transfer of coefficients back to the GPU.
   var src=i;
-  if(p.w==0xffffffffu){src=id.y*(2u*h)+(local%(2u*h));}
+  if(p.w==0xffffffffu){src=id.y*(2u*h)+(local&(2u*h-1u));}
   let t=aux[p.z+j];
   let a=data[src]; let b=data[src+h];
   if(forward){
@@ -54,13 +63,82 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   }
 }`;
 
+// A workgroup owns a complete small FFT subtree. Load each value once,
+// perform all local stages, then return the tile to the global column.
+export const localTransformShader = field + `
+const LOG=${fftTileLog}u;
+const N=1u<<LOG;
+var<workgroup> tile:array<u32,N>;
+@compute @workgroup_size(128)
+fn main(@builtin(local_invocation_index) lane:u32,@builtin(workgroup_id) group:vec3u) {
+  let inverse=p.w!=0u;
+  let base=select(aux[0],0u,inverse)+group.y*p.x+group.x*N;
+  for(var i=lane;i<N;i+=128u){tile[i]=data[base+i];}
+  var off=p.z;
+  for(var k=0u;k<LOG;k++){
+    workgroupBarrier();
+    let s=select(LOG-1u-k,k,inverse);
+    let h=1u<<s;
+    for(var pair=lane;pair<N/2u;pair+=128u){
+      let i=(pair&~(h-1u))+pair;
+      let t=aux[off+((group.x*(N/2u)+pair)>>s)];
+      let a=tile[i];let b=tile[i+h];
+      if(inverse){
+        tile[i]=add(a,b); tile[i+h]=mul(t,sub(a,b));
+      }else{
+        let v=mul(t,b);
+        tile[i]=add(a,v); tile[i+h]=sub(a,v);
+      }
+    }
+    off+=p.x>>(s+1u);
+  }
+  workgroupBarrier();
+  for(var i=lane;i<N;i+=128u){data[base+i]=tile[i];}
+}`;
+
 // Vector lanes are the four columns of the BLAKE2s state.
 const words = (xs: readonly number[]) => xs.map(n => n + 'u').join(',');
-export const treeShader = bindings + `
+// Generate literal message indices from the same permutation table as the
+// scalar and SIMD implementations. The shader compiler can keep each word in
+// a register throughout all ten rounds, including the diagonal half-rounds.
+const rounds = SIGMA.map(schedule => {
+  const gather = (start: number) =>
+    'vec4u(' + [0, 2, 4, 6].map(delta => `m[${schedule[start + delta]}]`).join(',') + ')';
+  const mix = (start: number) => `
+    a+=b+${gather(start)};
+    d=rot(d^a,16u); c+=d; b=rot(b^c,12u);
+    a+=b+${gather(start + 1)};
+    d=rot(d^a,8u); c+=d; b=rot(b^c,7u);`;
+  return `${mix(0)}
+    b=b.yzwx; c=c.zwxy; d=d.wxyz;
+    ${mix(8)}
+    b=b.wxyz; c=c.zwxy; d=d.yzwx;`;
+}).join('\n');
+
+const blake = `
 const A=vec4u(${words(IV.slice(0,4))});
 const B=vec4u(${words(IV.slice(4))});
-const S=array<u32,160>(${words(SIGMA.flat())});
 fn rot(x:vec4u,n:u32)->vec4u {return (x>>vec4u(n))|(x<<vec4u(32u-n));}
+`;
+// Hash the 32-byte transcript digest and little-endian u64 nonce as a
+// single final block. Reverse hit offsets so zero denotes no hit and
+// atomicMax deterministically selects the first valid nonce in the batch.
+export const grindShader = bindings.replace('data: array<u32>', 'data: array<atomic<u32>>') + blake + `
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;
+  if(i>=p.x){return;}
+  let m=array<u32,16>(
+    aux[0],aux[1],aux[2],aux[3],aux[4],aux[5],aux[6],aux[7],
+    p.z+i,p.y,0u,0u,0u,0u,0u,0u
+  );
+  let l=A^vec4u(0x01010020u,0u,0u,0u);
+  var a=l;var b=B;var c=A;
+  var d=B^vec4u(40u,0u,0xffffffffu,0u);
+  ${rounds}
+  if(((l.x^a.x^c.x)&p.w)==0u){atomicMax(&data[0],p.x-i);}
+}`;
+export const treeShader = bindings + blake + `
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id:vec3u) {
   let i=id.x;
@@ -87,14 +165,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     }
     var a=l;var b=r;var c=A;
     var d=B^vec4u(4u*min(width,k+16u),0u,select(0u,0xffffffffu,k+16u>=width),0u);
-    for(var s=0u;s<160u;s+=8u){
-      a+=b+vec4u(m[S[s]],m[S[s+2u]],m[S[s+4u]],m[S[s+6u]]);
-      d=rot(d^a,16u); c+=d; b=rot(b^c,12u);
-      a+=b+vec4u(m[S[s+1u]],m[S[s+3u]],m[S[s+5u]],m[S[s+7u]]);
-      d=rot(d^a,8u); c+=d; b=rot(b^c,7u);
-      if((s&8u)==0u){b=b.yzwx;c=c.zwxy;d=d.wxyz;}
-      else{b=b.wxyz;c=c.zwxy;d=d.yzwx;}
-    }
+    ${rounds}
     l=l^a^c;r=r^b^d;
   }
   for(var j=0u;j<4u;j++){data[base+j]=l[j];data[base+4u+j]=r[j];}
@@ -116,6 +187,34 @@ fn prod(a:vec4u,b:vec4u)->vec4u{
 fn q(i:u32)->vec4u{return vec4u(aux[i],aux[i+1u],aux[i+2u],aux[i+3u]);}
 fn writeQ(i:u32,v:vec4u){for(var h=0u;h<4u;h++){data[4u*i+h]=v[h];}}
 `;
+
+// Interpret the same [opcode, a, b] triples as Program.base for unshifted
+// constraints. Tiles never straddle cosets, so the reciprocal is uniform.
+export const constraintsShader = extension + `
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;
+  if(i>=p.x){return;}
+  var regs:array<u32,${maxConstraintRegisters}>;
+  var end=0u;
+  for(var pc=1u;pc<p.y;pc+=3u) {
+    let a=aux[pc+1u];let b=aux[pc+2u];
+    switch aux[pc] {
+      case 0u:{regs[end]=aux[p.z+a*p.x+i];}
+      case 1u:{regs[end]=a;}
+      case 2u:{regs[end]=add(regs[a],regs[b]);}
+      case 3u:{regs[end]=sub(regs[a],regs[b]);}
+      default:{regs[end]=mul(regs[a],regs[b]);}
+    }
+    end++;
+  }
+  var total=vec4u(0u);
+  for(var pc=p.y;pc<p.z;pc+=5u) {
+    total=plus(total,scale(q(pc+1u),regs[aux[pc]]));
+  }
+  total=scale(total,aux[0]);
+  for(var h=0u;h<4u;h++){data[h*p.x+i]=total[h];}
+}`;
 
 // One workgroup per 16K tensor block. The CPU combines only its four sums.
 export const sampleShader = extension + `
@@ -142,12 +241,13 @@ fn fold(pos:u32,tw:u32)->vec4u{
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id:vec3u) {
  let i=id.x; if(i>=p.x){return;}
- var v=vec4u(0u);
+ var v=vec4u(0u);var at=8u;
  if(p.y!=0u){
-   v=fold(8u+8u*i,aux[8u+16u*p.x+i]);
+   v=fold(at+8u*i,aux[at+8u*p.x+i]);
    if(p.z!=0u){v=prod(v,q(4u));}
+   at+=9u*p.x;
  }
- if(p.w!=0u){v=plus(v,fold(8u+8u*(p.x+i),aux[8u+17u*p.x+i]));}
+ if(p.w!=0u){v=plus(v,fold(at+8u*i,aux[at+8u*p.x+i]));}
  writeQ(i,v);
 }`;
 
@@ -160,7 +260,12 @@ fn inv(x:u32)->u32{
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;if(i>=p.x){return;}
- let X=aux[p.z+i];let Y=aux[p.z+p.x+i];
+ // Each aligned group of four rows shares x up to sign. Conjugate
+ // neighbors share y up to sign. Reuse the first two FFT tables directly.
+ let tx=aux[p.z+i/4u];let ty=aux[p.z+p.x/4u+i/2u];
+ let X=select(tx,sub(0u,tx),(i&2u)!=0u);
+ let Y=select(ty,sub(0u,ty),(i&1u)!=0u);
+ let cols=p.z+3u*p.x/4u;
  var v=vec4u(0u);var off=0u;
  for(var g=0u;g<p.y;g++){
    let x=q(off);let y=q(off+4u);let a=sub(x.x,X);let b=sub(y.x,Y);
@@ -173,7 +278,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
    let power=q(off+16u);let width=aux[off+20u];off+=21u;
    var sum=vec4u(0u);
    for(var j=0u;j<width;j++){
-     sum=plus(sum,scale(q(off),aux[p.z+(2u+aux[off+4u])*p.x+i]));
+     sum=plus(sum,scale(q(off),aux[cols+aux[off+4u]*p.x+i]));
      off+=5u;
    }
    let num=minus(sum,plus(scale(slope,Y),intercept));

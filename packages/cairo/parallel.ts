@@ -2,9 +2,7 @@ import { writeFileSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { fillPedersen } from './pedersen';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
-import { Domain } from '../core/src/stark/math';
-import { hashPacked, setHashBatch, enableProverKernels } from '../core/src/stark/accelerator';
-import { Tree } from '../core/src/stark/merkle';
+import { Domain, Tree, enableProverKernels, hashPacked, setHashBatch } from '@tstwo/core/protocol';
 import { publicColumns, publicRows, keep, type Preprocessing } from './public';
 
 type Task =

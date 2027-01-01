@@ -1,4 +1,5 @@
-import { run, tryArithmetic, type Plan } from './plan';
+import { run, tryArithmetic, type Plan, type SparseColumns } from './plan';
+import { packedAir, packedScan } from './packed-air';
 import type { Program } from './air';
 import type { Transcript } from './fri';
 import { P, addM31, subM31 } from '../fields/m31';
@@ -25,7 +26,7 @@ export interface PublicTerm {
   values: readonly number[];
   multiplicity: number;
 }
-type Elements = Map<string, { z: Q; powers: Q[]; padded?: boolean }>;
+export type Elements = Map<string, { z: Q; powers: Q[]; padded?: boolean }>;
 type Fraction = { n: Q; d: Q };
 type Registers = Uint32Array | Q[];
 export const batches = (p: Program) => Math.ceil(p.relations.length / p.batchSize);
@@ -96,10 +97,16 @@ export function interaction(p: Program, el: Elements, columns: Uint32Array[]) {
   return run(interactionPlan(p, el, columns));
 }
 type Generated = { columns: Uint32Array[]; claim: Q };
-export function* interactionPlan(p: Program, el: Elements, columns: Uint32Array[]): Plan<Generated> {
-  if (isMultiplicityTable(p)) return yield* tableInteraction(p, el, columns);
-  const n = 2 ** p.log,
-    out: Uint32Array[] = [];
+export function* interactionPlan(
+  p: Program, el: Elements, columns: Uint32Array[], sparse?: SparseColumns,
+): Plan<Generated> {
+  if (isMultiplicityTable(p)) return yield* tableInteraction(p, el, columns, sparse);
+  const n = 2 ** p.log, count = batches(p);
+  const out = Array.from({ length: count * 4 }, () => new Uint32Array(n));
+  if (packedAir(p, el, columns, out)) {
+    const last = out.slice(-4);
+    return { columns: out, claim: scanColumns(p.log, last) };
+  }
   const sums = Array<Q>(n).fill(zero);
   const masks = p.offsets.map((mask) => mask.map((offset) => (offset ? new Uint32Array(n) : null)));
   for (let c = 0; c < masks.length; c++)
@@ -111,10 +118,8 @@ export function* interactionPlan(p: Program, el: Elements, columns: Uint32Array[
     }
   // Keep the intermediate registers for a bounded tile. A Cairo row can
   // contain thousands of operations shared by dozens of lookup batches.
-  const count = batches(p),
-    tile = Math.min(n, 1024, Math.max(1, Math.floor(2 ** 20 / p.ops.length)));
+  const tile = Math.min(n, 1024, Math.max(1, Math.floor(2 ** 20 / p.ops.length)));
   const rows = Array.from({ length: tile }, () => new Uint32Array(p.ops.length));
-  for (let j = 0; j < count * 4; j++) out.push(new Uint32Array(n));
   for (let start = 0; start < n; start += tile) {
     const end = Math.min(n, start + tile);
     for (let i = start; i < end; i++)
@@ -214,11 +219,14 @@ export function tableCoefficients(p: Program, el: Elements) {
 
 // Only occupied entries contribute to the running sum. This avoids
 // allocating an extension-field fraction and inverse per unused entry.
-function* tableInteraction(p: Program, el: Elements, cols: Uint32Array[]): Plan<Generated> {
+function* tableInteraction(
+  p: Program, el: Elements, cols: Uint32Array[], sparse?: SparseColumns,
+): Plan<Generated> {
   const n = 2 ** p.log,
     out: Uint32Array[] = [],
     acc = [0, 1, 2, 3].map(() => new Uint32Array(n));
   let claim = zero, occupied = false;
+  let touched = sparse && batches(p) > 1 ? new Set<number>() : undefined;
   for (let k = 0; k < p.relations.length; k++) {
     const col = cols[p.fixed + k]!,
       r = p.relations[k]!;
@@ -238,43 +246,73 @@ function* tableInteraction(p: Program, el: Elements, cols: Uint32Array[]): Plan<
       indices.length = ds.length = ps.length = 0;
       product = one;
     }
-    for (let i = 0; i < n; i++)
-      if (col[i]) {
-        occupied = true;
-        const d = combine(
-          el,
-          r.id,
-          r.values,
-          p.base((j) => cols[j]![i]!),
-        );
-        indices.push(i);
-        ds.push(d);
-        ps.push(product);
-        product = times(product, d);
-        if (indices.length === 4096) flush();
+    const nonzero = sparse?.get(col);
+    if (!nonzero) touched = undefined;
+    for (let j = 0; j < (nonzero?.length ?? n); j++) {
+      const i = nonzero ? nonzero[j]! : j;
+      if (!col[i]) continue;
+      occupied = true;
+      if (touched) {
+        touched.add(i);
+        if (touched.size > 4096) touched = undefined;
       }
+      const d = combine(el, r.id, r.values, p.base(column => cols[column]![i]!));
+      indices.push(i);
+      ds.push(d);
+      ps.push(product);
+      product = times(product, d);
+      if (indices.length === 4096) flush();
+    }
     if (indices.length) flush();
     if (k === p.relations.length - 1) {
-      if (!occupied) return { columns: out.concat(acc), claim };
+      if (!occupied) {
+        for (const c of acc) sparse?.set(c, []);
+        return { columns: out.concat(acc), claim };
+      }
       const shift = scale(claim, inv(n));
       const scanned: Uint32Array[] = [];
       if (yield* tryArithmetic({ kind: 'scan', n, shift, cols: acc, out: scanned })) {
         out.push(...scanned);
         return { columns: out, claim };
       }
-      // Consecutive circle indices are complements. Scan each limb in
-      // canonical order without floating-point remainders or strided tuples.
-      for (const [h, column] of acc.entries()) {
-        const delta = shift[h]!;
-        let prev = 0;
-        for (let i = 0; i < n / 2; i++) {
-          const j = reverse(i, p.log), k = n - 1 - j;
-          column[j] = prev = addM31(prev, subM31(column[j]!, delta));
-          column[k] = prev = addM31(prev, subM31(column[k]!, delta));
-        }
-      }
+      scanColumns(p.log, acc, claim);
       out.push(...acc);
-    } else if ((k + 1) % p.batchSize === 0) out.push(...acc.map((c) => c.slice()));
+    } else if ((k + 1) % p.batchSize === 0) {
+      // Intermediate lookup columns are cumulative snapshots. Copy only
+      // occupied rows, removing cancellations separately for each limb.
+      const rows = touched && [...touched].sort((a, b) => a - b);
+      for (const c of acc) {
+        if (!rows) {
+          out.push(c.slice());
+          continue;
+        }
+        const copy = new Uint32Array(n);
+        const live = rows.filter(i => c[i] !== 0);
+        for (const i of live) copy[i] = c[i]!;
+        sparse!.set(copy, live);
+        out.push(copy);
+      }
+    }
   }
   return { columns: out, claim };
+}
+
+// Consecutive circle indices are complements. Scan each limb in
+// canonical order without floating-point remainders or strided tuples.
+function scanColumns(log: number, columns: Uint32Array[], claim?: Q) {
+  const packed = packedScan(log, columns);
+  if (packed) return packed;
+  const n = 2 ** log;
+  const total = claim ?? columns.map(column => column.reduce(addM31, 0)) as Q;
+  const shift = scale(total, inv(n));
+  for (const [h, column] of columns.entries()) {
+    const delta = shift[h]!;
+    let prev = 0;
+    for (let i = 0; i < n / 2; i++) {
+      const j = reverse(i, log), k = n - 1 - j;
+      column[j] = prev = addM31(prev, subM31(column[j]!, delta));
+      column[k] = prev = addM31(prev, subM31(column[k]!, delta));
+    }
+  }
+  return total;
 }

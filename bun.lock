@@ -35,6 +35,12 @@
         "typescript": "^5",
       },
     },
+    "packages/cairo": {
+      "name": "@tstwo/cairo",
+      "dependencies": {
+        "@tstwo/core": "workspace:*",
+      },
+    },
     "packages/core": {
       "name": "@tstwo/core",
     },
@@ -219,6 +225,8 @@
     "@scure/starknet": ["@scure/starknet@1.1.0", "", { "dependencies": { "@noble/curves": "~1.7.0", "@noble/hashes": "~1.6.0" } }, "sha512-83g3M6Ix2qRsPN4wqLDqiRZ2GBNbjVWfboJE/9UjfG+MHr6oDSu/CWgy8hsBSJejr09DkkL+l0Ze4KVrlCIdtQ=="],
 
     "@tstwo/app": ["@tstwo/app@workspace:packages/app"],
+
+    "@tstwo/cairo": ["@tstwo/cairo@workspace:packages/cairo"],
 
     "@tstwo/core": ["@tstwo/core@workspace:packages/core"],
 

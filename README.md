@@ -19,7 +19,27 @@ WebAssembly SIMD acceleration is optional. The standalone Cairo path executes co
 proves in TypeScript. Rust provides a separate interoperability oracle. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
 for measured results and limitations.
 
-See [browser builds, WebGPU usage and paired measurements](BROWSER.md).
+For browser proving, start with the [WebGPU and SIMD worker setup](BROWSER.md#cairo-browser-acceleration).
+The [hardware results](BROWSER.md#hardware-webgpu-measurements) compare each
+backend against its previous implementation on the same machine.
+
+## Workspace entry points
+
+Bun loads the public `@tstwo/core` API directly from source after
+`bun install --frozen-lockfile`. For a plain Node ESM import, first build the
+JavaScript entry point with `bun run build:core`. The TypeScript workspaces
+also expose the following source entry points.
+
+| Entry point | Use |
+| --- | --- |
+| `@tstwo/core/compact` | STARK proving and verification, WebGPU and optional SIMD workers |
+| `@tstwo/core/protocol` | Low-level helpers for frontends that supply their own transcript, statement and AIR checks |
+| `@tstwo/cairo` | Cairo VM, witness generation, standalone proving and the native driver |
+| `@tstwo/cairo/browser` | Browser prover and execution verifier |
+
+Use `bun run build:browser` to embed the Cairo schedule for browser delivery.
+Install SIMD kernels in the same worker and module as the prover. Each
+independently built browser bundle has its own kernel state.
 
 ## Prove a constraint
 
@@ -110,6 +130,16 @@ Set `CAIRO_WORKERS=1` to disable both forms of parallelism. Append additional in
 pairs to reuse preprocessing within a single process. A `.bin` suffix selects
 full Rust bincode, other suffixes select CairoProof JSON. Output files are
 created exclusively.
+
+For programs without Pedersen or active sequence columns at log sizes 21–24,
+build the [browser public archive](BROWSER.md) once and share it with the
+CLI. Each process reads a 4 MiB index, then authenticates the pages needed
+for each proof. Leave `PUBLIC_ARCHIVE` unset for full preprocessing.
+
+```sh
+bun run build:public
+PUBLIC_ARCHIVE=kernels/target/public.bin bun run cairo:standalone packages/cairo/test-params.json compiled.json proof.bin
+```
 
 Use the canonical public table for Pedersen and the all-builtins case. The
 Bun command maps large arrays and Merkle levels into a private temporary

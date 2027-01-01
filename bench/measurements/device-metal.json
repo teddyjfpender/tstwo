@@ -1,0 +1,219 @@
+{
+  "baseline": "0ae6e8181c445eb5403647a149bb5a18e94df056",
+  "hardware": "Apple M5 Max, 64 GiB",
+  "os": "macOS 27.3.1 arm64",
+  "bun": "1.4.5",
+  "node": "22.24.0",
+  "fixture": "Eight-column WideFibonacciEval with logBlowup 2, logLast 3, powBits 8 and 18 queries",
+  "method": "One dedicated browser worker. Two warmup rounds and five timed rounds, reversing variant order each round. Proof verification and byte comparison against the current SIMD prover run outside the timer. Each revision loads its own Wasm.",
+  "units": "milliseconds per proof",
+  "counters": "Totals across all seven proofs per variant",
+  "results": [
+    {
+      "software": false,
+      "chromium": "160.0.8195.45",
+      "log": 18,
+      "adapter": [
+        "apple",
+        "metal-3",
+        ""
+      ],
+      "fallback": false,
+      "baselineSelection": {
+        "adapter": [
+          "apple",
+          "metal-3",
+          ""
+        ],
+        "fallback": false
+      },
+      "baselineStats": {
+        "trees": 21,
+        "transforms": 21,
+        "scan": 0,
+        "air": 0,
+        "quotient": 14,
+        "fold": 98,
+        "failures": 0,
+        "bufferBytes": 159917088,
+        "readBytes": 88323732,
+        "readByStage": [
+          18350080,
+          0,
+          0,
+          84,
+          7339584,
+          0,
+          58734592,
+          3899392,
+          0
+        ],
+        "sample": 0,
+        "peakResident": 150992896,
+        "deviceCopies": 1879019520
+      },
+      "lowMemory": false,
+      "times": {
+        "simd": [
+          1129.3,
+          1118.9,
+          1127.4,
+          1122.7,
+          1120.1
+        ],
+        "webgpu": [
+          93.5,
+          100.6,
+          92.8,
+          102.2,
+          97.2
+        ],
+        "baseline": [
+          332.7,
+          342,
+          347.3,
+          344,
+          331.6
+        ]
+      },
+      "stats": {
+        "trees": 21,
+        "transforms": 28,
+        "scan": 0,
+        "air": 7,
+        "quotient": 14,
+        "fold": 98,
+        "failures": 0,
+        "bufferBytes": 122163744,
+        "readBytes": 29632148,
+        "readByStage": [
+          18350080,
+          0,
+          0,
+          84,
+          7339584,
+          0,
+          14336,
+          3899392,
+          28672,
+          0
+        ],
+        "sample": 28672,
+        "sampleBatches": 7,
+        "grind": 0,
+        "peakResident": 150992896,
+        "deviceCopies": 2290061312
+      },
+      "bytes": 97488,
+      "baselineMs": 342,
+      "simdMs": 1122.7,
+      "gpuMs": 97.2,
+      "readBytesPerProof": 4233164,
+      "speedup": 11.5504,
+      "baselineSpeedup": 3.5185
+    },
+    {
+      "software": false,
+      "chromium": "160.0.8195.45",
+      "log": 19,
+      "adapter": [
+        "apple",
+        "metal-3",
+        ""
+      ],
+      "fallback": false,
+      "baselineSelection": {
+        "adapter": [
+          "apple",
+          "metal-3",
+          ""
+        ],
+        "fallback": false
+      },
+      "baselineStats": {
+        "trees": 21,
+        "transforms": 21,
+        "scan": 0,
+        "air": 0,
+        "quotient": 14,
+        "fold": 105,
+        "failures": 0,
+        "bufferBytes": 159917600,
+        "readBytes": 173049576,
+        "readByStage": [
+          36700160,
+          0,
+          0,
+          168,
+          14679616,
+          0,
+          117454848,
+          4214784,
+          0
+        ],
+        "sample": 0,
+        "peakResident": 301987840,
+        "deviceCopies": 3758067712
+      },
+      "lowMemory": false,
+      "times": {
+        "simd": [
+          2245.3,
+          2242.5,
+          2250,
+          2249.8,
+          2244.4
+        ],
+        "webgpu": [
+          152.8,
+          166.2,
+          154.6,
+          162.9,
+          149.3
+        ],
+        "baseline": [
+          868.2,
+          856.7,
+          859,
+          856.3,
+          867.2
+        ]
+      },
+      "stats": {
+        "trees": 21,
+        "transforms": 28,
+        "scan": 0,
+        "air": 7,
+        "quotient": 14,
+        "fold": 105,
+        "failures": 0,
+        "bufferBytes": 159912992,
+        "readBytes": 55666408,
+        "readByStage": [
+          36700160,
+          0,
+          0,
+          168,
+          14679616,
+          0,
+          14336,
+          4214784,
+          57344,
+          0
+        ],
+        "sample": 57344,
+        "sampleBatches": 7,
+        "grind": 0,
+        "peakResident": 301987840,
+        "deviceCopies": 4580151296
+      },
+      "bytes": 110536,
+      "baselineMs": 859,
+      "simdMs": 2245.3,
+      "gpuMs": 154.6,
+      "readBytesPerProof": 7952344,
+      "speedup": 14.5233,
+      "baselineSpeedup": 5.5563
+    }
+  ]
+}

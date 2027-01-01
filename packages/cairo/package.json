@@ -1,0 +1,12 @@
+{
+  "name": "@tstwo/cairo",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./browser": "./browser.ts"
+  },
+  "dependencies": {
+    "@tstwo/core": "workspace:*"
+  }
+}

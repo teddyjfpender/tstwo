@@ -53,11 +53,26 @@ export default [
   {
     files: ['packages/core/src/**/*.ts'],
     rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{ group: ['**/cairo', '**/cairo/**'], message: 'Core cannot depend on a protocol frontend.' }],
+      }],
       '@typescript-eslint/no-unsafe-assignment': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
       '@typescript-eslint/no-unsafe-call': 'error',
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-argument': 'error',
+    },
+  },
+  {
+    files: ['packages/cairo/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/core/src/**', '**/core/dist/**', '../core', '../core/**'],
+          message: 'Use the @tstwo/core/protocol or @tstwo/core/compact workspace entry point.',
+        }],
+      }],
     },
   },
 ];

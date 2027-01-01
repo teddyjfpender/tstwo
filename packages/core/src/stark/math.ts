@@ -1,4 +1,4 @@
-import { fastTransform } from './accelerator';
+import { fastBatchInverse, fastTransform, packedTwiddles } from './packed-domain';
 // Numerical kernels for Stwo's M31[i][u], where i² = -1 and u² = 2+i.
 // Tuples are in the same order as the four u32s in Rust's QM31.
 import { powMinusTwo, P, addM31 as add, subM31 as sub, mulM31 as mul } from '../fields/m31';
@@ -72,6 +72,8 @@ export function times(x: Q, y: Q): Q {
 }
 
 export function batchInverse(values: Uint32Array): Uint32Array {
+  const packed = fastBatchInverse(values);
+  if (packed) return packed;
   const out = new Uint32Array(values.length);
   let acc = 1;
   for (let i = 0; i < values.length; i++) {
@@ -121,52 +123,89 @@ export function at(log: number, index: number): Pair {
 // The first circle butterfly uses y, then x, then 2x²-1 and its iterates.
 // Each stage pairs consecutive blocks of increasing power-of-two width.
 export class Domain {
-  readonly x: Uint32Array;
-  readonly y: Uint32Array;
+  readonly size: number;
   readonly forward: Uint32Array[] = [];
   private inverses?: Uint32Array[];
+  private xs?: Uint32Array;
+  private ys?: Uint32Array;
   get backward() {
     // Extension domains need no inverse twiddles until interpolation or FRI.
     return (this.inverses ??= this.forward.map(batchInverse));
   }
+
   constructor(readonly log: number) {
-    const n = 2 ** log;
-    this.x = new Uint32Array(n);
-    this.y = new Uint32Array(n);
-    // Populate each contiguous half from its predecessor in bit-reversed
-    // order. Bit k adds generators[k], and bit zero conjugates the point.
+    const n = this.size = 2 ** log;
+    const packed = packedTwiddles(log, generators, at);
+    if (packed) {
+      this.forward.push(...packed);
+      return;
+    }
     const [x0, y0] = generators[log + 1]!;
-    this.x[0] = this.x[1] = x0;
-    this.y[0] = y0;
-    this.y[1] = neg(y0);
-    for (let k = 1; k < log; k++) {
-      const half = 2 ** k;
-      const [a, b] = generators[k]!;
-      for (let i = 0; i < half; i += 2) {
-        const x = this.x[i]!,
-          y = this.y[i]!,
-          j = half + i;
-        this.x[j] = this.x[j + 1] = sub(mul(x, a), mul(y, b));
-        const v = add(mul(x, b), mul(y, a));
-        this.y[j] = v;
-        this.y[j + 1] = neg(v);
+    if (log < 3) {
+      if (log === 1) this.forward.push(Uint32Array.of(y0));
+      if (log === 2) this.forward.push(Uint32Array.of(y0, neg(y0)), Uint32Array.of(x0));
+      return;
+    }
+
+    // In bit-reversed order the low bits conjugate, negate and rotate by
+    // -i. One rotation therefore supplies all eight points of a block.
+    const y = new Uint32Array(n / 2), x = new Uint32Array(n / 4);
+    this.forward.push(y, x);
+    const write = (base: number, a: number, b: number) => {
+      const i = base / 2, j = base / 4;
+      y[i] = b;
+      y[i + 1] = neg(b);
+      y[i + 2] = neg(a);
+      y[i + 3] = a;
+      x[j] = a;
+      x[j + 1] = b;
+    };
+    write(0, x0, y0);
+    for (let k = 3; k < log; k++) {
+      const half = 2 ** k, [a, b] = generators[k]!;
+      for (let i = 0; i < half; i += 8) {
+        const u = x[i / 4]!, v = y[i / 2]!;
+        write(half + i, sub(mul(u, a), mul(v, b)), add(mul(u, b), mul(v, a)));
       }
     }
-    for (let s = 0; s < log; s++) {
-      const t = new Uint32Array(n >>> (s + 1));
-      for (let j = 0; j < t.length; j++)
-        t[j] =
-          s === 0
-            ? this.y[j * 2]!
-            : s === 1
-              ? this.x[j * 4]!
-              : doubleBaseX(this.forward[s - 1]![2 * j]!);
+    for (let s = 2; s < log; s++) {
+      const t = new Uint32Array(n >>> (s + 1)), prev = this.forward[s - 1]!;
+      for (let j = 0; j < t.length; j++) t[j] = doubleBaseX(prev[2 * j]!);
       this.forward.push(t);
     }
   }
 
+  // FFTs need only the compact twiddles. Materialize dense coordinates
+  // for consumers such as the quotient pass, which visits every row.
+  get x() {
+    if (this.xs) return this.xs;
+    const x = new Uint32Array(this.size);
+    if (this.log < 2) x.fill(generators[this.log + 1]![0]);
+    else {
+      const t = this.forward[1]!;
+      for (let i = 0; i < t.length; i++) {
+        const a = t[i]!;
+        x[4 * i] = x[4 * i + 1] = a;
+        x[4 * i + 2] = x[4 * i + 3] = neg(a);
+      }
+    }
+    return this.xs = x;
+  }
+  get y() {
+    if (this.ys) return this.ys;
+    const y = new Uint32Array(this.size);
+    if (this.log) {
+      const t = this.forward[0]!;
+      for (let i = 0; i < t.length; i++) {
+        y[2 * i] = t[i]!;
+        y[2 * i + 1] = neg(t[i]!);
+      }
+    }
+    return this.ys = y;
+  }
+
   transform(input: Uint32Array, interpolate: boolean): Uint32Array {
-    const n = this.x.length;
+    const n = this.size;
     check(interpolate ? input.length === n : input.length <= n, 'incorrect FFT length');
     // A zero trace and its extension vanish on every domain.
     if (n >= 16384) {
@@ -247,6 +286,16 @@ export function shiftedIndex(i: number, log: number, traceLog: number, offset: n
   const delta = offset * 2 ** (log - traceLog - 1);
   const j = reverse(i >>> 1, log - 1) + (i & 1 ? -delta : delta);
   return 2 * reverse(j & (2 ** (log - 1) - 1), log - 1) + (i & 1);
+}
+// A single trace step backwards decrements the reversed trace coordinate
+// on even rows and increments it on odd rows. Flip leading zeros through
+// the first one (leading ones on the conjugate half), preserving coset bits.
+export function previousIndex(i: number, block: number) {
+  const mask = block - 1;
+  const coordinate = ((i >>> 1) ^ -(i & 1)) & mask;
+  // Keep clz32 below 32, including wraparound when all trace bits flip.
+  const flips = (0x80000000 >> Math.clz32(coordinate | 1)) & mask;
+  return i ^ (flips << 1);
 }
 export function shiftedPoint(p: Point, log: number, offset: number): Point {
   let r: Pair = [1, 0];

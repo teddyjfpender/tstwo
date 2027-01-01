@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { M31, CM31, QM31, WideFibonacciEval, prove, verify } from '../index';
 import { CpuMleOps } from '../src/backend/cpu/lookups';
 import { Expr, compile } from '../src/stark/air';
+import type { Q } from '../src/stark/math';
 
 test('field boundary contracts and mixed-field operations', () => {
   for (const bad of [-1, 0.5]) {
@@ -27,6 +28,25 @@ test('AIR expressions are immutable and invalid dimensions fail early', () => {
   expect(expr.clone()).toBe(expr);
   expect(() => new WideFibonacciEval(-1)).toThrow();
   expect(() => new WideFibonacciEval(2,1)).toThrow();
+});
+
+test('packed AIR registers agree with the extension-field evaluator after public column remapping', () => {
+  const program = compile({
+    logSize: () => 5,
+    maxConstraintLogDegreeBound: () => 6,
+    evaluate(row) {
+      const [x, y] = row.nextMask([-1, 0]);
+      const fixed = row.preprocessed('fixed');
+      row.addConstraint(x!.mul(y!).add(row.constant(17)).sub(fixed));
+      row.addConstraint(row.nextTraceMask().sub(row.preprocessed('fixed')));
+    },
+  });
+  for (const value of [0, 1, 17, 0x7ffffffe]) {
+    const samples = [[value], [0x7ffffffe, value], [3]];
+    const base = program.base((col, mask) => samples[col]![mask]!);
+    const secure = program.secureRegs(samples.map(col => col.map((x): Q => [x, 0, 0, 0])));
+    expect(Array.from(base, x => [x, 0, 0, 0])).toEqual(secure);
+  }
 });
 
 test('packed quotient and final FRI layer verify at the packing threshold', () => {

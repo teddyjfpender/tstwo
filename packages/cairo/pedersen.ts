@@ -1,5 +1,5 @@
 import { mod, inv, prime } from './felt';
-import { check } from '../core/src/stark/math';
+import { check } from '@tstwo/core/protocol';
 
 // Jacobian coordinates for the public Cairo Pedersen tables. Variable time,
 // for witness generation only. Z = 0 denotes the identity.

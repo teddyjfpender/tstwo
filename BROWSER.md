@@ -50,24 +50,39 @@ in browsers and may exceed browser limits. Existing Cairo hint restrictions appl
 
 ## Cairo browser acceleration
 
+On the [measured Apple silicon machine](#hardware-webgpu-measurements),
+hardware WebGPU with four or eight WASM SIMD lanes gave the fastest
+all-opcode proofs. The lanes handle CPU work such as lookup generation alongside
+the GPU. The default prover uses hardware WebGPU when available and
+falls back to CPU execution when it detects a software adapter. Measure
+the combination on the target device before choosing a worker count.
+
 The [Cairo VM C harness](https://github.com/teddyjfpender/cairo-vm-c/pull/50)
 uses the same verifier and accepts VmOutput directly at the proving boundary.
 Supply compiled JSON to the independent verifier. Only accept a proof after
 checking it against the intended program and public statement.
 
 Build with `STWO_THREADS=1 bun run build:kernels` and `bun run build:browser`.
-Serve threads.wasm and the browser directory from an isolated origin
-(COOP same-origin, COEP require-corp). In a dedicated worker use
+Serve the browser directory from an isolated origin (COOP same-origin,
+COEP require-corp). For this example, serve `threads.wasm`, a supported
+non-Pedersen `compiled.json` and the following dedicated module worker at
+the root of that directory.
 
 ```js
-import { createCairoProver, enableParallelKernels, disableProverKernels } from './cairo/browser.js';
+import {
+  checkCairoExecution, createCairoProver, enableParallelKernels, disableProverKernels,
+} from './cairo/browser.js';
 const bytes = new Uint8Array(await (await fetch('./threads.wasm')).arrayBuffer());
-await enableParallelKernels(bytes, './core/src/stark/lane-worker.js', 4);
-const prover = await createCairoProver(false);
+const program = new Uint8Array(await (await fetch('./compiled.json')).arrayBuffer());
+await enableParallelKernels(bytes, './core/src/stark/lane-worker.js', 8);
+let prover;
 try {
-  for (const vm of executions) await prover.prove(vm);
+  prover = await createCairoProver(false);
+  const { json, bincode } = await prover.prove(program);
+  checkCairoExecution(program, json, { powBits: 8, queries: 18, pedersen: false });
+  postMessage(bincode);
 } finally {
-  prover.close();
+  prover?.close();
   disableProverKernels();
 }
 ```
@@ -88,18 +103,23 @@ The 244 MiB archive is an optional deployment asset. With a local File or
 Blob called `archive`, replace the prover constructor in the worker above with
 
 ```js
-const prover = await createCairoProver(false, {
+prover = await createCairoProver(false, {
   async readPublic(offset, length) {
     return new Uint8Array(await archive.slice(offset, offset + length).arrayBuffer());
   },
 });
 ```
 
-The first proof loads a 4 MiB index and reconstructs the public root. Each
-distinct queried subtree needs one authenticated 1,920-byte page. The prover
-still reserves address space for the four largest extended columns. The
-reader must return the exact requested range. A remote range server can
-observe query positions and adds network latency. Prefer local storage.
+The first proof loads a 4 MiB index and reconstructs the public root. The
+four largest extended columns occupy 240 MiB in the archive. The prover
+reads them one authenticated 1,920-byte page per distinct queried subtree
+and releases the pages after each proof. With 18 queries this takes at most
+34,560 bytes of page data. The retained public data includes about 32 MiB
+of smaller inputs, 95 MiB of their coefficients and extensions, and 8 MiB
+of tree digests. These figures exclude proof scratch space. A failed index
+check leaves the worker ready to retry with a new read. The reader must
+return the exact requested range. A remote range server can observe query
+positions and adds network latency. Prefer local storage.
 Use ordinary preprocessing for Pedersen or any program that reads sequence
 columns at log sizes 21–24. A separate frontier cannot be supplied with a reader.
 
@@ -131,6 +151,16 @@ independent verification. All six proofs passed execution checks and matched
 the Rust bincode length and SHA-256. The prior column is a single sample.
 Shared load varied, with a separate eight-lane bitwise trial taking 11.82 s.
 These are CPU measurements and do not guarantee a ten-second deadline.
+
+To try the accelerated path on a real device with the same archive, run
+
+```sh
+PUBLIC_ARCHIVE=kernels/target/public.bin CASE=all_opcode_components \
+  LANES=8 GPU=1 HARDWARE=1 RUNS=3 node bench/cairo-browser.mjs
+```
+
+The benchmark rejects software adapters in this mode. Omit both `GPU` and
+`HARDWARE` to time the same fixture on CPU only.
 
 ### Scaling by program size and execution
 
@@ -202,8 +232,54 @@ The scheduled prover workflow saves the full four-lane sweep on Linux and
 macOS in `results/cairo-scaling.jsonl`. Timings are diagnostic and the checks
 enforce correctness without a speed threshold on shared runners.
 
+### Comparing two builds
+
+Build each revision's browser modules and kernels together. From the
+workspace root, use a temporary directory for the comparison revision.
+The commands below use [PR #71](https://github.com/teddyjfpender/tstwo/pull/71)
+as the baseline. Set `BROWSER_PATH` to the same Chrome or Chromium executable
+for all runs.
+
+```sh
+baseline=$(mktemp -d)
+git archive 0ae6e8181c445eb5403647a149bb5a18e94df056 | tar -x -C "$baseline"
+(
+  cd "$baseline" &&
+  bun install --frozen-lockfile &&
+  STWO_THREADS=1 bun run build:kernels &&
+  bun run build:browser
+)
+STWO_THREADS=1 bun run build:kernels
+bun run build:browser
+bun run build:public
+export BEFORE="$baseline/kernels/target" CASE=all_opcode_components
+LANES=1 GPU=0 PAIRS=2 bun run bench:cairo:compare > simd-one.json
+LANES=8 GPU=0 bun run bench:cairo:compare > simd-eight.json
+LANES=8 GPU=1 bun run bench:cairo:compare > webgpu-eight.json
+CASE=poseidon LANES=8 GPU=1 bun run bench:cairo:compare > poseidon.json
+for fixture in mul_mod bitwise-iterations-4096; do
+  CASE=$fixture LANES=8 GPU=1 PAIRS=2 RUNS=2 bun run bench:cairo:compare > "$fixture.json"
+done
+```
+
+The harness alternates launch order between pairs. By default it runs
+four pairs. Each build gets a fresh browser per pair, with one cold proof
+followed by two warm proofs.
+Set `PAIRS` and `RUNS` to change the sample counts. The harness records
+per-proof durations, median stages and artifact hashes. It rejects mismatched
+proofs or browsers and requires a hardware adapter for `GPU=1`. Every run
+checks execution. The seven pinned cases also check the Rust proof digest.
+
 ### Decisions informed by Stwo-zig
 
+- The [packed Cairo evaluator](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/frontends/cairo/proving/air/simd_evaluator.zig)
+  informed a shared instruction stream for the scalar and packed evaluators.
+  The WASM interpreter works on up to 64 rows per lane, which bounds the
+  register file independently of trace height. Verification still evaluates
+  the constraints at the sampled point.
+- The [fused FFT stages](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/engine/prover/poly/circle/fft_radix8.zig)
+  motivated combining three short strides in SIMD registers. For longer
+  strides each worker owns disjoint offsets across all participating blocks.
 - [Metal sessions](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_metal/README.md)
   keep public resources across requests. Here one worker retains the public
   columns and device. The optional 4 MiB level-17 public frontier skips
@@ -236,9 +312,12 @@ leaves in streaming mode. The host constructs the upper tree. After drawing
 queries it fetches aligned 128-row blocks to reconstruct missing siblings.
 Keep inputs immutable until the proof finishes.
 
-The CPU handles the public data, witness, sparse fractions, general AIR,
-Poseidon hashing, transcript, grinding, final small layers, openings and
-verification. Ineligible jobs download their required columns before CPU use.
+The CPU handles the public data, witness, sparse fractions, shifted AIR,
+Poseidon hashing, transcript, final small layers, openings and verification.
+Eligible unshifted polynomial constraints run on the GPU. For BLAKE2s
+proof of work from 18 to 32 bits the GPU can search ordered batches. It
+reports the first matching nonce, which the host checks on the transcript.
+Ineligible jobs download their required columns before CPU use.
 A device failure with live buffers aborts the proof. Discard that session.
 
 Use `createProver({ lowMemory: true })` to disable retention, cap tree tiles
@@ -246,9 +325,9 @@ at 4,096 leaves and process transforms one column at a time. The default
 trades more live device memory for fewer transfers. `stats.bufferBytes` counts
 pool capacity. `peakResident` is the high-water mark of separately retained
 column bytes. Neither measures driver allocations, host RSS or total VRAM.
-`readBytes` counts bytes copied to the host. The nine `readByStage` counters
+`readBytes` counts bytes copied to the host. The ten `readByStage` counters
 cover trees, transforms, AIR, quotients, folds, scans, CPU fallback, openings
-and samples in order. `deviceCopies` counts device-side input and save copies.
+followed by samples and proof of work. `deviceCopies` counts device-side input and save copies.
 Use deltas for cumulative counters across proofs.
 
 The default threshold is 65,536 leaves or extended words. This is a heuristic.
@@ -274,6 +353,107 @@ Use an independent verifier with verifier-owned statement data.
 - `RUNS=31 bun run bench:compare b034c82` compares Node bundles against the
   historical baseline with the same SIMD kernel and fixtures. Use a checkout
   containing the base commit. `node bench/size.mjs` reports physical line counts.
+
+## Hardware WebGPU measurements
+
+### Cairo proofs
+
+[Paired browser measurements](bench/measurements/cairo-metal.json) on an
+Apple M5 Max with Chrome 160, using the same local archive, inputs, 18 queries
+and 8 final proof-of-work bits. Both revisions ran the 24-bit interaction
+search. The browser worker timed each call from program execution through
+proof serialization, including the prover's internal checks. The first proof
+includes public preparation. Warm proofs reuse the initialized prover and
+public index, reading 34,560 bytes of authenticated pages per proof in these
+runs. The timer excludes browser startup, WASM initialization, construction
+of the 244 MiB local archive, independent execution replay and digest comparison.
+
+Each row compares the same backend and lane count against [PR #71](https://github.com/teddyjfpender/tstwo/pull/71)
+at `0ae6e81`. Values are median milliseconds per proof. Lower times are better.
+
+| Fixture | Backend | Lanes | PR cold | Current cold | Speedup | PR warm | Current warm | Speedup |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `all_opcode_components` | SIMD | 1 | 8,401.9 | 5,364.8 | 1.57× | 8,037.4 | 4,993.9 | 1.61× |
+| `all_opcode_components` | SIMD | 8 | 2,958.4 | 1,497.0 | 1.98× | 2,615.4 | 1,221.7 | 2.14× |
+| `all_opcode_components` | WebGPU + SIMD | 8 | 1,835.5 | 736.1 | 2.49× | 1,441.6 | 427.3 | 3.37× |
+| `poseidon` | WebGPU + SIMD | 8 | 3,140.2 | 698.2 | 4.50× | 2,768.7 | 417.4 | 6.63× |
+| `mul_mod` | WebGPU + SIMD | 8 | 1,894.1 | 613.1 | 3.09× | 1,447.8 | 388.4 | 3.73× |
+| `bitwise-iterations-4096` | WebGPU + SIMD | 8 | 2,473.5 | 787.6 | 3.14× | 2,048.9 | 554.9 | 3.69× |
+
+For the all-opcode proof, switching from one SIMD lane at `0ae6e81` to
+eight lanes plus WebGPU made cold proofs 11.41× faster and warm proofs
+18.81× faster. That comparison includes the extra parallelism and the GPU.
+With eight lanes and WebGPU on both revisions, the warm gain was 3.37×.
+On the current build, adding WebGPU to eight SIMD lanes made warm proofs
+2.86× faster on this input.
+
+On Poseidon, three stages individually exceeded 10×. The complete proof
+improved by 6.63× warm. These are separate stage medians in milliseconds.
+
+| Stage | PR WebGPU | Current WebGPU | Speedup |
+|---|---:|---:|---:|
+| Witness expansion and execution | 888.7 | 83.4 | 10.66× |
+| Lookup generation | 373.7 | 22.7 | 16.49× |
+| Composition and commitment | 816.3 | 64.9 | 12.57× |
+
+Reproduce with the [paired build commands](#comparing-two-builds). The
+eight-lane all-opcode and Poseidon runs used four alternating pairs and
+three calls per process. The one-lane run used `PAIRS=2 RUNS=3`. The final
+two rows used `PAIRS=2 RUNS=2`. Every proof passed execution replay.
+Both builds produced the same proof lengths and SHA-256 digests. All rows
+except the generated 4,096-iteration case also matched a pinned Rust proof.
+
+### Choosing a lane count
+
+A separate [lane sweep](bench/measurements/cairo-metal.json) ran the current
+all-opcode prover with hardware WebGPU. Each lane count had four fresh
+browser processes and eight warm calls. Eight lanes had the lowest cold
+median. Four had the lowest warm median, about 2% ahead of eight. The warm
+timings overlap, so test both on the device you plan to use.
+
+| SIMD lanes with WebGPU | Cold median (ms) | Warm median (ms) |
+|---:|---:|---:|
+| 1 | 829 | 471 |
+| 2 | 760 | 447 |
+| 4 | 730 | 432 |
+| 8 | 708 | 441 |
+
+Run after building the kernels, browser modules and public archive.
+
+```sh
+for lanes in 1 2 4 8 8 4 2 1 8 4 2 1 1 2 4 8; do
+  PUBLIC_ARCHIVE=kernels/target/public.bin CASE=all_opcode_components \
+    LANES=$lanes GPU=1 HARDWARE=1 RUNS=3 node bench/cairo-browser.mjs
+done
+```
+
+### Fibonacci proofs
+
+The [raw Fibonacci timings](bench/measurements/device-metal.json) come from
+an Apple M5 Max with Chrome 160 and a non-fallback Metal adapter. One worker
+proved an eight-column trace using each revision's own Wasm. The order
+reversed each round. The table reports median milliseconds per proof over
+five rounds after two warmups, including packing and readback. Each proof
+passed verification and matched the current SIMD proof byte for byte outside
+the timed interval.
+
+| Rows | WebGPU at `0ae6e81` | Current WebGPU | Current single-lane SIMD | WebGPU speedup over `0ae6e81` |
+|---:|---:|---:|---:|---:|
+| 262,144 | 342.0 | 97.2 | 1,122.7 | 3.52× |
+| 524,288 | 859.0 | 154.6 | 2,245.3 | 5.56× |
+
+At 524,288 rows, readback fell from 24,721,368 to 7,952,344 bytes per proof.
+The 14.52× ratio on that trace compares current single-lane SIMD with current
+WebGPU. Different AIRs, adapters and worker counts need separate measurements.
+
+Set `BROWSER_PATH` to a browser with hardware WebGPU access and run the
+following commands from a checkout containing `0ae6e81`.
+
+```sh
+bun run build:kernels
+HARDWARE=1 LOG=18 RUNS=5 bash bench/compare-device.sh 0ae6e81
+HARDWARE=1 LOG=19 RUNS=5 bash bench/compare-device.sh 0ae6e81
+```
 
 ## Cairo readback measurements after #70
 
@@ -406,7 +586,8 @@ Prover measurements workflow runs the same gate on Linux. Use Node 24, Bun,
 and a disk-backed working directory with at least 12 GiB free. Run the full
 suite on its own. The canonical Cairo proof maps several GiB of tables.
 
-The gate inventories tracked runtime TypeScript before loading any modules.
+The gate inventories tracked and untracked runtime TypeScript before loading
+any modules. It respects Git's ignore rules for untracked files.
 It counts the core entry point and source tree, the app entry point and
 Cairo runtime including the native bridge, both CLIs and worker code.
 Istanbul counts executable lines and functions in the TypeScript source.
@@ -419,8 +600,9 @@ The runner combines the following checks.
 - Bun tests and a second run with SIMD enabled for the packed and Stark suites.
 - Chromium WebGPU parity in normal and low-memory mode. SwiftShader is the
   default. Use `SOFTWARE=0` on a machine with a compatible hardware adapter.
-- Memory-limited worker failure propagation, CLI validation, Node and
-  Chromium bitwise proofs, and the disk-backed canonical Pedersen proof.
+- Memory-limited worker failure propagation, CLI validation, Node bitwise
+  proofs with full preprocessing and with the archive, Chromium bitwise
+  and all-opcode proofs, and the disk-backed canonical Pedersen proof.
   The native bridge test replays a fixture through a separate process.
   Run `bun run parity` and `bun run parity:fast` separately for live Rust checks.
 

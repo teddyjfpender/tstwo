@@ -1,10 +1,8 @@
 import components from './components';
-import { compile, type Expr } from '../core/src/stark/air';
-import { check } from '../core/src/stark/math';
-import { P } from '../core/src/fields/m31';
+import { compile, type Expr, check, P } from '@tstwo/core/protocol';
 
-type Formula = number | string | [string, Formula, Formula];
-type Rule = [
+type Formula = number | string | ['+' | '-' | '*', Formula, Formula];
+export type Rule = [
   string,
   number,
   boolean,
@@ -71,6 +69,9 @@ export function cairoProgram(name: string, log: number, start = 0) {
     lookupBatchSize: pairs ? 2 : 1,
     evaluate(row) {
       const env = new Map<string, Expr>();
+      // The generated formulas repeat many limb products. Share registers
+      // within this component, preserving the order of reads and constraints.
+      const shared = new Map<string | number, Expr>();
       for (let j = 0; j < width; j++) env.set('t' + j, row.nextTraceMask());
       function expr(f: Formula): Expr {
         if (typeof f === 'string') {
@@ -83,10 +84,15 @@ export function cairoProgram(name: string, log: number, start = 0) {
             );
           return env.get(f)!;
         }
-        if (typeof f === 'number') return row.constant(f === 123456789 ? start : f % P);
-        const a = expr(f[1]),
-          b = expr(f[2]);
-        return f[0] === '+' ? a.add(b) : f[0] === '-' ? a.sub(b) : a.mul(b);
+        if (typeof f === 'number') {
+          const n = f === 123456789 ? start : f % P;
+          if (!shared.has(n)) shared.set(n, row.constant(n));
+          return shared.get(n)!;
+        }
+        const op = f[0], a = expr(f[1]), b = expr(f[2]);
+        const key = op !== '-' && a.id > b.id ? b.id + op + a.id : a.id + op + b.id;
+        if (!shared.has(key)) shared.set(key, op === '+' ? a.add(b) : op === '-' ? a.sub(b) : a.mul(b));
+        return shared.get(key)!;
       }
       for (const f of constraints) {
         const x = expr(f);

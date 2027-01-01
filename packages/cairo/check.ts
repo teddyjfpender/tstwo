@@ -1,10 +1,11 @@
 // Shared transcript, lookup and PCS checks. The caller also checks the
 // statement and AIR via checkCairoExecution or the native verifier.
-import { P } from '../core/src/fields/m31';
-import { Blake2sChannel } from '../core/src/channel/blake2';
-import { verifyOpenings } from '../core/src/stark';
-import { draw, mix } from '../core/src/stark/fri';
 import {
+  P,
+  Blake2sChannel,
+  verifyOpenings,
+  draw,
+  mix,
   type Q,
   check,
   minus,
@@ -16,7 +17,7 @@ import {
   box,
   unbox,
   randomPoint,
-} from '../core/src/stark/math';
+} from '@tstwo/core/protocol';
 import { parseStark } from './proof';
 
 type State = { pc: number; ap: number; fp: number };

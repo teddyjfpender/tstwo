@@ -1,4 +1,5 @@
-import { columnLeaves, usingKernels } from './accelerator';
+import { usingKernels } from './kernel-runtime';
+import { columnFrontier, columnLeaves } from './packed-merkle';
 import { poseidonLevel, poseidonNode } from './poseidon';
 import { hashLevel } from './hash';
 import { blake2s } from '../vcs/digests';
@@ -36,6 +37,22 @@ function node(left: Hash | undefined, right: Hash | undefined, row?: ArrayLike<n
 
 export class Tree {
   readonly levels: Uint8Array[] = [];
+  // During a proof, committed columns stay immutable until the opening.
+  // Keep only one digest per 16 leaves on dense SIMD levels. A caller
+  // requesting stored levels or constructing a Tree directly owns its policy.
+  static commit(log: number, rows: Rows, kind?: HashKind, dense = log, store?: LayerStore) {
+    if (dense >= 17 && rows.columns && !store && kind !== 'poseidon252' && usingKernels()) {
+      const keep = dense - 4;
+      const uniform = Tree.uniform(log, dense, rows);
+      const roots = columnFrontier(dense, keep, rows, uniform[dense + 1]);
+      if (roots) {
+        const tree = Tree.fromFrontier(log, keep, rows, roots);
+        for (let l = dense + 1; l <= log; l++) tree.levels[l] = uniform[l]!;
+        return tree;
+      }
+    }
+    return new Tree(log, rows, kind, dense, store);
+  }
   static fromLevels(levels: Uint8Array[]): Tree {
     check(levels.length > 0 && levels.every((v, i) => v.length === 32 * 2 ** i), 'invalid tree levels');
     return Object.assign(Object.create(Tree.prototype) as Tree, {
@@ -49,6 +66,13 @@ export class Tree {
   static fillFrontier(log: number, keep: number, rows: Rows, roots: Uint8Array,
     start = 0, end = 2 ** keep) {
     check(keep >= 0 && keep <= log && roots.length === 32 * 2 ** keep, 'bad frontier');
+    if (start === 0 && end === 2 ** keep) {
+      const packed = columnFrontier(log, keep, rows);
+      if (packed) {
+        roots.set(packed);
+        return;
+      }
+    }
     const batch = 2 ** Math.max(0, 19 - (log - keep));
     for (let i = start; i < end; i += batch) {
       let children: Uint8Array | undefined;
@@ -64,8 +88,11 @@ export class Tree {
     check(roots.length === 32 * 2 ** keep && keep <= log, 'bad frontier');
     const levels: Uint8Array[] = [];
     levels[keep] = roots;
-    for (let l = keep - 1; l >= 0; l--)
-      levels[l] = hashLevel(2 ** l, levels[l + 1], rows.get(l));
+    for (let l = keep - 1; l >= 0; l--) {
+      const columns = rows.columns?.get(l);
+      const packed = columns && columnLeaves(2 ** l, columns, levels[l + 1]);
+      levels[l] = packed ?? hashLevel(2 ** l, levels[l + 1], rows.get(l));
+    }
     return Object.assign(Tree.fromLevels(levels), { log, source: rows });
   }
   // An empty high FRI column has the same subtree under every position.
@@ -107,7 +134,7 @@ export class Tree {
       const n = l > denseThrough ? 1 : 2 ** l;
       const row = rows.get(l);
       let children = this.levels[l + 1];
-      if (kind !== 'poseidon252' && (!children || children.length === 32)) {
+      if (kind !== 'poseidon252') {
         const columns = rows.columns?.get(l);
         const hashed = columns && columnLeaves(n, columns, children);
         if (hashed) {
@@ -129,8 +156,51 @@ export class Tree {
   }
   open(positions: Positions): Hash[] {
     const witness: Hash[] = [];
-    walk(this.log, positions, (l, i) => witness.push(this.digest(l, i)));
+    const missing: number[] = [];
+    walk(this.log, positions, (l, i) => {
+      if (this.levels[l] || !usingKernels()) witness.push(this.digest(l, i));
+      else missing.push(i);
+    }, l => {
+      if (!missing.length) return;
+      this.rebuild(l + 1, missing, witness);
+      missing.length = 0;
+    });
     return witness;
+  }
+
+  // Discarded siblings at a given height are disjoint. Hash all their
+  // descendants in parallel, without touching any unrequested subtree.
+  // The input order is the bottom-up witness order produced by walk().
+  private rebuild(level: number, missing: number[], witness: Hash[]) {
+    let dense = this.log;
+    while (this.levels[dense]?.length === 32) dense--;
+    const leafCount = 2 ** (dense - level);
+    const batch = Math.floor(65536 / leafCount);
+    if (batch < 4 || missing.length < 2) {
+      for (const i of missing) witness.push(this.digest(level, i));
+      return;
+    }
+    for (let start = 0; start < missing.length; start += batch) {
+      const count = Math.min(batch, missing.length - start);
+      const size = Math.ceil(count / 4) * 4;
+      // Duplicate an existing request for the SIMD tail. This also
+      // works with paged public data and partially downloaded GPU rows.
+      const roots = missing.slice(start, start + count);
+      while (roots.length < size) roots.push(roots[0]!);
+      let children: Uint8Array | undefined;
+      if (dense < this.log) {
+        children = new Uint8Array(64 * size * leafCount);
+        children.set(this.levels[dense + 1]!);
+        for (let j = 32; j < children.length; j *= 2) children.copyWithin(j, 0, j);
+      }
+      for (let l = dense; l >= level; l--) {
+        const shift = l - level, stride = 2 ** shift, read = this.source!.get(l);
+        children = hashLevel(size * stride, children, read
+          ? j => read(roots[j >>> shift]! * stride + (j & (stride - 1)))
+          : undefined);
+      }
+      for (let i = 0; i < count; i++) witness.push(children!.slice(32 * i, 32 * (i + 1)));
+    }
   }
 }
 

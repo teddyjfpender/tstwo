@@ -1,0 +1,864 @@
+{
+  "baseline": "0ae6e8181c445eb5403647a149bb5a18e94df056",
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M5 Max",
+    "osVersion": "27.3.1",
+    "chromium": "160.0.8195.45",
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "description": "",
+      "fallback": false
+    }
+  },
+  "config": {
+    "queries": 18,
+    "powBits": 8,
+    "interactionPowBits": 24,
+    "publicArchiveBytes": 255852544,
+    "publicArchiveSha256": "f20efcc85e5c05ecf1aa692bca9b4a80a63805b4e5616082be8426248b4530da"
+  },
+  "method": "Alternating pairs of fresh browser processes using bench/cairo-compare.ts. Each process runs one cold proof followed by runs - 1 warm proofs. The timer covers prove() including execution, witness generation, public data reads and serialization. Browser setup, worker and kernel initialization, archive construction, execution replay and digest comparison are outside timing.",
+  "units": "Milliseconds per proof and bytes per transfer. Each speedup divides the baseline median by the current median in the same backend and lane configuration.",
+  "artifactSha256": {
+    "single": {
+      "before": {
+        "stwo.wasm": "ad2f15bcfcd808f4445045cd95f10fa25f60bd253c6e85f80cf5a5ab0a9a15b5",
+        "browser/cairo/browser.js": "a730fa65c25851df45462b2da1e49b47d2f2ec41dd764d56a5e6216ee8a5f143"
+      },
+      "after": {
+        "stwo.wasm": "6ff406eb4c898ad93dfb90a00f5b962182a6844736e6e06509143e212d428c88",
+        "browser/cairo/browser.js": "e492db2c315a34101d6d4b22a7759d0b2ba1cd1b84b5b7c1001be66bc37e24d0"
+      }
+    },
+    "parallel": {
+      "before": {
+        "threads.wasm": "dcae24475d385b65354f4769c2221d8a1f1cfd3116ab76cccdce7e9aac3bfded",
+        "browser/core/src/stark/lane-worker.js": "b8e4811458ee15285e1175592bd89c9a597c9759df844d2c11c63d6fa1b3cfb2",
+        "browser/cairo/browser.js": "a730fa65c25851df45462b2da1e49b47d2f2ec41dd764d56a5e6216ee8a5f143"
+      },
+      "after": {
+        "threads.wasm": "7d3409b2ff51c7b0300e721079071c7a80c61ab01141fdec93527c42078f6085",
+        "browser/core/src/stark/lane-worker.js": "42e1f1b4becab76aa097888c3a7d2c453b669ff277f7c6ca10fb19b5c624fab3",
+        "browser/cairo/browser.js": "e492db2c315a34101d6d4b22a7759d0b2ba1cd1b84b5b7c1001be66bc37e24d0"
+      }
+    }
+  },
+  "entries": [
+    {
+      "fixture": "all_opcode_components",
+      "lanes": 1,
+      "backend": "simd",
+      "pairs": 2,
+      "runs": 3,
+      "parity": "rust",
+      "bytes": 452350,
+      "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+      "cold": {
+        "before": {
+          "medianMs": 8401.935,
+          "ms": [
+            8415.12,
+            8388.75
+          ],
+          "medianStagesMs": {
+            "public data ready": 412.945,
+            "witness": 89.312,
+            "preprocessing": 0.025,
+            "trace committed": 942.548,
+            "grind": 468.915,
+            "logup": 221.28,
+            "interaction": 1488.88,
+            "composition": 2009.678,
+            "samples": 171.29,
+            "quotients": 649.745,
+            "fri": 1906.122,
+            "finish": 41.195
+          },
+          "readback": 0,
+          "publicBytes": 4228864
+        },
+        "after": {
+          "medianMs": 5364.842,
+          "ms": [
+            5369.175,
+            5360.51
+          ],
+          "medianStagesMs": {
+            "public data ready": 238.327,
+            "witness": 79.34,
+            "preprocessing": 0.015,
+            "trace committed": 589.723,
+            "grind": 468.917,
+            "logup": 42.84,
+            "interaction": 975.84,
+            "composition": 1225.383,
+            "samples": 81.772,
+            "quotients": 277.34,
+            "fri": 1342.61,
+            "finish": 42.735
+          },
+          "readback": 0,
+          "publicBytes": 4228864
+        },
+        "speedup": 1.566
+      },
+      "warm": {
+        "before": {
+          "medianMs": 8037.385,
+          "ms": [
+            8110.145,
+            7982.605,
+            8092.165,
+            7974.79
+          ],
+          "medianStagesMs": {
+            "witness": 58.647,
+            "preprocessing": 0.012,
+            "trace committed": 1002.917,
+            "grind": 467.635,
+            "logup": 174.188,
+            "interaction": 1547.322,
+            "composition": 1996.885,
+            "samples": 159.64,
+            "quotients": 650.11,
+            "fri": 1950.475,
+            "finish": 32.463
+          },
+          "readback": 0,
+          "publicBytes": 34560
+        },
+        "after": {
+          "medianMs": 4993.85,
+          "ms": [
+            4989.615,
+            4998.085,
+            4979.16,
+            5001.18
+          ],
+          "medianStagesMs": {
+            "witness": 42.3,
+            "preprocessing": 0.01,
+            "trace committed": 577.097,
+            "grind": 467.582,
+            "logup": 29.19,
+            "interaction": 962.415,
+            "composition": 1206.705,
+            "samples": 67.835,
+            "quotients": 268.167,
+            "fri": 1335.055,
+            "finish": 32.97
+          },
+          "readback": 0,
+          "publicBytes": 34560
+        },
+        "speedup": 1.609
+      }
+    },
+    {
+      "fixture": "all_opcode_components",
+      "lanes": 8,
+      "backend": "simd",
+      "pairs": 4,
+      "runs": 3,
+      "parity": "rust",
+      "bytes": 452350,
+      "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+      "cold": {
+        "before": {
+          "medianMs": 2958.44,
+          "ms": [
+            2955.7,
+            2961.18,
+            2968.77,
+            2951.805
+          ],
+          "medianStagesMs": {
+            "public data ready": 271.37,
+            "witness": 88.38,
+            "preprocessing": 0.022,
+            "trace committed": 324.795,
+            "grind": 64.69,
+            "logup": 215.673,
+            "interaction": 414.93,
+            "composition": 662.86,
+            "samples": 173.592,
+            "quotients": 275.885,
+            "fri": 423.09,
+            "finish": 41.893
+          },
+          "readback": 0,
+          "publicBytes": 4228864
+        },
+        "after": {
+          "medianMs": 1496.958,
+          "ms": [
+            1488.965,
+            1504.95,
+            1481.09,
+            1532.57
+          ],
+          "medianStagesMs": {
+            "public data ready": 146.475,
+            "witness": 75.863,
+            "preprocessing": 0.015,
+            "trace committed": 152.767,
+            "grind": 64.887,
+            "logup": 30.858,
+            "interaction": 232.97,
+            "composition": 272.723,
+            "samples": 54.102,
+            "quotients": 140.548,
+            "fri": 281.615,
+            "finish": 42.37
+          },
+          "readback": 0,
+          "publicBytes": 4228864
+        },
+        "speedup": 1.976
+      },
+      "warm": {
+        "before": {
+          "medianMs": 2615.397,
+          "ms": [
+            2657.91,
+            2512.28,
+            2697.88,
+            2533.575,
+            2689.92,
+            2519.065,
+            2638.41,
+            2592.385
+          ],
+          "medianStagesMs": {
+            "witness": 58.423,
+            "preprocessing": 0.012,
+            "trace committed": 364.287,
+            "grind": 63.52,
+            "logup": 189.772,
+            "interaction": 403.993,
+            "composition": 645.615,
+            "samples": 163.835,
+            "quotients": 270.282,
+            "fri": 420.513,
+            "finish": 32.502
+          },
+          "readback": 0,
+          "publicBytes": 34560
+        },
+        "after": {
+          "medianMs": 1221.68,
+          "ms": [
+            1221.085,
+            1223.54,
+            1223.69,
+            1212.955,
+            1225.63,
+            1208.09,
+            1222.275,
+            1214.255
+          ],
+          "medianStagesMs": {
+            "witness": 40.12,
+            "preprocessing": 0.01,
+            "trace committed": 148.95,
+            "grind": 62.287,
+            "logup": 22.567,
+            "interaction": 230.138,
+            "composition": 251.728,
+            "samples": 44.08,
+            "quotients": 124.558,
+            "fri": 263.605,
+            "finish": 33.055
+          },
+          "readback": 0,
+          "publicBytes": 34560
+        },
+        "speedup": 2.141
+      }
+    },
+    {
+      "fixture": "all_opcode_components",
+      "lanes": 8,
+      "backend": "webgpu",
+      "pairs": 4,
+      "runs": 3,
+      "parity": "rust",
+      "bytes": 452350,
+      "sha256": "15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886",
+      "cold": {
+        "before": {
+          "medianMs": 1835.495,
+          "ms": [
+            1834.785,
+            1807.44,
+            1836.205,
+            1853.835
+          ],
+          "medianStagesMs": {
+            "public data ready": 272.892,
+            "witness": 88.163,
+            "preprocessing": 0.025,
+            "trace committed": 273.523,
+            "grind": 65.058,
+            "logup": 165.888,
+            "interaction": 191.952,
+            "composition": 263.705,
+            "samples": 142.63,
+            "quotients": 162.887,
+            "fri": 165.75,
+            "finish": 41.12
+          },
+          "readback": 14337424,
+          "publicBytes": 4228864
+        },
+        "after": {
+          "medianMs": 736.095,
+          "ms": [
+            706.24,
+            734.28,
+            749.885,
+            737.91
+          ],
+          "medianStagesMs": {
+            "public data ready": 148.247,
+            "witness": 92.118,
+            "preprocessing": 0.015,
+            "trace committed": 72.012,
+            "grind": 9.137,
+            "logup": 34.708,
+            "interaction": 58.128,
+            "composition": 74.14,
+            "samples": 38.353,
+            "quotients": 71.285,
+            "fri": 84.772,
+            "finish": 42.733
+          },
+          "readback": 14337460,
+          "publicBytes": 4228864
+        },
+        "speedup": 2.494
+      },
+      "warm": {
+        "before": {
+          "medianMs": 1441.57,
+          "ms": [
+            1469.83,
+            1380.07,
+            1478.425,
+            1356.445,
+            1478.885,
+            1365.305,
+            1472.115,
+            1413.31
+          ],
+          "medianStagesMs": {
+            "witness": 53.865,
+            "preprocessing": 0.012,
+            "trace committed": 265.853,
+            "grind": 62.292,
+            "logup": 145.463,
+            "interaction": 186.188,
+            "composition": 233.69,
+            "samples": 134.653,
+            "quotients": 154.322,
+            "fri": 148.32,
+            "finish": 33.498
+          },
+          "readback": 14337424,
+          "publicBytes": 34560
+        },
+        "after": {
+          "medianMs": 427.34,
+          "ms": [
+            441.595,
+            419.16,
+            505.095,
+            430.06,
+            424.62,
+            417,
+            463.66,
+            411.745
+          ],
+          "medianStagesMs": {
+            "witness": 40.525,
+            "preprocessing": 0.01,
+            "trace committed": 56.113,
+            "grind": 9.167,
+            "logup": 24.188,
+            "interaction": 52.41,
+            "composition": 63.002,
+            "samples": 20.335,
+            "quotients": 53.685,
+            "fri": 73.268,
+            "finish": 33.205
+          },
+          "readback": 14337460,
+          "publicBytes": 34560
+        },
+        "speedup": 3.373
+      }
+    },
+    {
+      "fixture": "poseidon",
+      "lanes": 8,
+      "backend": "webgpu",
+      "pairs": 4,
+      "runs": 3,
+      "parity": "rust",
+      "bytes": 350262,
+      "sha256": "37543832a6fda993501210b8b7541f2887770447485da383ba381535c27ad55f",
+      "cold": {
+        "before": {
+          "medianMs": 3140.243,
+          "ms": [
+            3123.115,
+            3200.975,
+            3146.51,
+            3133.975
+          ],
+          "medianStagesMs": {
+            "public data ready": 272.83,
+            "witness": 905.467,
+            "preprocessing": 0.027,
+            "trace committed": 150.62,
+            "grind": 116.54,
+            "logup": 395.067,
+            "interaction": 94.113,
+            "composition": 806.59,
+            "samples": 125.412,
+            "quotients": 96.025,
+            "fri": 144.2,
+            "finish": 34.535
+          },
+          "readback": 51174264,
+          "publicBytes": 4228864
+        },
+        "after": {
+          "medianMs": 698.248,
+          "ms": [
+            684.29,
+            698.08,
+            748.185,
+            698.415
+          ],
+          "medianStagesMs": {
+            "public data ready": 146.72,
+            "witness": 124.39,
+            "preprocessing": 0.015,
+            "trace committed": 67.563,
+            "grind": 16.46,
+            "logup": 41.435,
+            "interaction": 53.32,
+            "composition": 72.423,
+            "samples": 26.055,
+            "quotients": 45.552,
+            "fri": 68.97,
+            "finish": 35.897
+          },
+          "readback": 51174332,
+          "publicBytes": 4228864
+        },
+        "speedup": 4.497
+      },
+      "warm": {
+        "before": {
+          "medianMs": 2768.695,
+          "ms": [
+            2806.75,
+            2784.415,
+            2854.685,
+            2752.975,
+            2745.795,
+            2723.27,
+            2845.985,
+            2739.045
+          ],
+          "medianStagesMs": {
+            "witness": 888.72,
+            "preprocessing": 0.01,
+            "trace committed": 127.738,
+            "grind": 114.325,
+            "logup": 373.74,
+            "interaction": 92.887,
+            "composition": 816.297,
+            "samples": 113.035,
+            "quotients": 83.173,
+            "fri": 121.35,
+            "finish": 27.79
+          },
+          "readback": 51174264,
+          "publicBytes": 34560
+        },
+        "after": {
+          "medianMs": 417.397,
+          "ms": [
+            445.1,
+            386.87,
+            462.795,
+            390.43,
+            441.16,
+            391.335,
+            440.255,
+            394.54
+          ],
+          "medianStagesMs": {
+            "witness": 83.382,
+            "preprocessing": 0.01,
+            "trace committed": 44.685,
+            "grind": 19.898,
+            "logup": 22.663,
+            "interaction": 38.005,
+            "composition": 64.945,
+            "samples": 19.415,
+            "quotients": 34.402,
+            "fri": 59.875,
+            "finish": 27.663
+          },
+          "readback": 51174332,
+          "publicBytes": 34560
+        },
+        "speedup": 6.633
+      }
+    },
+    {
+      "fixture": "mul_mod",
+      "lanes": 8,
+      "backend": "webgpu",
+      "pairs": 2,
+      "runs": 2,
+      "parity": "rust",
+      "bytes": 320790,
+      "sha256": "5e810f1132be286d2181a38adb3f28ea0c5405674d2ee0a20083947949b3cd47",
+      "cold": {
+        "before": {
+          "medianMs": 1894.082,
+          "ms": [
+            1888.18,
+            1899.985
+          ],
+          "medianStagesMs": {
+            "public data ready": 272.067,
+            "witness": 145.52,
+            "preprocessing": 0.022,
+            "trace committed": 148.038,
+            "grind": 513.155,
+            "logup": 112.673,
+            "interaction": 66.345,
+            "composition": 247.23,
+            "samples": 106.06,
+            "quotients": 99.535,
+            "fri": 148.132,
+            "finish": 35.305
+          },
+          "readback": 15302520,
+          "publicBytes": 4228864
+        },
+        "after": {
+          "medianMs": 613.085,
+          "ms": [
+            618.52,
+            607.65
+          ],
+          "medianStagesMs": {
+            "public data ready": 145.485,
+            "witness": 93.327,
+            "preprocessing": 0.013,
+            "trace committed": 46.845,
+            "grind": 49.333,
+            "logup": 19.582,
+            "interaction": 31.665,
+            "composition": 53.412,
+            "samples": 26.018,
+            "quotients": 42.792,
+            "fri": 67.408,
+            "finish": 37.205
+          },
+          "readback": 15302816,
+          "publicBytes": 4228864
+        },
+        "speedup": 3.089
+      },
+      "warm": {
+        "before": {
+          "medianMs": 1447.845,
+          "ms": [
+            1453.005,
+            1442.685
+          ],
+          "medianStagesMs": {
+            "witness": 115.042,
+            "preprocessing": 0.015,
+            "trace committed": 100.14,
+            "grind": 508.952,
+            "logup": 85.748,
+            "interaction": 63.395,
+            "composition": 246.625,
+            "samples": 96.222,
+            "quotients": 84.205,
+            "fri": 119.57,
+            "finish": 27.93
+          },
+          "readback": 15302520,
+          "publicBytes": 34560
+        },
+        "after": {
+          "medianMs": 388.418,
+          "ms": [
+            372.97,
+            403.865
+          ],
+          "medianStagesMs": {
+            "witness": 89.532,
+            "preprocessing": 0.015,
+            "trace committed": 32.995,
+            "grind": 51.585,
+            "logup": 12.515,
+            "interaction": 27.48,
+            "composition": 44.223,
+            "samples": 15.22,
+            "quotients": 31.865,
+            "fri": 56.402,
+            "finish": 26.585
+          },
+          "readback": 15302816,
+          "publicBytes": 34560
+        },
+        "speedup": 3.728
+      }
+    },
+    {
+      "fixture": "bitwise-iterations-4096",
+      "lanes": 8,
+      "backend": "webgpu",
+      "pairs": 2,
+      "runs": 2,
+      "parity": "execution-only",
+      "bytes": 260426,
+      "sha256": "c45108fb7caeef521c30bc7d123095ada6d2d9aab77dab87f7e73342401b2167",
+      "cold": {
+        "before": {
+          "medianMs": 2473.507,
+          "ms": [
+            2471.41,
+            2475.605
+          ],
+          "medianStagesMs": {
+            "public data ready": 272.598,
+            "witness": 369.942,
+            "preprocessing": 0.028,
+            "trace committed": 161.305,
+            "grind": 196.175,
+            "logup": 293.635,
+            "interaction": 95.875,
+            "composition": 653.665,
+            "samples": 141.58,
+            "quotients": 110.223,
+            "fri": 148.397,
+            "finish": 30.085
+          },
+          "readback": 53798552,
+          "publicBytes": 4228864
+        },
+        "after": {
+          "medianMs": 787.55,
+          "ms": [
+            789.34,
+            785.76
+          ],
+          "medianStagesMs": {
+            "public data ready": 144.413,
+            "witness": 227.757,
+            "preprocessing": 0.018,
+            "trace committed": 60.252,
+            "grind": 29.362,
+            "logup": 36.425,
+            "interaction": 45.783,
+            "composition": 70.998,
+            "samples": 29.072,
+            "quotients": 46.655,
+            "fri": 69.178,
+            "finish": 27.638
+          },
+          "readback": 53798664,
+          "publicBytes": 4228864
+        },
+        "speedup": 3.141
+      },
+      "warm": {
+        "before": {
+          "medianMs": 2048.908,
+          "ms": [
+            2041.835,
+            2055.98
+          ],
+          "medianStagesMs": {
+            "witness": 321.507,
+            "preprocessing": 0.023,
+            "trace committed": 139.905,
+            "grind": 193.762,
+            "logup": 278.76,
+            "interaction": 90.418,
+            "composition": 647.947,
+            "samples": 131.54,
+            "quotients": 95.697,
+            "fri": 126.69,
+            "finish": 22.658
+          },
+          "readback": 53798552,
+          "publicBytes": 34560
+        },
+        "after": {
+          "medianMs": 554.91,
+          "ms": [
+            551.125,
+            558.695
+          ],
+          "medianStagesMs": {
+            "witness": 214.538,
+            "preprocessing": 0.017,
+            "trace committed": 46.025,
+            "grind": 30.252,
+            "logup": 20.495,
+            "interaction": 35.765,
+            "composition": 60.31,
+            "samples": 20.127,
+            "quotients": 42.638,
+            "fri": 63.43,
+            "finish": 21.313
+          },
+          "readback": 53798664,
+          "publicBytes": 34560
+        },
+        "speedup": 3.692
+      }
+    }
+  ],
+  "laneSweep": {
+    "fixture": "all_opcode_components",
+    "backend": "webgpu",
+    "method": "Current build only. One fresh browser process per lane count in launch order. Each runs one cold and two warm proofs. Same public archive and proof digest as the paired all-opcode comparison.",
+    "launchOrder": [
+      1,
+      2,
+      4,
+      8,
+      8,
+      4,
+      2,
+      1,
+      8,
+      4,
+      2,
+      1,
+      1,
+      2,
+      4,
+      8
+    ],
+    "entries": [
+      {
+        "lanes": 1,
+        "cold": {
+          "medianMs": 829.33,
+          "ms": [
+            824.015,
+            834.645,
+            855.985,
+            809.205
+          ]
+        },
+        "warm": {
+          "medianMs": 471.138,
+          "ms": [
+            468.275,
+            453.76,
+            488.675,
+            480.875,
+            473.475,
+            468.8,
+            489.41,
+            459.645
+          ]
+        }
+      },
+      {
+        "lanes": 2,
+        "cold": {
+          "medianMs": 760.035,
+          "ms": [
+            765.785,
+            767.11,
+            749.12,
+            754.285
+          ]
+        },
+        "warm": {
+          "medianMs": 447.2,
+          "ms": [
+            466.1,
+            437.82,
+            462.44,
+            447.11,
+            461.115,
+            445.545,
+            447.29,
+            443.04
+          ]
+        }
+      },
+      {
+        "lanes": 4,
+        "cold": {
+          "medianMs": 729.65,
+          "ms": [
+            726.875,
+            706.46,
+            741.91,
+            732.425
+          ]
+        },
+        "warm": {
+          "medianMs": 431.947,
+          "ms": [
+            444.02,
+            425.34,
+            463.265,
+            484.19,
+            430.59,
+            433.305,
+            423.01,
+            420.62
+          ]
+        }
+      },
+      {
+        "lanes": 8,
+        "cold": {
+          "medianMs": 708.177,
+          "ms": [
+            704.895,
+            734.79,
+            701.025,
+            711.46
+          ]
+        },
+        "warm": {
+          "medianMs": 440.795,
+          "ms": [
+            437.87,
+            443.48,
+            444.18,
+            447.2,
+            450.825,
+            438.11,
+            433.805,
+            419.515
+          ]
+        }
+      }
+    ]
+  }
+}

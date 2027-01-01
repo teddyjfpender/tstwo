@@ -1,5 +1,4 @@
-import { tryArithmetic } from './plan';
-import { commitTree, run, type Plan } from './plan';
+import { commitTree, run, tryArithmetic, type Grind, type Plan } from './plan';
 import { fastGrind, fastFold } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { Poseidon252MerkleChannel } from '../vcs/poseidon252_merkle';
@@ -74,6 +73,17 @@ export function grind(ch: Transcript, bits: number, highWords = 2 ** 32): bigint
     }
   }
   throw new Error('nonce exhausted');
+}
+// Small searches are faster on the CPU. The caller always mixes and checks
+// the chosen nonce on the original transcript, regardless of backend.
+export function* grindPlan(ch: Transcript, bits: number): Plan<bigint> {
+  if (!(ch instanceof Poseidon252Channel) && bits >= 18 && bits <= 32) {
+    const job: Grind = {
+      kind: 'grind', n: 2 ** Math.min(20, bits), bits, digest: ch.digestBytes(),
+    };
+    if ((yield job) === true && job.nonce !== undefined) return job.nonce;
+  }
+  return grind(ch, bits);
 }
 function queries(ch: Transcript, c: Config, log: number, nonce: bigint) {
   ch.mix_u64(nonce);
@@ -232,18 +242,15 @@ export function* commitFriPlan(
     for (let offset = 0; offset < n; offset += 65536) {
       const count = Math.min(n - offset, 65536);
       const part = (v: FriColumn) => v.subarray(8 * offset, 8 * (offset + count));
-      const fast = fastFold(
+      if (fastFold(
         part(line),
         circle ? part(circle) : undefined,
         xt?.subarray(offset, offset + count),
         yt?.subarray(offset, offset + count),
         alpha,
         alpha2,
-      );
-      if (fast) {
-        next.set(fast, 4 * offset);
-        continue;
-      }
+        next.subarray(4 * offset, 4 * (offset + count)),
+      )) continue;
       for (let j = 0; j < count; j++) {
         const i = 2 * (offset + j);
         let v = xt ? fold(read(line, i), read(line, i + 1), alpha, xt[i / 2]!) : zero;
@@ -277,7 +284,7 @@ export function* proveFriPlan(
   store?: LayerStore,
 ) {
   const { trees, last, max } = yield* commitFriPlan(ch, c, columns, domain, store);
-  const nonce = grind(ch, c.powBits);
+  const nonce = yield* grindPlan(ch, c.powBits);
   const qs = queries(ch, c, max, nonce);
   yield { kind: 'open' as const, qs, max };
   return { layers: openFri(trees, qs), last, nonce, qs };

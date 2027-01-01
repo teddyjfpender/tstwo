@@ -1,10 +1,13 @@
-import { compute } from '../src/stark/tiles';
+import {
+  compute, fftTileLog, grindBatches, Kernel, readbackBatches, residentCopies, sampleResident,
+  transformPasses, type Copy, type Pass,
+} from '../src/stark/tiles';
 import { rejects } from 'node:assert/strict';
 import { test, expect } from 'bun:test';
 import { createProver, prove, P, verifyBatch, type Air } from '../index';
 import { WideFibonacciEval } from '../src/examples/fibonacci';
-import { Domain } from '../src/stark/math';
-import { commitTree, extend, run } from '../src/stark/plan';
+import { Domain, inv, type Q } from '../src/stark/math';
+import { commitTree, extend, run, type Grind, type SampleColumn } from '../src/stark/plan';
 
 test('async prover preserves CPU bytes, validates inputs and releases resources', async () => {
   const air = WideFibonacciEval.create(4, 4);
@@ -47,7 +50,7 @@ test('device lifecycle model preserves CPU results on capacity limits and scoped
     async popErrorScope() { return --scopes && oom ? { message: 'out of memory' } : null; },
     destroy() { destroyed++; },
   };
-  const info = { isFallbackAdapter: true };
+  const info = { isFallbackAdapter: true, description: '' };
   const gpu = { async requestAdapter() { return { info, async requestDevice() { return device; } }; } };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { gpu } });
   try {
@@ -55,6 +58,11 @@ test('device lifecycle model preserves CPU results on capacity limits and scoped
     expect(fallback.backend).toBe('cpu');
     fallback.close();
     info.isFallbackAdapter = false;
+    info.description = 'SwiftShader Device';
+    const software = await createProver();
+    expect(software.backend).toBe('cpu');
+    software.close();
+    info.description = '';
     const tree = () => commitTree(3, new Map([[3, () => new Uint32Array(17)]]));
     const expected = run(tree()).root;
     for (const required of [false, true]) {
@@ -104,4 +112,114 @@ test('host AIR tiles wrap the previous row across tile boundaries and scatter by
   expect(ok).toBeTrue();
   expect(start).toBe(n);
   for (const [h, col] of cols.entries()) expect([...out[h]!]).toEqual([col[n - 1]!, ...col.slice(0, -1)]);
+});
+
+test('resident samples share one basis and split columns at binding and workgroup limits', async () => {
+  const low: Q[] = [[0, 1, 2, 3], [1, 2, 3, 4], [2, 3, 4, 5], [3, 4, 5, 6]];
+  for (const [limit, maxGroups] of [[28, 64], [1024, 3]] as const) {
+    const columns: SampleColumn[] = [8, 20, 4].map((length, k) => ({
+      poly: Uint32Array.from({ length }, (_, i) => 100 * k + i),
+    }));
+    const batches: number[] = [];
+    await sampleResident(low, columns, limit, maxGroups, async (kind, result, basis, passes, count, _, copies) => {
+      const blocks = result.length / 4;
+      batches.push(blocks);
+      expect(kind).toBe(7);
+      expect(count).toBe(1);
+      expect(passes).toEqual([[blocks * 128, low.length, 0, 0]]);
+      expect([...basis]).toEqual(low.flat());
+      let at = 0;
+      for (const [poly, start, offset, length] of copies!) {
+        expect(offset).toBe(basis.length + at);
+        result.set(poly.subarray(start, start + length), at);
+        at += length;
+      }
+      expect(at).toBe(result.length);
+    });
+    expect(batches).toEqual([3, 3, 2]);
+    for (const { poly, blocks } of columns) expect(blocks).toEqual(poly);
+  }
+  const invalid = [{ poly: Uint32Array.of(1) }];
+  await rejects(sampleResident(low, invalid, 19, 4, async () => {}), /insufficient/);
+  await rejects(sampleResident(low, invalid, 20, 4, async () => {}), /incomplete/);
+});
+
+test('proof-of-work batches advance the high word and retain the first hit', async () => {
+  const n = 2 ** 31;
+  const job: Grind = { kind: 'grind', n, bits: 32, digest: new Uint8Array(32).fill(1) };
+  const ranges: number[][] = [];
+  await grindBatches(job, async (_, hit, digest, [params]) => {
+    expect([...digest]).toEqual(Array(8).fill(0x01010101));
+    ranges.push(params!);
+    if (ranges.length === 3) hit[0] = n - 17;
+  });
+  expect(ranges).toEqual([[n, 0, 0, 0xffffffff], [n, 0, n, 0xffffffff], [n, 1, 0, 0xffffffff]]);
+  expect(job.nonce).toBe(2n ** 32n + 17n);
+  await rejects(grindBatches(job, async () => {}, 1), /nonce exhausted/);
+});
+
+test('unshifted constraints pack weights once and respect per-coset reciprocals', async () => {
+  const n = 256, block = n / 2, cols = [new Uint32Array(n).fill(9)];
+  const bytecode = Uint32Array.of(0, 0, 0, 1, 9, 0, 3, 0, 1);
+  const weights: Q[] = [[1, 2, 3, 4]], out = weights[0]!.map(() => new Uint32Array(n));
+  const job = { kind: 'air' as const, n, block, cols, out, bytecode, weights, constraints: [2],
+    inverse: (i: number) => i + 1 };
+  let count = 0;
+  expect(await compute(job, 4096, false, async (_, result, input, [pass]) => {
+    expect([...input.subarray(0, 15)]).toEqual([1 + block * count, ...bytecode, 2, ...weights[0]!]);
+    expect(input.subarray(15)).toEqual(cols[0]!.subarray(0, block));
+    expect(pass!.slice(0, 3)).toEqual([block, 10, 15]);
+    result.fill(++count);
+  })).toBeTrue();
+  expect(count).toBe(2);
+  expect(out.every(col => col[0] === 1 && col.at(-1) === 2)).toBeTrue();
+  const wide = { ...job, bytecode: new Uint32Array(3 * 65) };
+  expect(await compute(wide, 4096, false, async () => {})).toBeFalse();
+});
+
+test('local FFTs keep normalization and coefficient expansion in the outer passes', () => {
+  const from = new Domain(fftTileLog + 1), to = new Domain(fftTileLog + 3);
+  const passes: Pass[] = [];
+  const twiddles = new Uint32Array(from.size + to.size);
+  const forward = transformPasses(passes, twiddles, 1, from, true);
+  const end = transformPasses(passes, twiddles, forward, to, false, from);
+  expect(passes).toEqual([
+    [from.size, 0, 1, 1, Kernel.LocalTransform],
+    [from.size, from.size / 2, from.size - 1, inv(from.size), Kernel.Transform],
+    [to.size, from.size / 2, forward, 0xffffffff, Kernel.Transform],
+    [to.size, 0, forward + to.size / from.size, 0, Kernel.LocalTransform],
+  ]);
+  let at = 1;
+  for (const table of [...from.backward, ...to.forward.slice(0, from.log).reverse()]) {
+    expect([...twiddles.subarray(at, at + table.length)]).toEqual([...table]);
+    at += table.length;
+  }
+  expect(at).toBe(end);
+});
+
+test('readback respects maxBufferSize for CPU fallback and aligned FRI openings', () => {
+  const a = new Uint32Array(256), b = a.slice(), c = a.slice();
+  const host = new Uint32Array(1024);
+  const saved = new Map([[a, { stride: 1 }], [b, { stride: 1 }], [c, { stride: 1 }]]);
+  const cols: Uint32Array[] = [host, a, a, b, c];
+  const batches = [...readbackBatches(cols, saved, 2048)];
+  expect(batches.map(batch => batch.bytes)).toEqual([2048, 1024]);
+  expect(batches.flatMap(batch => batch.parts.map(([v]) => cols.indexOf(v)))).toEqual([1, 3, 4]);
+  expect(() => [...readbackBatches(cols, saved, 512)]).toThrow('device limit');
+
+  const packed = new Uint32Array(1024);
+  saved.set(packed, { stride: 4 });
+  const open = { max: 9, qs: [0, 42, 254, 256, 511] };
+  const blocks = [...readbackBatches([a, packed], saved, 4096, open)];
+  expect(blocks.map(batch => batch.bytes)).toEqual([3072, 2048]);
+  expect(blocks.flatMap(batch => batch.parts.map(([, i, n]) => [i, n])))
+    .toEqual([[0, 128], [128, 128], [0, 512], [512, 512]]);
+  expect([...readbackBatches([host], saved, 4096)]).toEqual([]);
+});
+
+test('retaining a tile requires space for each full destination', () => {
+  const a = new Uint32Array(256), b = new Uint32Array(1024);
+  const copies: Copy[] = [[a, 0, 0, 128], [b, 512, 128, 128]];
+  expect(residentCopies(copies, 4096)).toBe(copies);
+  expect(residentCopies(copies, 2048)).toEqual([]);
 });
