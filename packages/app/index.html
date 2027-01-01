@@ -1,12 +1,121 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TsTwo App</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f8fa">
+  <meta name="description" content="Execute Cairo Zero in WebAssembly, compare TStwo CPU and GPU proving times, and verify each proof locally against its Rust reference.">
+  <title>Cairo benchmarks · TStwo</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./lab.css">
 </head>
 <body>
-  <div id="app"></div>
-  <script type="module" src="./index.ts"></script>
+  <svg aria-hidden="true" style="display:none">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+    <symbol id="gpu" viewBox="0 0 24 24"><path d="M2 5h20v13H2zM5 18v3h8v-3M5 9h3m-3 3h3m-3 3h3"/><circle cx="15.5" cy="11.5" r="3.5"/></symbol>
+    <symbol id="icon-lanes" viewBox="0 0 24 24"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+    <symbol id="adjust" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><path d="M3 3v18h18M7 5h13v2H7zM7 11h9v2H7zM7 17h5v1H7z"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap nav">
+      <div class="brand"><img src="./mark.svg" alt="" width="33" height="33">TStwo</div>
+      <nav>
+        <button id="about"><svg><use href="#book"/></svg>Methodology</button>
+        <a href="https://github.com/teddyjfpender/tstwo/tree/codex/prover-throughput" target="_blank" rel="noopener">GitHub <svg><use href="#arrow"/></svg></a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="intro">
+        <div class="eyebrow">Browser benchmark lab</div>
+        <h1>Cairo proof benchmarks</h1>
+        <p>Run Cairo in WebAssembly and compare CPU and GPU proving times on your device.</p>
+        <div class="device" id="device">
+          <span><svg><use href="#monitor"/></svg><span id="browser">Browser</span></span>
+          <span><svg><use href="#cpu"/></svg><span id="threads"></span></span>
+          <span><i id="gpu-dot"></i><span id="gpu-state">Checking WebGPU</span></span>
+        </div>
+      </div>
+      <svg id="mesh" viewBox="0 0 450 206" aria-hidden="true"></svg>
+    </section>
+    <div class="grid">
+      <section class="card settings">
+        <h2><svg><use href="#adjust"/></svg>Configuration</h2>
+        <form id="config">
+          <fieldset id="controls">
+            <label for="program">Program</label>
+            <select id="program"></select>
+            <div class="label" id="backend-title">Backends</div>
+            <div class="checks" role="group" aria-labelledby="backend-title">
+              <label><svg><use href="#cpu"/></svg>WASM SIMD <input name="backend" type="checkbox" value="simd" checked></label>
+              <label><svg><use href="#icon-lanes"/></svg>Parallel SIMD <input name="backend" type="checkbox" value="parallel" checked></label>
+              <label><svg><use href="#gpu"/></svg>WebGPU + SIMD <input name="backend" type="checkbox" value="webgpu" disabled></label>
+            </div>
+            <div id="limitations" class="fine" hidden></div>
+            <div class="twos">
+              <label>SIMD lanes<select id="lanes"><option>2</option><option>4</option><option>8</option></select></label>
+              <label>Runs per test<select id="runs"><option>1</option><option selected>3</option><option>5</option></select></label>
+            </div>
+          </fieldset>
+          <button type="submit" id="start"><span class="play"></span><span id="action">Run benchmarks</span></button>
+          <p class="fine" id="estimate">Tests run locally, one at a time.</p>
+        </form>
+      </section>
+      <section class="card results" aria-labelledby="heading">
+        <div class="title">
+          <h2 id="heading"><svg><use href="#chart"/></svg>Results</h2>
+          <button id="export" title="Export local results as JSON" disabled><svg><use href="#download"/></svg>Export JSON</button>
+        </div>
+        <div class="run" id="live" hidden>
+          <div><strong id="run-title"></strong><span id="progress" class="numbers"></span></div>
+          <progress id="bar"></progress>
+          <p class="fine" id="status" role="status"></p>
+        </div>
+        <div class="report">
+          <div class="source"><span id="origin"></span><select id="view" aria-label="Program to display" hidden></select></div>
+          <div class="subheading">
+            <div><h3>Proving time</h3><span class="fine" id="basis">Lower is better</span></div>
+            <div class="switch" role="group" aria-label="Proof timing">
+              <button id="cold" aria-pressed="false">Cold</button><button id="warm" aria-pressed="true">Warm</button>
+            </div>
+          </div>
+          <div id="chart-area"></div>
+          <div id="breakdown">
+            <div class="details-heading"><h3>Timing breakdown</h3><span id="verified"></span></div>
+            <div class="table-scroll">
+              <table><thead><tr><th>Backend</th><th>VM</th><th>Prove</th><th>Verify</th></tr></thead><tbody id="times"></tbody></table>
+            </div>
+            <details id="proof"><summary>Proof details</summary><div id="metadata"></div></details>
+          </div>
+          <div id="failures" role="alert"></div>
+        </div>
+      </section>
+    </div>
+    <noscript>This benchmark requires JavaScript and WebAssembly SIMD.</noscript>
+  </main>
+  <footer class="wrap">
+    <span>Cairo VM C × TStwo</span>
+    <span><a href="/bench/cairo-vm-c-LICENSE.txt">VM license</a> · <a href="/bench/tstwo-LICENSE.txt">Prover license</a></span>
+  </footer>
+  <dialog id="method">
+    <form method="dialog"><button aria-label="Close">×</button></form>
+    <h2>How the benchmark works</h2>
+    <p>Each program runs in a fresh worker for each backend. The C virtual machine executes the compiled Cairo Zero program in WebAssembly. TStwo then proves the VM output. All inputs and results stay in this browser.</p>
+    <h3>Cold and warm timings</h3>
+    <p>Cold is the first proof, including public table preparation. Warm is the median of all later calls in that worker. Each call uses a fresh VM. Downloads, worker startup, kernel initialization and the GPU adapter request are outside the timers.</p>
+    <h3>What gets checked</h3>
+    <p>The verification timer includes an independent TypeScript replay. Each serialized proof must also match the pinned Rust byte length and SHA-256 digest. Digest checks run outside the timers. These are experimental interoperability settings with 18 queries and 8 final proof-of-work bits.</p>
+    <h3>Choosing a backend</h3>
+    <p>WASM SIMD uses one lane. Parallel SIMD and WebGPU use your selected lane count, including the coordinator. The GPU option requires a hardware adapter. Unsupported backends are skipped or reported as errors.</p>
+    <p>Use a desktop browser with several GiB of available memory. Close other heavy tabs and keep this tab active. A full suite on one SIMD lane may take several minutes. Stop a run to release its worker.</p>
+    <a href="https://github.com/teddyjfpender/tstwo/blob/codex/prover-throughput/BROWSER.md" target="_blank" rel="noopener">Read the benchmark guide ↗</a>
+  </dialog>
+  <script type="module" src="./lab.ts"></script>
 </body>
-</html> 
+</html>
