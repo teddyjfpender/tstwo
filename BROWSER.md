@@ -56,10 +56,10 @@ in browsers and may exceed browser limits. Existing Cairo hint restrictions appl
 Try the [benchmark lab](https://tstwo-benchmarks.vercel.app) on your own
 device. The [scaling view](https://tstwo-benchmarks.vercel.app/?sweep=fib)
 compares proving time, steps proved per second, VM time, verification time,
-proof size and VM steps across input sizes. It includes browser versions of
-all nine [Stwo book benchmarks](https://tstwo-benchmarks.vercel.app/?sweep=fib&source=book).
-Select the Stwo book CPU value to find the same input in the July 2025 report.
-The published runs use different hardware, programs and proof settings.
+proof size and VM steps across input sizes. All nine scaling workloads run
+locally across the full 88 input sizes. Select **First 3 sizes** for a shorter
+sweep or pick both ends of the input range. Large inputs run in parts and
+the chart shows totals after every part of that input has verified.
 The [site guide](packages/app/README.md) explains the input ranges, three
 additional Bitwise sweeps, seven standard programs, checks and JSON export.
 

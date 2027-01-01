@@ -21,9 +21,10 @@ for measured results and limitations.
 
 **[Run the browser benchmarks](https://tstwo-benchmarks.vercel.app)** to compare
 single-lane SIMD, parallel SIMD and hardware WebGPU as inputs grow.
-Run the nine [Stwo book workloads](https://tstwo-benchmarks.vercel.app/?sweep=fib)
-in the C VM compiled to WebAssembly, then explore the
-[published CPU results](https://tstwo-benchmarks.vercel.app/?sweep=fib&source=book).
+Run nine workloads across 88 selectable input sizes in the C VM compiled to
+WebAssembly. Start with a [three-size Fibonacci sweep](https://tstwo-benchmarks.vercel.app/?sweep=fib&max=131072).
+Every chart starts empty and fills with measurements from the current tab.
+Large inputs use multiple independently verified proofs per run.
 The lab also includes three Bitwise sweeps and seven standard Cairo Zero
 programs with pinned Rust references. Each browser result undergoes independent
 TypeScript replay before it appears.

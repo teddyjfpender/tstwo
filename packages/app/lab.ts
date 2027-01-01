@@ -209,13 +209,13 @@ function render() {
     const plot = browserPlot(samples, program.value, shown, field, enabled, selectedSizes());
     const empty = active ? 'Waiting for the first verified result…' : samples.length ? 'No measurements for this phase' :
       !plan.length ? 'Select a backend' : 'Run sweep to measure ' + metrics[field].toLowerCase();
+    const long = !active && totalProofs(plan) >= 200;
+    const hint = long ? (selectedSizes().length === axis.sizes.length ?
+      'Full runs can take hours. Choose First 3 sizes for a shorter sweep.' :
+      'This range may take hours. Narrow it for a shorter run.') :
+      'Each point appears as soon as its run is verified.';
     drawScalePlot(plot, program.value, shown, field, s => showProof(s, source),
-      logScale.getAttribute('aria-pressed') === 'true', empty);
-    if (!samples.length && !active && plan.length) {
-      get('takeaway').textContent = totalProofs(plan) >= 300 ?
-        'Long sweep. Choose First 3 sizes for a quicker run.' :
-        'Each point is a verified run on this device.';
-    }
+      logScale.getAttribute('aria-pressed') === 'true', { empty, hint });
   } else drawChart(samples, id, shown, enabled);
   historyRows();
   get('failures').hidden = failures.length === 0;

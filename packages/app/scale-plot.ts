@@ -84,7 +84,7 @@ function symbol(series: Series, r: number) {
 let resize: ResizeObserver | undefined;
 
 export function drawScalePlot(data: Plot, axis: string, phase: Mode, metric: Metric,
-  inspect: (sample: Sample) => void, logarithmic: boolean, empty: string) {
+  inspect: (sample: Sample) => void, logarithmic: boolean, message: { empty: string; hint: string }) {
   const chart = document.getElementById('chart-area')!;
   const { title, unit } = experiment(axis)!;
   const { sizes, series, newest } = data;
@@ -119,7 +119,7 @@ export function drawScalePlot(data: Plot, axis: string, phase: Mode, metric: Met
   if (!points.length) {
     const text = document.createElement('span');
     text.className = 'scale-empty';
-    text.textContent = empty;
+    text.textContent = message.empty;
     plot.append(text);
   }
   const describe = (p: Point, s: Series) => s.name + ', ' + inputName(axis, p.size) + ', ' + formatPoint(p, metric, 'exact') +
@@ -131,7 +131,7 @@ export function drawScalePlot(data: Plot, axis: string, phase: Mode, metric: Met
       const p = s.values[index];
       return measured(p) ? [{ p, s }] : [];
     });
-    if (!results.length) return 'Each point appears as soon as its run is verified.';
+    if (!results.length) return message.hint;
     const prefix = 'At ' + inputName(axis, sizes[index]!) + ', ';
     const samePhase = results.every(({ p }) => (p.sample.run === 1) === (results[0]!.p.sample.run === 1));
     if (!samePhase) return 'Latest includes cold and warm runs. Select a phase to compare.';
