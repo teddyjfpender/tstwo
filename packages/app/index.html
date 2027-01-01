@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f7f8fa">
-  <meta name="description" content="Execute Cairo Zero in WebAssembly, compare TStwo CPU and GPU proving times, and verify each proof locally against its Rust reference.">
+  <meta name="description" content="Run Cairo Zero in WebAssembly, compare CPU and GPU proving times, and see how verified TStwo proofs scale with input size.">
   <title>Cairo benchmarks · TStwo</title>
   <link rel="icon" href="./mark.svg">
   <link rel="stylesheet" href="./lab.css">
@@ -20,6 +20,7 @@
     <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
     <symbol id="adjust" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
     <symbol id="chart" viewBox="0 0 24 24"><path d="M3 3v18h18M7 5h13v2H7zM7 11h9v2H7zM7 17h5v1H7z"/></symbol>
+    <symbol id="line" viewBox="0 0 24 24"><path d="M3 3v18h18M6 16l5-6 4 3 6-9"/></symbol>
   </svg>
   <header>
     <div class="wrap nav">
@@ -38,10 +39,14 @@
   <main class="wrap">
     <section class="hero">
       <div class="intro">
-        <h1>Cairo proof benchmarks</h1>
+        <h1>Cairo <span>proof </span>benchmarks</h1>
         <p id="estimate" role="status">Compare proving times locally on this device.</p>
       </div>
       <svg id="mesh" viewBox="0 0 450 206" aria-hidden="true"></svg>
+      <div class="tabs" role="group" aria-label="Benchmark mode">
+        <button id="compare" aria-pressed="true"><svg><use href="#chart"/></svg>Compare</button>
+        <button id="scaling" aria-pressed="false"><svg><use href="#line"/></svg>Scaling</button>
+      </div>
       <button id="settings-toggle" aria-controls="settings" aria-expanded="false" aria-label="Configure benchmarks"><svg><use href="#adjust"/></svg></button>
       <button type="submit" form="config" id="start"><span class="play"></span><span id="action">Run benchmarks</span></button>
     </section>
@@ -53,7 +58,7 @@
         </div>
         <form id="config">
           <fieldset id="controls">
-            <label for="program">Program</label>
+            <label for="program" id="program-label">Program</label>
             <select id="program"></select>
             <div class="label" id="backend-title">Backends</div>
             <div class="checks" role="group" aria-labelledby="backend-title">
@@ -63,7 +68,7 @@
             </div>
             <div class="twos">
               <label>SIMD lanes<select id="lanes"><option>2</option><option>4</option><option>8</option></select></label>
-              <label>Runs per test<select id="runs"><option>1</option><option selected>3</option><option>5</option></select></label>
+              <label>Runs per test<select id="runs"><option>1</option><option>2</option><option selected>3</option><option>5</option></select></label>
             </div>
             <div id="limitations" class="fine" hidden></div>
           </fieldset>
@@ -71,7 +76,14 @@
       </section>
       <section class="card results" aria-label="Backend comparison">
         <div class="title">
-          <h2><svg><use href="#chart"/></svg>Proving time</h2>
+          <h2 id="chart-title"><svg><use href="#chart"/></svg>Proving time</h2>
+          <select id="metric" aria-label="Scaling metric" hidden>
+            <option value="proveMs">Proving time</option>
+            <option value="verifyMs">Verification time</option>
+            <option value="vmMs">VM time</option>
+            <option value="bytes">Proof size</option>
+            <option value="steps">VM steps</option>
+          </select>
           <div class="switch" role="group" aria-label="Proof timing">
             <button id="latest" aria-pressed="false">Latest</button>
             <button id="cold" aria-pressed="false">Cold</button>
@@ -79,7 +91,12 @@
           </div>
         </div>
         <div class="report">
-          <div class="source"><span id="origin"></span><select id="view" aria-label="Program to compare" hidden></select><span class="fine" id="basis"></span></div>
+          <div class="source">
+            <span id="origin"></span>
+            <select id="view" aria-label="Program to compare" hidden></select>
+            <span class="fine" id="basis"></span>
+            <button id="log-scale" aria-pressed="false" aria-label="Logarithmic vertical axis" hidden>Log Y</button>
+          </div>
           <div id="chart-area"></div>
         </div>
       </section>
@@ -92,7 +109,7 @@
       </div>
       <div class="run" id="live" hidden>
         <span id="run-title"></span><span id="status" role="status"></span><span id="progress"></span>
-        <progress id="bar"></progress>
+        <progress id="bar" aria-label="Benchmark progress"></progress>
       </div>
       <button id="failures" hidden></button>
       <div class="table-area" id="table-area">
@@ -119,8 +136,11 @@
     <p>Each program runs in a fresh worker for each backend. The C virtual machine executes the compiled Cairo Zero program in WebAssembly. TStwo then proves the VM output. All inputs and results stay in this browser.</p>
     <h3>Latest, cold and warm timings</h3>
     <p>Latest shows the most recent proof for each backend. Cold is the first proof, including public table preparation. Warm is the median of all later calls in that worker. Each call uses a fresh VM. Downloads, worker startup, kernel initialization and the GPU adapter request are outside the timers.</p>
+    <h3>Scaling with input size</h3>
+    <p>Each sweep varies one property of the Bitwise program. Executed code adds instructions before the return. Padded program adds unused data after it. Bitwise loop changes the iteration count in the same 52 words. Each size starts a fresh worker per backend.</p>
+    <p>Input size uses a base-2 logarithmic axis. Slide across the chart to compare backends. Select a point to inspect a proof. For a median between two measurements, the nearest actual run opens. The <a href="https://github.com/zksecurity/stwo-book/tree/c2db2af18d87abb3f944a53d8c06e7b0f169c67f/src/benchmarks" target="_blank" rel="noopener">Stwo book charts ↗</a> inspired this view.</p>
     <h3>What gets checked</h3>
-    <p>The verification timer includes an independent TypeScript replay. Each serialized proof must also match the pinned Rust byte length and SHA-256 digest. Digest checks run outside the timers. These are experimental interoperability settings with 18 queries and 8 final proof-of-work bits.</p>
+    <p>Every proof undergoes an independent TypeScript replay. The seven standard programs also have pinned Rust byte lengths and SHA-256 digests. Generated sizes use the first verified proof for that input to check later runs and other backends. Digest checks run outside the timers. These are experimental interoperability settings with 18 queries and 8 final proof-of-work bits.</p>
     <h3>Choosing a backend</h3>
     <p>WASM SIMD uses one lane. Parallel SIMD and WebGPU use your selected lane count, including the coordinator. The GPU option requires a hardware adapter. Unsupported backends are skipped or reported as errors.</p>
     <p>Use a desktop browser with several GiB of available memory. Close other heavy tabs and keep this tab active. A full suite on one SIMD lane may take several minutes. Stop a run to release its worker.</p>

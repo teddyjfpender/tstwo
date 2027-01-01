@@ -1,4 +1,5 @@
 import type { Backend, BenchmarkResult } from './protocol';
+import { sweepPoint, sweeps } from './sweep';
 
 export const names = {
   simd: 'WASM SIMD',
@@ -17,6 +18,14 @@ export const fixtures = new Map([
 ]);
 export type Sample = BenchmarkResult & { id: string; backend: Backend };
 export type Failure = { id: string; backend: Backend; message: string };
+
+/** Put size first so narrow history columns retain the changing quantity. */
+export function fixtureName(id: string) {
+  const point = sweepPoint(id);
+  if (!point) return fixtures.get(id) ?? id;
+  const { title, unit } = sweeps[point.axis]!;
+  return point.size.toLocaleString('en-US') + ' ' + (point.size === 1 ? unit.slice(0, -1) : unit) + ' · ' + title;
+}
 
 export function median(samples: number[]) {
   if (!samples.length) throw Error('Missing benchmark samples');

@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { laneCount, median, summaries, type Sample } from './measurements';
+import { fixtureName, laneCount, median, summaries, type Sample } from './measurements';
+
+test('the history and proof labels distinguish program length from execution count', () => {
+  expect(fixtureName('bitwise-linear-32768')).toBe('32,768 words · Executed code');
+  expect(fixtureName('bitwise-words-32768')).toBe('32,768 words · Padded program');
+  expect(fixtureName('bitwise-iterations-1')).toBe('1 iteration · Bitwise loop');
+  expect(fixtureName('bitwise-iterations-512')).toBe('512 iterations · Bitwise loop');
+  expect(fixtureName('bitwise')).toBe('Bitwise');
+});
 
 test('medians keep fixtures, backends and initial public preparation separate', () => {
   const sample: Sample = {

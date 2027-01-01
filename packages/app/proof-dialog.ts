@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
-import { fixtures, names, type Sample } from './measurements';
+import { fixtureName, names, type Sample } from './measurements';
+import { sweepPoint } from './sweep';
 import './proof-dialog.css';
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
@@ -24,7 +25,7 @@ export function showProof(sample: Sample, origin: string): void {
         event.clientY < box.top || event.clientY > box.bottom) dialog.close();
   };
 
-  const title = node('h2', fixtures.get(sample.id) ?? sample.id);
+  const title = node('h2', fixtureName(sample.id));
   title.id = 'proof-title';
   const run = sample.run === 1 ? 'Cold' : 'Warm';
   dialog.append(close, node('div', origin, 'proof-source'), title,
@@ -82,7 +83,7 @@ export function showProof(sample: Sample, origin: string): void {
   copy.onclick = () => { void copyHash(); };
   const hash = node('div', '', 'proof-hash');
   const label = node('div', 'SHA-256', 'proof-line');
-  label.append(node('span', '✓ Rust match'), copy);
+  label.append(node('span', sweepPoint(sample.id) ? '✓ Replay verified' : '✓ Rust match'), copy);
   hash.append(label, digest);
   const body = node('div', '', 'proof-body');
   body.append(timing, facts, hash);

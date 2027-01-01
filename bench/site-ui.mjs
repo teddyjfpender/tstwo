@@ -9,15 +9,22 @@ async function reply({ data: { id, backend, lanes, runs } }) {
   if (id === 'all_opcode_components')
     return postMessage({ type: 'progress', stage: 'Waiting for cancellation', run: 1 });
   if (backend === 'webgpu') return postMessage({ type: 'error', message: 'Device lost' });
+  const pause = () => new Promise(resolve => { self.onmessage = resolve; });
+  const words = id.startsWith('bitwise-linear-') ? Number(id.split('-').at(-1)) : 0;
+  const mismatch = id === 'bitwise-iterations-1' && backend === 'simd';
+  if (words === 64 || (id === 'bitwise-iterations-2' && backend === 'simd')) {
+    postMessage({ type: 'progress', stage: 'Running Cairo VM', run: 1 });
+    await pause();
+  }
   for (let run = 1; run <= runs; run++) {
     postMessage({
-      type: 'result', run, lanes, vmMs: 1.2345, proveMs: [888, 14.125, 16.125, 15, 15.25][run - 1],
-      verifyMs: 0.456, steps: 42, bytes: 128, sha256: 'a'.repeat(64), upload: 0, readback: 0,
+      type: 'result', run, lanes, vmMs: 1.2345, proveMs: words || [888, 14.125, 16.125, 15, 15.25][run - 1],
+      verifyMs: 0.456, steps: words ? 673 + (words - 52) / 2 : 42, bytes: 128,
+      sha256: (mismatch ? 'b' : 'a').repeat(64), upload: 0, readback: 0,
     });
-    // Pause after each of the first two proofs. The UI must update while
-    // the worker is still alive, regardless of the speed of the CI host.
-    if (backend === 'parallel' && run <= 2)
-      await new Promise(resolve => { self.onmessage = resolve; });
+    // Keep the worker alive after the first two results so a slow CI
+    // host cannot hide a UI that waits for all proofs before rendering.
+    if ((id === 'bitwise' && backend === 'parallel' && run <= 2) || words === 64 || words === 256) await pause();
   }
   postMessage({ type: 'done' });
 }
@@ -29,7 +36,9 @@ async function fits(page, width, height) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const bounds = await page.evaluate(() => {
     const { scrollWidth, scrollHeight } = document.documentElement;
-    const clipped = ['#start', '#chart-area', '#older', '#newer'].filter(selector => {
+    const controls = ['#start', '.tabs', '#chart-area', '#older', '#newer'];
+    if (document.querySelector('.scale-plot')) controls.push('.scale-plot svg', '.scale-legend');
+    const clipped = controls.filter(selector => {
       const rect = document.querySelector(selector).getBoundingClientRect();
       return !rect.width || !rect.height || rect.left < 0 || rect.top < 0 ||
         rect.bottom > innerHeight + 1 || rect.right > innerWidth + 1;
@@ -170,8 +179,76 @@ try {
   assert(await page.isHidden('#failures'));
   assert(await page.isDisabled('#warm'));
   assert.equal(await rows.count(), 1);
+
+  await page.click('#scaling');
+  assert.equal(await page.inputValue('#program'), 'linear');
+  const marks = page.locator('#chart-area .scale-plot g[role="button"]');
+  const point = key => page.locator(`#chart-area .scale-plot g[role="button"][data-key="${key}"]`);
+  await marks.first().waitFor();
+  assert.match(await page.innerText('#origin'), /Reference/);
+  const linearLabel = await page.getAttribute('#chart-area', 'aria-label');
+  await page.selectOption('#program', 'words');
+  assert.notEqual(await page.getAttribute('#chart-area', 'aria-label'), linearLabel);
+  await page.selectOption('#program', 'linear');
+  await page.click('#log-scale');
+  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'log');
+  await page.click('#log-scale');
+  assert.equal(await page.getAttribute('.scale-plot', 'data-y-scale'), 'linear');
+  await fits(page, 320, 568);
+  await fits(page, 1280, 720);
+  await page.selectOption('#runs', '1');
+  await page.click('#start');
+  await page.waitForFunction(() => window.jobs.at(-1).job.id === 'bitwise-linear-64');
+  assert.equal(await marks.count(), 0, 'Reference points leaked into local results');
+  assert.equal(await rows.count(), 0);
+  await page.evaluate(() => window.advance());
+  const first = point('64-simd');
+  await first.waitFor();
+  assert.equal(await marks.count(), 1);
+  assert.equal(await rows.count(), 1);
+  assert.equal(await page.evaluate(() => window.jobs.at(-1).stopped), false);
+  for (const [metric, value] of [
+    ['verifyMs', '0.456 ms'], ['vmMs', '1.2345 ms'], ['bytes', '128 B'], ['steps', '679'], ['proveMs', '64 ms'],
+  ]) {
+    await page.selectOption('#metric', metric);
+    assert((await first.getAttribute('aria-label')).includes(value), 'Wrong chart value for ' + metric);
+  }
+  await page.evaluate(() => window.advance());
+  await point('256-simd').waitFor();
+  assert.equal(await marks.count(), 2);
+  assert.equal(await page.textContent('#count'), '2');
+  assert.match(await first.getAttribute('aria-label'), /64 words/);
+  assert.match(await point('256-simd').getAttribute('aria-label'), /256 ms/);
+  await first.press('Enter');
+  await details.waitFor();
+  assert.match(await details.innerText(), /Replay verified/i);
+  assert.doesNotMatch(await details.innerText(), /Rust match/i);
+  await page.keyboard.press('Escape');
+  await fits(page, 640, 360);
+  await fits(page, 844, 390);
+  await fits(page, 390, 844);
+  await fits(page, 1280, 720);
+  await page.evaluate(() => window.advance());
+  await page.waitForSelector('#program:enabled');
+  assert.equal(await marks.count(), 7);
+  await point('32768-simd').waitFor();
+
+  // Single-lane SIMD returns a different digest from parallel SIMD at the
+  // first size. The rejected proof must never enter the chart or history.
+  await page.selectOption('#program', 'iterations');
+  await page.check('input[value="parallel"]');
+  await page.click('#start');
+  await page.waitForSelector('#failures');
+  assert.match(await page.innerText('#failures'), /Proof differs across backends/);
+  assert.equal(await page.textContent('#count'), '10');
+  assert.equal(await marks.count(), 10);
+  await point('1-parallel').waitFor();
+  assert.equal(await point('1-simd').count(), 0);
+  if (await page.isDisabled('#program')) await page.click('#start');
+  await page.click('#compare');
+  assert.equal(await page.locator('#chart-area .scale-plot').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS responsive benchmark controls, live proofs, pagination, cancellation and JSON export');
+  console.log('PASS responsive controls, live proofs, scaling curves, digest checks, pagination, cancellation and JSON export');
 } finally {
   server?.httpServer.close();
   await browser.close();
