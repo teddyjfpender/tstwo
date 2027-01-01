@@ -19,6 +19,12 @@ WebAssembly SIMD acceleration is optional. The standalone Cairo path executes co
 proves in TypeScript. Rust provides a separate interoperability oracle. See the [compatibility and performance report](PROVER_IMPLEMENTATION_SUMMARY.md)
 for measured results and limitations.
 
+**[Run the browser benchmarks](https://tstwo-benchmarks.vercel.app)** to compare
+single-lane SIMD, parallel SIMD and hardware WebGPU on seven Cairo Zero
+programs. Each program runs in the C VM compiled to WebAssembly. The site
+checks each result against Rust and exports timings locally.
+See the [benchmark app guide](packages/app/README.md) to run it yourself.
+
 For browser proving, start with the [WebGPU and SIMD worker setup](BROWSER.md#cairo-browser-acceleration).
 The [hardware results](BROWSER.md#hardware-webgpu-measurements) compare each
 backend against its previous implementation on the same machine.

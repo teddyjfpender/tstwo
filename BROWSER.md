@@ -9,8 +9,11 @@ variable time. Avoid using it for secret keys.
 
 Run `bun install --frozen-lockfile` and `bun run build:browser`. Serve
 `kernels/target/browser` from HTTPS or localhost. Use `core/src/compact.js`
-for STARKs, `core/index.js` for the larger API including GKR, or
-`cairo/browser.js` for the supported compiled Cairo programs. For optional SIMD
+for STARKs, `core/src/verify.js` for verification without GPU shaders,
+`core/index.js` for the larger API including GKR, or `cairo/browser.js` for
+supported compiled Cairo programs. Each independently built browser module
+has its own kernel registry. Enable kernels through the module you prove with.
+For optional SIMD
 run `bun run build:kernels` and serve `kernels/target/stwo.wasm` alongside the modules.
 Use a dedicated module worker for CPU-heavy proofs. Instantiate the prover once
 per worker. Keep the inputs and AIR immutable until the promise settles.
@@ -50,9 +53,13 @@ in browsers and may exceed browser limits. Existing Cairo hint restrictions appl
 
 ## Cairo browser acceleration
 
+Try the [benchmark lab](https://tstwo-benchmarks.vercel.app) on your own
+device. The [site guide](packages/app/README.md) describes the seven
+programs, the independent replay check and the JSON export.
+
 On the [measured Apple silicon machine](#hardware-webgpu-measurements),
-hardware WebGPU with four or eight WASM SIMD lanes gave the fastest
-all-opcode proofs. The lanes handle CPU work such as lookup generation alongside
+hardware WebGPU with four WASM SIMD lanes had the lowest median for
+all-opcode proofs in the lane sweep. The lanes handle lookup generation alongside
 the GPU. The default prover uses hardware WebGPU when available and
 falls back to CPU execution when it detects a software adapter. Measure
 the combination on the target device before choosing a worker count.
@@ -114,9 +121,11 @@ The first proof loads a 4 MiB index and reconstructs the public root. The
 four largest extended columns occupy 240 MiB in the archive. The prover
 reads them one authenticated 1,920-byte page per distinct queried subtree
 and releases the pages after each proof. With 18 queries this takes at most
-34,560 bytes of page data. The retained public data includes about 32 MiB
-of smaller inputs, 95 MiB of their coefficients and extensions, and 8 MiB
-of tree digests. These figures exclude proof scratch space. A failed index
+34,560 bytes of page data. The retained public data includes about 30 MiB
+of smaller inputs, 89 MiB of their coefficients and extensions, and 8 MiB
+of tree digests. Range and XOR tables share identical columns while keeping
+their original positions in the commitment. These figures exclude device
+buffers and proof scratch space. A failed index
 check leaves the worker ready to retry with a new read. The reader must
 return the exact requested range. A remote range server can observe query
 positions and adds network latency. Prefer local storage.
@@ -228,6 +237,7 @@ bitwise loop has under four million trace cells in total. To compare scaling,
 group by component mix and padded height before using steps as a predictor.
 
 CI checks the Rust digest for three cold four-lane all-opcode proofs and one warm repeat.
+The first worker runs bitwise between the two all-opcode calls.
 The scheduled prover workflow saves the full four-lane sweep on Linux and
 macOS in `results/cairo-scaling.jsonl`. Timings are diagnostic and the checks
 enforce correctness without a speed threshold on shared runners.
@@ -252,7 +262,8 @@ git archive 0ae6e8181c445eb5403647a149bb5a18e94df056 | tar -x -C "$baseline"
 STWO_THREADS=1 bun run build:kernels
 bun run build:browser
 bun run build:public
-export BEFORE="$baseline/kernels/target" CASE=all_opcode_components
+unset TRACE SOFTWARE LOW_MEMORY KERNEL_BUILD BROWSER_BUILD COVERAGE_FILE
+export BEFORE="$baseline/kernels/target" CASE=all_opcode_components RUNS=3 PAIRS=4
 LANES=1 GPU=0 PAIRS=2 bun run bench:cairo:compare > simd-one.json
 LANES=8 GPU=0 bun run bench:cairo:compare > simd-eight.json
 LANES=8 GPU=1 bun run bench:cairo:compare > webgpu-eight.json
@@ -266,20 +277,36 @@ The harness alternates launch order between pairs. By default it runs
 four pairs. Each build gets a fresh browser per pair, with one cold proof
 followed by two warm proofs.
 Set `PAIRS` and `RUNS` to change the sample counts. The harness records
-per-proof durations, median stages and artifact hashes. It rejects mismatched
+per-proof durations, median stages, transfers and artifact hashes. It rejects mismatched
 proofs or browsers and requires a hardware adapter for `GPU=1`. Every run
 checks execution. The seven pinned cases also check the Rust proof digest.
+
+To exercise different programs in one worker, pass a comma-separated list
+to the browser harness. Each round visits the list in order. Only the first
+call is cold. The harness measures `GPUQueue.writeBuffer` uploads on every
+revision and checks them against the prover counters when available.
+
+```sh
+PUBLIC_ARCHIVE=kernels/target/public.bin LANES=8 GPU=1 HARDWARE=1 RUNS=2 \
+  CASE=bitwise,all_opcode_components,poseidon node bench/cairo-browser.mjs
+```
 
 ### Decisions informed by Stwo-zig
 
 - The [packed Cairo evaluator](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/frontends/cairo/proving/air/simd_evaluator.zig)
   informed a shared instruction stream for the scalar and packed evaluators.
-  The WASM interpreter works on up to 64 rows per lane, which bounds the
+  The WASM interpreter works on up to 64 rows per worker tile, which bounds the
   register file independently of trace height. Verification still evaluates
   the constraints at the sampled point.
 - The [fused FFT stages](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/engine/prover/poly/circle/fft_radix8.zig)
-  motivated combining three short strides in SIMD registers. For longer
-  strides each worker owns disjoint offsets across all participating blocks.
+  motivated combining three short strides in SIMD registers. Radix-four
+  stages combine pairs of longer strides on SIMD and WebGPU. Each SIMD
+  worker owns disjoint offsets across all participating blocks.
+- The [twiddle tower](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/engine/prover/poly/twiddle_tower.zig)
+  and [Metal twiddle buffers](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_metal/resident/twiddles.zig)
+  informed the FFT cache. Smaller canonical domains borrow the larger
+  domain's x-coordinate stages. The worker shares at most 48 MiB of CPU
+  twiddles through log size 22. Larger domains belong to one proof.
 - [Metal sessions](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_metal/README.md)
   keep public resources across requests. Here one worker retains the public
   columns and device. The optional 4 MiB level-17 public frontier skips
@@ -289,10 +316,11 @@ checks execution. The seven pinned cases also check the Rust proof digest.
   informed the per-domain descriptors. One invocation applies every sample
   group to a row in protocol order. The CPU uses the same descriptors.
 - [CUDA backend](https://github.com/starknet-innovation/stwo-zig/blob/98a1d626598796a51f50ee7f51bde892068d25e7/src/integrations/cairo_cuda/README.md)
-  motivated bounded device workspaces and fewer round trips. Each packed
-  FRI fold and its first four BLAKE2s levels share one submission. Large
-  folded lines stay on the device and the host receives a frontier. The table scan keeps
-  carries on device across three passes. Table AIR combines each pair
+  motivated bounded device workspaces and fewer round trips. Each WebGPU
+  FRI tile computes a fold, hashes its leaves and builds six parent levels
+  in one submission. Large folded lines stay on the device and the host
+  receives a frontier. The three scan stages keep carries on device.
+  Sparse inputs add an initial scatter. Table AIR combines each pair
   in registers. Equal-height contributions share interpolation.
 
 Inspect deltas of scan, air, quotient, fold, trees, transforms, failures
@@ -306,10 +334,13 @@ The synchronous API and the async prover run the same protocol schedule.
 The async backend keeps large extended columns on the device. It reuses them
 for BLAKE2s commitments, table AIR, sampling, grouped quotients and FRI.
 Scan results feed transforms directly. The AIR pass gathers previous rows
-on device. Folding continues down to 128 rows when inputs are resident.
+on device. With SIMD the default dispatch policy folds resident layers on
+WebGPU through 16,384 output rows, then downloads the line once for the
+remaining CPU folds. Without SIMD, resident folds continue to 128 rows.
 A commitment returns a digest per 64 leaves in resident mode, or per eight
 leaves in streaming mode. The host constructs the upper tree. After drawing
-queries it fetches aligned 128-row blocks to reconstruct missing siblings.
+queries it fetches aligned 64-row blocks to reconstruct missing siblings.
+Packed FRI columns use 128-row blocks for paired openings at shorter heights.
 Keep inputs immutable until the proof finishes.
 
 The CPU handles the public data, witness, sparse fractions, shifted AIR,
@@ -323,14 +354,21 @@ A device failure with live buffers aborts the proof. Discard that session.
 Use `createProver({ lowMemory: true })` to disable retention, cap tree tiles
 at 4,096 leaves and process transforms one column at a time. The default
 trades more live device memory for fewer transfers. `stats.bufferBytes` counts
-pool capacity. `peakResident` is the high-water mark of separately retained
-column bytes. Neither measures driver allocations, host RSS or total VRAM.
-`readBytes` counts bytes copied to the host. The ten `readByStage` counters
+pool capacity. `peakResident` is the high-water mark of proof-local
+column bytes. Two additional caches hold canonical FFT tables
+(`twiddleBytes`) and authenticated public extensions (`publicTableBytes`).
+Each has a 64 MiB cap. Both are disabled in low-memory mode and released
+on close. These counters exclude driver allocations and host memory.
+`uploadBytes` counts host writes to the device. `readBytes` counts bytes
+copied to the host. The ten `readByStage` counters
 cover trees, transforms, AIR, quotients, folds, scans, CPU fallback, openings
-followed by samples and proof of work. `deviceCopies` counts device-side input and save copies.
+followed by samples and proof of work. `deviceCopies` counts bytes copied
+between device buffers for inputs, including cached twiddles.
 Use deltas for cumulative counters across proofs.
 
-The default threshold is 65,536 leaves or extended words. This is a heuristic.
+The default threshold is 65,536 leaves or extended words. With SIMD enabled,
+transforms below 65,536 rows require sixteen times the usual work to justify
+uploading and reading back a batch. This is a heuristic.
 Adjust `threshold` after measuring the device. Known software adapters, unsupported
 shapes, device-limit overflows, small jobs and mapped storage use the CPU.
 With `required: true`, missing devices and GPU errors throw. Individual ineligible
@@ -358,65 +396,83 @@ Use an independent verifier with verifier-owned statement data.
 
 ### Cairo proofs
 
-[Paired browser measurements](bench/measurements/cairo-metal.json) on an
-Apple M5 Max with Chrome 160, using the same local archive, inputs, 18 queries
-and 8 final proof-of-work bits. Both revisions ran the 24-bit interaction
-search. The browser worker timed each call from program execution through
-proof serialization, including the prover's internal checks. The first proof
-includes public preparation. Warm proofs reuse the initialized prover and
-public index, reading 34,560 bytes of authenticated pages per proof in these
-runs. The timer excludes browser startup, WASM initialization, construction
-of the 244 MiB local archive, independent execution replay and digest comparison.
-
-Each row compares the same backend and lane count against [PR #71](https://github.com/teddyjfpender/tstwo/pull/71)
-at `0ae6e81`. Values are median milliseconds per proof. Lower times are better.
+[Paired browser measurements](bench/measurements/cairo-metal.json) compare
+[PR #71](https://github.com/teddyjfpender/tstwo/pull/71) at `0ae6e81`
+with `f6bc443` on an Apple M5 Max running Chrome 160. Each row holds the
+backend and lane count fixed. The largest warm speedup was **8.58×** on
+Poseidon. Values are median milliseconds per proof. Lower times are better.
 
 | Fixture | Backend | Lanes | PR cold | Current cold | Speedup | PR warm | Current warm | Speedup |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| `all_opcode_components` | SIMD | 1 | 8,401.9 | 5,364.8 | 1.57× | 8,037.4 | 4,993.9 | 1.61× |
-| `all_opcode_components` | SIMD | 8 | 2,958.4 | 1,497.0 | 1.98× | 2,615.4 | 1,221.7 | 2.14× |
-| `all_opcode_components` | WebGPU + SIMD | 8 | 1,835.5 | 736.1 | 2.49× | 1,441.6 | 427.3 | 3.37× |
-| `poseidon` | WebGPU + SIMD | 8 | 3,140.2 | 698.2 | 4.50× | 2,768.7 | 417.4 | 6.63× |
-| `mul_mod` | WebGPU + SIMD | 8 | 1,894.1 | 613.1 | 3.09× | 1,447.8 | 388.4 | 3.73× |
-| `bitwise-iterations-4096` | WebGPU + SIMD | 8 | 2,473.5 | 787.6 | 3.14× | 2,048.9 | 554.9 | 3.69× |
+| `all_opcode_components` | SIMD | 1 | 8,576.2 | 4,553.1 | 1.88× | 8,218.7 | 4,319.9 | 1.90× |
+| `all_opcode_components` | SIMD | 8 | 3,866.2 | 1,753.3 | 2.21× | 3,243.2 | 1,488.1 | 2.18× |
+| `all_opcode_components` | WebGPU + SIMD | 8 | 3,353.9 | 1,013.4 | 3.31× | 2,651.9 | 612.0 | 4.33× |
+| `poseidon` | WebGPU + SIMD | 8 | 3,644.5 | 689.9 | 5.28× | 3,003.4 | 350.2 | 8.58× |
+| `mul_mod` | WebGPU + SIMD | 8 | 2,842.3 | 824.5 | 3.45× | 2,332.9 | 512.7 | 4.55× |
+| `bitwise-iterations-4096` | WebGPU + SIMD | 8 | 4,481.1 | 706.6 | 6.34× | 3,570.5 | 437.3 | 8.17× |
 
-For the all-opcode proof, switching from one SIMD lane at `0ae6e81` to
-eight lanes plus WebGPU made cold proofs 11.41× faster and warm proofs
-18.81× faster. That comparison includes the extra parallelism and the GPU.
-With eight lanes and WebGPU on both revisions, the warm gain was 3.37×.
-On the current build, adding WebGPU to eight SIMD lanes made warm proofs
-2.86× faster on this input.
+For all-opcode proofs, moving from one SIMD lane at `0ae6e81` to eight lanes
+plus WebGPU at `f6bc443` gave **13.43× warm** and **8.46× cold**. This includes
+the gain from switching backends and adding CPU lanes. With WebGPU and
+eight lanes on both revisions the warm gain was **4.33×**. Warm GPU
+uploads fell from 771.2 to 22.4 MiB per proof and readback from 13.7 to
+9.2 MiB. The first proof uploaded 106.5 MiB on the current build.
 
-On Poseidon, three stages individually exceeded 10×. The complete proof
-improved by 6.63× warm. These are separate stage medians in milliseconds.
+A second set of pairs compared `f6bc443` with the earlier optimization
+commit `d33a2f4`. Other jobs ran on the same machine during both sets.
+Load varied enough that the same build's warm all-opcode GPU median was
+460.1 ms in this set and 612.0 ms above. Compare within each pair of
+builds. The raw samples and artifact hashes are in `priorComparison`.
 
-| Stage | PR WebGPU | Current WebGPU | Speedup |
+| Fixture | Backend | Lanes | Warm at `d33a2f4` (ms) | Warm at `f6bc443` (ms) | Speedup |
+|---|---|---:|---:|---:|---:|
+| `all_opcode_components` | SIMD | 1 | 7,105.4 | 4,697.9 | 1.51× |
+| `all_opcode_components` | SIMD | 8 | 2,328.8 | 2,073.1 | 1.12× |
+| `all_opcode_components` | WebGPU + SIMD | 8 | 653.0 | 460.1 | 1.42× |
+| `poseidon` | WebGPU + SIMD | 8 | 624.2 | 346.9 | 1.80× |
+
+The following warm Poseidon stage medians measure time between worker
+progress events. A stage can include waits for earlier GPU work. The
+individual medians need not sum to the overall median.
+
+| Stage | PR WebGPU (ms) | Current WebGPU (ms) | Speedup |
 |---|---:|---:|---:|
-| Witness expansion and execution | 888.7 | 83.4 | 10.66× |
-| Lookup generation | 373.7 | 22.7 | 16.49× |
-| Composition and commitment | 816.3 | 64.9 | 12.57× |
+| Execution and witness expansion | 930.6 | 69.9 | 13.32× |
+| Lookup generation | 416.2 | 24.6 | 16.89× |
+| Composition and commitment | 838.8 | 41.4 | 20.27× |
+
+The timer covers the TypeScript VM, proof generation, internal checks
+and serialization. Cold proofs include preparing public data from the
+244 MiB local archive. Warm calls reuse the worker and read 34,560 bytes
+of authenticated pages each. Browser startup, WASM and GPU initialization,
+archive creation, independent replay and digest checks are outside the timer.
+The [browser app](packages/app/README.md) times the C VM separately and
+loads a 4 MiB frontier, so its timings cover a different workload.
 
 Reproduce with the [paired build commands](#comparing-two-builds). The
 eight-lane all-opcode and Poseidon runs used four alternating pairs and
-three calls per process. The one-lane run used `PAIRS=2 RUNS=3`. The final
-two rows used `PAIRS=2 RUNS=2`. Every proof passed execution replay.
-Both builds produced the same proof lengths and SHA-256 digests. All rows
+three calls per process. The one-lane run used `PAIRS=2 RUNS=3`. The
+`mul_mod` and generated cases used `PAIRS=2 RUNS=2`. For the second set,
+substitute `d33a2f4` as the archive revision and use `PAIRS=2 RUNS=2` for
+both CPU configurations. Each build used 18 queries, 24 interaction
+proof-of-work bits and 8 final proof-of-work bits. Every proof passed
+execution replay and matched in length and SHA-256 across builds. All
 except the generated 4,096-iteration case also matched a pinned Rust proof.
 
 ### Choosing a lane count
 
 A separate [lane sweep](bench/measurements/cairo-metal.json) ran the current
 all-opcode prover with hardware WebGPU. Each lane count had four fresh
-browser processes and eight warm calls. Eight lanes had the lowest cold
-median. Four had the lowest warm median, about 2% ahead of eight. The warm
-timings overlap, so test both on the device you plan to use.
+browser processes and eight warm calls. Four lanes had the lowest cold
+and warm medians. Its warm median was within 1% of one lane. The samples
+overlap across all four configurations, so test on the target device.
 
 | SIMD lanes with WebGPU | Cold median (ms) | Warm median (ms) |
 |---:|---:|---:|
-| 1 | 829 | 471 |
-| 2 | 760 | 447 |
-| 4 | 730 | 432 |
-| 8 | 708 | 441 |
+| 1 | 927.2 | 391.1 |
+| 2 | 790.4 | 413.5 |
+| 4 | 726.9 | 388.0 |
+| 8 | 831.8 | 460.3 |
 
 Run after building the kernels, browser modules and public archive.
 
@@ -431,7 +487,7 @@ done
 
 The [raw Fibonacci timings](bench/measurements/device-metal.json) come from
 an Apple M5 Max with Chrome 160 and a non-fallback Metal adapter. One worker
-proved an eight-column trace using each revision's own Wasm. The order
+proved an eight-column trace using each revision's own WASM. The order
 reversed each round. The table reports median milliseconds per proof over
 five rounds after two warmups, including packing and readback. Each proof
 passed verification and matched the current SIMD proof byte for byte outside
@@ -439,12 +495,13 @@ the timed interval.
 
 | Rows | WebGPU at `0ae6e81` | Current WebGPU | Current single-lane SIMD | WebGPU speedup over `0ae6e81` |
 |---:|---:|---:|---:|---:|
-| 262,144 | 342.0 | 97.2 | 1,122.7 | 3.52× |
-| 524,288 | 859.0 | 154.6 | 2,245.3 | 5.56× |
+| 262,144 | 358.3 | 65.8 | 1,009.0 | 5.45× |
+| 524,288 | 859.7 | 87.2 | 1,995.7 | 9.86× |
 
-At 524,288 rows, readback fell from 24,721,368 to 7,952,344 bytes per proof.
-The 14.52× ratio on that trace compares current single-lane SIMD with current
-WebGPU. Different AIRs, adapters and worker counts need separate measurements.
+At 524,288 rows, average readback fell from 24,721,368 to 7,989,272 bytes
+per proof across all seven calls. On the same trace at `f6bc443`, hardware
+WebGPU was 22.89× faster than single-lane SIMD. Different AIRs, adapters
+and worker counts need separate measurements.
 
 Set `BROWSER_PATH` to a browser with hardware WebGPU access and run the
 following commands from a checkout containing `0ae6e81`.
@@ -556,22 +613,27 @@ runs makes speed conclusions tentative. The memory counts were stable.
 
 ## Scope and compatibility
 
-Run `node bench/core-metrics.mjs 61c5766` and `node bench/core-metrics.mjs`.
-Physical lines include comments and blanks. Decisions count conditional expressions,
+Run `node bench/core-metrics.mjs` on the workspace or append a revision to
+measure that commit. The table compares the merge of #70 into #69 at
+`61c5766`, PR #71 at `0ae6e81` and the current implementation. Physical
+lines include comments and blanks. Decisions count conditional expressions,
 if statements, cases, loops, catch clauses and short circuits in the TypeScript
-syntax tree. The baseline is the merge of #70 into #69.
+syntax tree. Workspace counts include new source files and respect Git ignores.
 
-| Core scope | Lines at merge | Lines now | Decisions at merge | Decisions now |
-|---|---:|---:|---:|---:|
-| src | 11,486 | 8,722 | 1,312 | 1,212 |
-| test | 9,020 | 6,617 | 168 | 140 |
+| Core scope | Merge lines | PR #71 lines | Current lines | Merge decisions | PR #71 decisions | Current decisions |
+|---|---:|---:|---:|---:|---:|---:|
+| src | 11,486 | 8,821 | 10,278 | 1,312 | 1,264 | 1,686 |
+| test | 9,020 | 6,636 | 8,157 | 168 | 145 | 299 |
 
-`node bench/size.mjs` counts 8,723 lines including the core entry point,
-2,663 standalone Cairo lines and 256 AssemblyScript lines. The total fell
-from 14,406 to 11,642. With SIMD the compact STARK graph is 6,644 lines.
-Adding browser Cairo and its separate lane worker brings this to 8,857.
-This excludes generated data, tools and tests. The 8,000-line target for
-the whole implementation remains open.
+`node bench/size.mjs` counts 10,279 core lines including the package entry
+point, 3,347 Cairo lines and 940 AssemblyScript lines across the kernel
+modules. The 14,566 total excludes generated data, build tools and tests.
+The 8,000-line target for the whole implementation remains open.
+
+The same command follows imports for three browser configurations, counting
+each TypeScript file once in full before tree shaking. The verifier uses
+5,791 lines. The compact prover with SIMD uses 8,843 lines. Including browser
+Cairo and the separate lane worker brings the combined total to 11,763 lines.
 
 This branch breaks compatibility. Replace framework and polynomial wrappers
 with typed `Air` evaluators and `Uint32Array` columns. The separate generic
@@ -588,18 +650,20 @@ suite on its own. The canonical Cairo proof maps several GiB of tables.
 
 The gate inventories tracked and untracked runtime TypeScript before loading
 any modules. It respects Git's ignore rules for untracked files.
-It counts the core entry point and source tree, the app entry point and
+It counts the core entry point and source tree, the CLI example in `packages/app/index.ts` and
 Cairo runtime including the native bridge, both CLIs and worker code.
 Istanbul counts executable lines and functions in the TypeScript source.
 The denominator excludes tests, benchmarks, fixture generators, build
-tooling, AssemblyScript, WGSL and Rust. Browser and SIMD differential tests
+tooling, the benchmark website, AssemblyScript, WGSL and Rust. Browser and SIMD differential tests
 exercise those backends through their TypeScript interfaces.
 
 The runner combines the following checks.
 
 - Bun tests and a second run with SIMD enabled for the packed and Stark suites.
-- Chromium WebGPU parity in normal and low-memory mode. SwiftShader is the
-  default. Use `SOFTWARE=0` on a machine with a compatible hardware adapter.
+- Chromium WebGPU parity in normal and low-memory mode. The STARK smoke
+  tests use SwiftShader by default. Use `SOFTWARE=0` to let Chromium choose
+  an adapter for those tests. The Cairo all-opcode coverage job always uses
+  SwiftShader. Use the [paired benchmark](#comparing-two-builds) for hardware.
 - Memory-limited worker failure propagation, CLI validation, Node bitwise
   proofs with full preprocessing and with the archive, Chromium bitwise
   and all-opcode proofs, and the disk-backed canonical Pedersen proof.
@@ -623,24 +687,29 @@ BLAKE2s tree model with
 `SEED=731 RUNS=512 bun test --timeout 60000 packages/core/test/model.test.ts`.
 The default is 32 trials per model.
 
-Run `node bench/assurance/rebuild.mjs` to compare two builds of the four
+Run `node bench/assurance/rebuild.mjs` to compare two builds of all five
 browser entries and both WASM modules, check the WASM imports and enforce
-the empty runtime dependency set in core. Then run
+the empty runtime dependency set in core. This also checks that the verifier
+bundle excludes compute shaders and that esbuild can bundle the public
+Cairo browser and verifier imports without plugins. Then run
 `bun bench/assurance/mutations.mjs` to check 15 targeted scheduler changes.
 This is a bounded mutation suite for the worker lifecycle only.
 
 `lean assurance/Arithmetic.lean` checks the nearest-even integer model for
-M31 multiplication, limb reduction, encoding and the opening-block bound.
+M31 multiplication, limb reduction, encoding and the 128-row opening bound.
 It does not prove source-level refinement or the full protocol. The Quint
 model samples worker completion and failure orderings. Reproduce with
 `npx --yes @informalsystems/quint@0.35.1 run assurance/Pool.qnt --backend=typescript --invariant=safe --max-samples=1000 --max-steps=30 --seed=69`.
 
 ## Cairo memory
 
-The public tree has 2²⁵ leaves. Workers now reduce bounded batches into level
-20 and retain only levels 0 through 20. Missing siblings below level 20 are
-reconstructed from immutable extended columns when the proof opens a path.
-The retained public digests occupy about 64 MiB.
+The public tree has 2²⁵ leaves. Full preprocessing reduces bounded batches
+into level 20 and retains only levels 0 through 20. The prover reconstructs
+missing siblings below level 20 from immutable extended columns as it opens
+each path.
+The retained public digests occupy about 64 MiB. The optional
+[paged archive](#cold-proofs-with-a-local-public-archive) retains levels
+0 through 17, or about 8 MiB of digests.
 
 The mapped CLI also bounds dense BLAKE2s trace and FRI trees. For a height-25
 tree, retaining levels 0 through 18 takes just under 16 MiB of digests.
@@ -650,14 +719,15 @@ with at least 2²⁰ rows in disk-backed files and removes them after the proof.
 The seeded model compares roots against an independent hash implementation
 and openings against dense trees across different partitions and query sets.
 
-In two single Node bitwise runs before and after this change, RSS at public
-preparation fell from 2,861 to 924 MiB and final RSS from 3,700 to 1,761 MiB.
+The historical Node bitwise measurements recorded at `c853400` used one
+run per version. RSS at public preparation fell from 2,861 to 924 MiB
+and final RSS from 3,700 to 1,761 MiB.
 Total elapsed times were 27.14 and 34.06 seconds respectively on a shared
-runner. Memory readings are stage samples, not peak allocations. Both proofs
+runner. Memory readings were sampled at stage boundaries. Both proofs
 matched the pinned 261,798-byte bincode digest. The comparison is too noisy
 to infer a latency gain.
 
-The final Chromium worker replay with SIMD produced the same bincode digest
+The Chromium worker replay from that report produced the same bincode digest
 in 57.59 s cold and 14.33 s warm. Both proofs passed execution checks. This is
 one pair under shared load. The cold timing includes generating public data
 and excludes worker startup, module loading and WASM compilation. Reuse only
