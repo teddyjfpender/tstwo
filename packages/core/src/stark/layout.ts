@@ -2,7 +2,7 @@ import { Blake2sChannel } from '../channel/blake2';
 import { Poseidon252Channel } from '../channel/poseidon';
 import { compile, type Air } from './air';
 import type { Config } from './codec';
-import { mix } from './fri';
+import { mix } from './transcript';
 import { batches, interactionMasks, type PublicTerm } from './logup';
 import { check, shiftedPoint, type Point } from './math';
 import { emptyRoot, type Positions, type Rows } from './merkle';

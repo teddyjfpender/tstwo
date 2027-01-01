@@ -54,6 +54,34 @@ function positions(v: Uint32Array) {
   return indices;
 }
 
+test('a sparse scan reports the union of all occupied rows exactly once', () => {
+  for (const count of [1, 2, 5]) {
+    const p = compile({
+      ...air,
+      evaluate(row) {
+        const seq = row.preprocessed('seq');
+        for (let i = 0; i < count; i++)
+          row.addRelation('t', [seq], row.constant(0).sub(row.nextTraceMask()));
+      },
+    });
+    const el = drawRelations(Blake2sChannel.create(), [p]);
+    const seq = Uint32Array.from({ length: n }, (_, i) => i);
+    const sparse: SparseColumns = new WeakMap();
+    const trace = Array.from({ length: count }, (_, i) => {
+      const v = new Uint32Array(n);
+      v[1] = i === 1 ? P - 4 : 4;
+      v[n - i - 1] = i + 1;
+      sparse.set(v, positions(v));
+      return v;
+    });
+    const plan = interactionPlan(p, el, [seq, ...trace], sparse);
+    const step = plan.next();
+    if (step.done || step.value.kind !== 'scan') throw Error('missing scan job');
+    expect(step.value.rows).toEqual([1, ...trace.map((_, i) => n - i - 1)]);
+    expect(plan.next(false).value).toEqual(interaction(p, el, [seq, ...trace]));
+  }
+});
+
 test('multiplicity snapshots preserve empty, overlapping, cancelling and dense rows', () => {
   for (const lookupBatchSize of [1, 2] as const) {
     const p = compile({

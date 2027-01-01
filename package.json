@@ -6,11 +6,12 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "bun run typecheck && bun run build:core && bun run build:app",
+    "build": "bun run typecheck && bun run build:core && bun run test:exports && bun run build:app",
     "build:core": "cd packages/core && bun run build",
     "build:app": "cd packages/app && bun run build",
     "dev": "cd packages/app && bun run dev",
     "test": "bun test",
+    "test:exports": "tsc -p bench/assurance/tsconfig.consumer.json && tsc -p bench/assurance/tsconfig.consumer.json --module NodeNext --moduleResolution NodeNext && node bench/assurance/exports.mjs",
     "coverage": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov && bun run test:kernels",
     "coverage:all": "bash bench/assurance/run.sh",
     "bench": "bun run bench/m31.bench.ts",

@@ -6,6 +6,12 @@
     ".": "./index.ts",
     "./browser": "./browser.ts"
   },
+  "imports": {
+    "#cairo-components": {
+      "browser": "./target/components.json",
+      "default": "./components.ts"
+    }
+  },
   "dependencies": {
     "@tstwo/core": "workspace:*"
   }

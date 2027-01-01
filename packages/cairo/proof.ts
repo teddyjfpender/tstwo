@@ -2,6 +2,26 @@ import { type Proof, encode, decode, type Q, check, P } from '@tstwo/core/protoc
 type Felt = [[number, number], [number, number]];
 type Path = { hash_witness: number[][]; column_witness: unknown[] };
 type Layer = { fri_witness: Felt[]; decommitment: Path; commitment: number[] };
+type State = { pc: number; ap: number; fp: number };
+type Memory = [number, number[]][];
+type Pointer = { id: number; value: number };
+export type Segment = { start_ptr: Pointer; stop_ptr: Pointer };
+export interface PublicData {
+  initial_state: State;
+  final_state: State;
+  public_memory: {
+    public_segments: Record<string, Segment | null>;
+    program: Memory;
+    output: Memory;
+    safe_call: Memory;
+  };
+}
+interface CairoJson {
+  claim: { public_data: PublicData };
+  interaction_pow: number;
+  interaction_claim: unknown;
+  stark_proof: StarkJson;
+}
 type StarkJson = {
   config: {
     pow_bits: number;
@@ -43,7 +63,6 @@ const layer = (l: Layer) => ({
   root: hash(l.commitment),
 });
 
-/** Encode the inner Rust StarkProof only. Full verification also needs the outer Cairo claim. */
 export function parseStark(s: StarkJson) {
   const f = s.config.fri_config,
     fri = s.fri_proof;
@@ -67,8 +86,13 @@ export function parseStark(s: StarkJson) {
   };
   return p;
 }
+
+/** Encode the inner Rust StarkProof only. Full verification also needs the outer Cairo claim. */
 export function cairoStarkBytes(s: StarkJson) {
-  const p = parseStark(s);
+  return starkBytes(parseStark(s));
+}
+
+function starkBytes(p: Proof) {
   const bytes = encode(p);
   decode(
     bytes,
@@ -78,10 +102,20 @@ export function cairoStarkBytes(s: StarkJson) {
   );
   return bytes;
 }
-export function assertProgram(data: Uint8Array, proof: Uint8Array) {
+// Keep JSON decoding and the canonical limb checks together. Both the
+// verifier and serializer consume this same snapshot of the wire bytes.
+export function readCairoProof(bytes: Uint8Array) {
+  const raw: CairoJson = JSON.parse(new TextDecoder().decode(bytes));
+  return { raw, proof: parseStark(raw.stark_proof) };
+}
+export type DecodedCairoProof = ReturnType<typeof readCairoProof>;
+
+export function assertProgram(data: Uint8Array, proof: Uint8Array | PublicData) {
   const program = JSON.parse(new TextDecoder().decode(data)).data as string[];
-  const publicData = JSON.parse(new TextDecoder().decode(proof)).claim.public_data;
-  const words = publicData.public_memory.program as [number, number[]][];
+  const publicData: PublicData = proof instanceof Uint8Array
+    ? JSON.parse(new TextDecoder().decode(proof)).claim.public_data
+    : proof;
+  const words = publicData.public_memory.program;
   check(words.length === program.length && words.length > 0, 'wrong Cairo program size');
   for (const [i, [, limbs]] of words.entries()) {
     check(
@@ -97,8 +131,11 @@ export function assertProgram(data: Uint8Array, proof: Uint8Array) {
 // struct fields occur in Rust declaration order. This is intentionally not
 // a parser for arbitrary JSON objects or a verifier of untrusted claims.
 export function encodeNativeCairoProof(proof: Uint8Array) {
-  const p = JSON.parse(new TextDecoder().decode(proof));
-  const stark = cairoStarkBytes(p.stark_proof);
+  return encodeDecodedCairoProof(readCairoProof(proof));
+}
+
+export function encodeDecodedCairoProof({ raw: p, proof }: DecodedCairoProof) {
+  const stark = starkBytes(proof);
   const bytes: number[] = [];
   function u32(x: number) {
     check(Number.isInteger(x) && x >= 0 && x <= 0xffffffff, 'invalid Cairo claim word');

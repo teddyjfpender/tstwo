@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Blake2sChannel } from '../../src/channel/blake2';
 import { P } from '../../src/fields/m31';
-import { blockSampler, fastFold, fastQuotient, usingKernels } from '../../src/stark/accelerator';
+import {
+  blockSampler, disableProverKernels, enableProverKernels, fastFold, fastQuotient, usingKernels,
+} from '../../src/stark/accelerator';
 import { compile } from '../../src/stark/air';
 import { batches, circleIndex, drawRelations, lookupConstraints, tableCoefficients } from '../../src/stark/logup';
 import {
@@ -188,14 +190,16 @@ kernelTest('packed lookup gathers both aligned runs and tiles crossing a carry',
 
 kernelTest('packed lookup constraints agree with scalar evaluation for shared and distinct slopes', () => {
   const n = 512;
-  for (const step of [1, 2] as const) for (const common of [true, false]) {
+  // Cover odd tails, one complete group of four, and several groups.
+  // Distinct slopes must always retain the ordinary relation evaluator.
+  for (const [step, width] of [[1, 5], [2, 5], [2, 4], [2, 16]] as const) for (const common of [true, false]) {
     const p = compile({
       logSize: () => 8,
       maxConstraintLogDegreeBound: () => 9,
       lookupBatchSize: step,
       evaluate(row) {
         const x = row.preprocessed('x'), y = row.preprocessed('y');
-        for (let j = 0; j < 5; j++) {
+        for (let j = 0; j < width; j++) {
           const t = x.mul(row.constant(common ? 1 : j + 1)).add(row.constant(j));
           row.addRelation('r', [t, y], row.constant(0).sub(row.nextTraceMask()));
         }
@@ -221,6 +225,25 @@ kernelTest('packed lookup constraints agree with scalar evaluation for shared an
       return scale(value, scaleAt(i));
     });
     for (const [j, col] of out.entries()) expect(col).toEqual(Uint32Array.from(expected, v => v[j]!));
+  }
+});
+
+kernelTest('paired FFT stages agree with scalar butterflies across cache and radix boundaries', () => {
+  const wasm = readFileSync(new URL('../../../../kernels/target/stwo.wasm', import.meta.url));
+  const transforms = () => [7, 8, 12, 13, 15].map(log => {
+    const d = new Domain(log);
+    const values = Uint32Array.from({ length: d.size }, (_, i) => word(i + 1));
+    const outputs = [d.transform(values, true), d.transform(values, false)];
+    for (const used of [1, 4, 8, d.size / 2])
+      outputs.push(d.transform(values.subarray(0, used), false));
+    return outputs;
+  });
+  const packed = transforms();
+  disableProverKernels();
+  try {
+    expect(packed).toEqual(transforms());
+  } finally {
+    enableProverKernels(wasm);
   }
 });
 

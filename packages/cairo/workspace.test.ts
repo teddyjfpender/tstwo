@@ -4,6 +4,7 @@ import * as browser from '@tstwo/cairo/browser';
 import * as core from '@tstwo/core';
 import * as compact from '@tstwo/core/compact';
 import * as protocol from '@tstwo/core/protocol';
+import * as verifier from '@tstwo/core/verify';
 
 test('Cairo and core entry points share a single kernel registry and verifier', () => {
   // A duplicate core instance can silently leave the prover running scalar
@@ -13,6 +14,9 @@ test('Cairo and core entry points share a single kernel registry and verifier', 
   expect(browser.enableParallelKernels).toBe(compact.enableParallelKernels);
   expect(browser.disableProverKernels).toBe(core.disableProverKernels);
   expect(browser.checkCairoExecution).toBe(checkCairoExecution);
+  expect(verifier.verifyOrThrow).toBe(core.verifyOrThrow);
+  expect(verifier.verifyBatchOrThrow).toBe(compact.verifyBatchOrThrow);
+  expect('createProver' in verifier).toBe(false);
 });
 
 test('the compact prover excludes GKR and frontend internals', () => {

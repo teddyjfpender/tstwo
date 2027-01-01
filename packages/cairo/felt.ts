@@ -1,6 +1,9 @@
 import { prime, check } from '@tstwo/core/protocol';
 export { prime };
-export const mod = (a: bigint) => (a < 0n || a >= prime ? ((a % prime) + prime) % prime : a);
+export function mod(a: bigint) {
+  const r = a < 0n || a >= prime ? a % prime : a;
+  return r < 0n ? r + prime : r;
+}
 export function inv(v: bigint) {
   check(v !== 0n, 'division by zero');
   let a = prime,

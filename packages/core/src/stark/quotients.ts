@@ -32,8 +32,10 @@ export function quotients(
 ): Q[] {
   const groups = prepared ?? prepareGroups(samples, offsets, points, random);
   if (!groups.length) return Array<Q>(xs.length).fill(zero);
-  const packed =
-    destination && canPackQuotient(xs.length, samples.length) ? destination : undefined;
+  // Repeated offsets give a group multiple weights for one source column.
+  // Choose one output format before any group contributes to the accumulator.
+  const packed = destination && groups.every(g => canPackQuotient(xs.length, g.weights.length))
+    ? destination : undefined;
   let first = true;
   const out: Q[] = [];
   for (const { x, y, slope, intercept, weights, cols, power } of groups) {
@@ -128,11 +130,14 @@ export function prepareGroups(
     const weights: Q[] = [];
     for (const v of values) {
       power = times(power, random);
-      const a = minus(conjugate(v), v);
+      const a = minus(conjugate(v), v), weight = times(power, c);
       slope = plus(slope, times(power, a));
-      intercept = plus(intercept, times(power, minus(times(v, c), times(a, y))));
-      weights.push(times(power, c));
+      intercept = plus(intercept, times(weight, v));
+      weights.push(weight);
     }
+    // All samples in the group share y. Apply its contribution once to
+    // the combined slope, using the same column weights as the row pass.
+    intercept = minus(intercept, times(slope, y));
     result.push({ x, y, slope, intercept, weights, cols, power });
   }
   return result;

@@ -21,10 +21,10 @@ import {
 } from '@tstwo/core/protocol';
 import { executeCairo } from './vm';
 import { adaptCairo, type VmOutput } from './adapter';
-import { expandWitness } from './witness';
-import { type Preprocessing, publicColumns, ranges, preprocess } from './public';
-import { mixCairoClaim, checkNativeCairo } from './check';
-import { parseStark, feltJson, starkJson, encodeNativeCairoProof } from './proof';
+import { expandWitness, provingWitness } from './witness';
+import { type Preprocessing, publicColumns, publicValues, ranges, preprocess } from './public';
+import { mixCairoClaim, checkNativeCairo, checkDecodedCairo } from './check';
+import { readCairoProof, feltJson, starkJson, encodeDecodedCairoProof } from './proof';
 
 const relations = [
   'Opcodes',
@@ -165,7 +165,7 @@ export function proveCairoStandalone(program: Uint8Array, opts: ProvingOptions =
   }
 }
 export function* cairoPlan(program: Uint8Array | VmOutput, opts: ProvingOptions = {}) {
-  const w = expandWitness(adaptCairo(program instanceof Uint8Array ? executeCairo(program) : program));
+  const w = provingWitness(adaptCairo(program instanceof Uint8Array ? executeCairo(program) : program));
   opts.progress?.('witness');
   const needsPoints = w.claim.pedersen_context.claim !== null;
   const cached = opts.preprocessed ?? preprocess({ pedersen: needsPoints });
@@ -179,9 +179,7 @@ export function* cairoPlan(program: Uint8Array | VmOutput, opts: ProvingOptions 
     check(cached.polys[i]!.length, 'large active sequence requires full preprocessing');
     if (cached.rawColumns) return cached.rawColumns[i]!;
     if (col.name.startsWith('pedersen_points_')) return cached.points[Number(col.name.slice(16))]!;
-    const v = new Uint32Array(2 ** col.log);
-    for (let j = 0; j < v.length; j++) v[j] = col.value(j);
-    return v;
+    return publicValues(col);
   });
   let interaction_pow = 0;
   const { proof, claimedSums } = yield* layoutPlan(
@@ -190,6 +188,7 @@ export function* cairoPlan(program: Uint8Array | VmOutput, opts: ProvingOptions 
     pp,
     {
       cached,
+      sparse: w.sparse,
       progress: opts.progress,
       store: opts.storeLayer,
       *draw() {
@@ -215,8 +214,8 @@ export function* cairoPlan(program: Uint8Array | VmOutput, opts: ProvingOptions 
     }),
   );
   const sizes = l.trees.slice(0, 3).map((t) => t.map((col) => col.log));
-  checkNativeCairo(json, sizes);
-  return { json, sizes, ...encodeNativeCairoProof(json) };
+  const decoded = checkNativeCairo(json, sizes);
+  return { json, sizes, ...encodeDecodedCairoProof(decoded) };
 }
 
 // Re-execute the supplied program to bind its exact statement and derive
@@ -228,8 +227,8 @@ export function checkCairoExecution(
   params: { powBits: number; queries: number; pedersen: boolean },
 ) {
   const w = expandWitness(adaptCairo(executeCairo(program)));
-  const raw = JSON.parse(new TextDecoder().decode(json));
-  const p = parseStark(raw.stark_proof);
+  const decoded = readCairoProof(json);
+  const { raw, proof: p } = decoded;
   check(JSON.stringify(raw.claim) === JSON.stringify(w.claim), 'unexpected Cairo execution');
   const root = Uint8Array.from(publicRoot(params.pedersen).match(/../g)!, b => parseInt(b, 16));
   check(
@@ -245,8 +244,10 @@ export function checkCairoExecution(
   const { ch } = l;
   const sums: Q[] = w.components.map(({ path }) => {
     let value = raw.interaction_claim;
-    for (const k of path) value = value[k];
-    return (path[path.length - 1]!.endsWith('_claimed_sum') ? value : value.claimed_sum).flat();
+    for (const k of path) value = (value as Record<string, unknown>)[k];
+    if (!path[path.length - 1]!.endsWith('_claimed_sum'))
+      value = (value as { claimed_sum: unknown }).claimed_sum;
+    return (value as number[][]).flat() as Q;
   });
   check(
     JSON.stringify(claims(w, sums)) === JSON.stringify(raw.interaction_claim),
@@ -257,7 +258,7 @@ export function checkCairoExecution(
     'invalid interaction nonce',
   );
   const sizes = l.trees.slice(0, 3).map((t) => t.map((col) => col.log));
-  checkNativeCairo(json, sizes);
+  checkDecodedCairo(decoded, sizes);
   for (const t of l.trees)
     for (const col of t)
       check(p.samples[col.tree]![col.idx]!.length === col.mask.length, 'incorrect Cairo sample mask');

@@ -1,5 +1,5 @@
 import type { VmOutput } from './adapter';
-import { createProver, type DeviceOptions } from '@tstwo/core/compact';
+import { createProverWithTables, type DeviceOptions } from '@tstwo/core/protocol/webgpu';
 import { cairoPlan, checkPublicRoot, type ProvingOptions } from './prove';
 import { preprocess, frontierBytes, loadPages, type PublicReader, type Preprocessing } from './public';
 
@@ -17,7 +17,8 @@ export async function createCairoProver(
 ) {
   const readPublic = options?.readPublic;
   if (readPublic && (pedersen || options.frontier)) throw Error('incompatible public data options');
-  const prover = await createProver(options);
+  const immutable = new WeakSet<Uint32Array>();
+  const prover = await createProverWithTables(options, immutable);
   let cached: Preprocessing | undefined;
   let closed = false, busy = false;
   return {
@@ -36,6 +37,9 @@ export async function createCairoProver(
           // index. Publish only authenticated preprocessing to the session.
           const prepared = preprocess({ pedersen, frontier, readPublic });
           checkPublicRoot(prepared);
+          // Only session-owned extensions are eligible for device reuse.
+          // Query pages and witness columns have proof-local lifetimes.
+          for (const v of prepared.ext) immutable.add(v);
           cached = prepared;
           opts.progress?.('public data ready');
         }

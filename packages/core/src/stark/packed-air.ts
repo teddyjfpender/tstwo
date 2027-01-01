@@ -182,8 +182,12 @@ export function fastTable(
     4 + coefficients.length * 4 * (1 + p.fixed) + 4 * batches + ('tableRange' in active ? 128 : 16);
   // Stagger wide column starts by one cache line. With a power-of-two
   // stride every simultaneous load would hit the same cache set.
-  const stride = pool && n >= 8192 && all.length > 16 ? n + 16 : n;
-  const size = header + stride * (all.length + 8);
+  const stride = active.tableRange && n >= 8192 && all.length > 16 ? n + 16 : n;
+  const end = header + stride * (all.length + 8);
+  // Paired tables can fold their weights into three linear forms once.
+  // See prepareTable in kernels/table.asc. Older bundles take the general path.
+  const prepare = p.batchSize === 2 && !(coefficients.length % 4) ? active.prepareTable : undefined;
+  const size = end + (prepare ? 32 * coefficients.length : 0);
   if (4 * size > maxBytes) return false;
   const buf = new Uint32Array(scratch(4 * size), base, size);
   buf.set(shift);
@@ -197,12 +201,14 @@ export function fastTable(
     buf.set(weights[start + j]!, ptr);
     ptr += 4;
   }
+  const matrix = prepare?.(base, p.fixed, coefficients.length, base + 4 * end) ?? 0;
   for (let i = 0; i < 2 ** p.comp; i += n) {
     for (let k = 0; k < all.length; k++) buf.set(all[k]!.subarray(i, i + n), header + stride * k);
     const a = header + stride * all.length;
     packPrevious(buf, a, stride, extra, i, n, block);
     const args = [stride, p.fixed, coefficients.length, p.batchSize, base, inv(i)] as const;
-    if (pool && n >= 8192) pool.dispatch('tableRange', n, ...args);
+    if (pool && active.tableRange && n >= 8192) pool.dispatch('tableRange', n, ...args, matrix);
+    else if (active.tableRange && (matrix || stride !== n)) active.tableRange(0, n, ...args, matrix);
     else active.tableAir(...args);
     for (let h = 0; h < 4; h++) out[h]!.set(buf.subarray(a + (4 + h) * stride, a + (4 + h) * stride + n), i);
   }

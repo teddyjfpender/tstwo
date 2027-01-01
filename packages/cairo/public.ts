@@ -17,29 +17,55 @@ export const ranges = [
   [4, 4, 4, 4],
   [3, 3, 3, 3, 3],
 ];
+// The public sequence and range-check tables select contiguous bits of
+// the row index. Materialize each table with a single specialized loop,
+// while retaining random access for sparse witness lookups.
+interface PublicColumn {
+  name: string;
+  log: number;
+  value: (i: number) => number;
+  bits?: { mask: number; shift: number; xor?: boolean };
+}
+
+function bitColumn(name: string, log: number, width: number, shift: number): PublicColumn {
+  const mask = (1 << width) - 1;
+  return { name, log, bits: { mask, shift }, value: i => (i >>> shift) & mask };
+}
+
+export function publicValues({ log, value, bits }: PublicColumn) {
+  const out = new Uint32Array(1 << log);
+  if (!bits) {
+    for (let i = 0; i < out.length; i++) out[i] = value(i);
+  } else if (bits.xor) {
+    const { shift, mask } = bits;
+    for (let i = 0; i < out.length; i++) out[i] = (i >>> shift) ^ (i & mask);
+  } else {
+    const { shift, mask } = bits;
+    for (let i = 0; i < out.length; i++) out[i] = (i >>> shift) & mask;
+  }
+  return out;
+}
+
 export function publicColumns(pedersen = false, points?: Uint32Array[]) {
-  const cols: { name: string; log: number; value: (i: number) => number }[] = [];
-  for (let log = 4; log <= 24; log++) cols.push({ name: 'seq_' + log, log, value: (i) => i });
+  const cols: PublicColumn[] = [];
+  for (let log = 4; log <= 24; log++) cols.push(bitColumn('seq_' + log, log, log, 0));
   for (const n of [4, 7, 8, 9, 10])
-    for (let k = 0; k < 3; k++)
-      cols.push({
-        name: 'bitwise_xor_' + n + '_' + k,
+    cols.push(
+      bitColumn('bitwise_xor_' + n + '_0', 2 * n, n, n),
+      bitColumn('bitwise_xor_' + n + '_1', 2 * n, n, 0),
+      {
+        name: 'bitwise_xor_' + n + '_2',
         log: 2 * n,
-        value: (i) => {
-          const a = i >>> n,
-            b = i & ((1 << n) - 1);
-          return k === 0 ? a : k === 1 ? b : a ^ b;
-        },
-      });
+        bits: { shift: n, mask: (1 << n) - 1, xor: true },
+        value: i => (i >>> n) ^ (i & ((1 << n) - 1)),
+      },
+    );
   for (const r of ranges)
     if (r.length > 1)
       r.forEach((bits, k) => {
         const shift = r.slice(k + 1).reduce((a, b) => a + b, 0);
-        cols.push({
-          name: 'range_check_' + r.join('_') + '_column_' + k,
-          log: r.reduce((a, b) => a + b),
-          value: (i) => (i >>> shift) & ((1 << bits) - 1),
-        });
+        cols.push(bitColumn('range_check_' + r.join('_') + '_column_' + k,
+          r.reduce((a, b) => a + b), bits, shift));
       });
   for (let k = 0; k < 30; k++)
     cols.push({
@@ -121,8 +147,9 @@ export function preprocess({
   if (readPublicSync) frontier = readPublicSync(0, frontierBytes);
   if (readPublic && frontier?.length !== frontierBytes) throw Error('invalid public index');
   const save = (name: string, v: Uint32Array) => {
-    const b = store(name, new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
-    return new Uint32Array(b.buffer, b.byteOffset, v.length);
+    const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    const b = store(name, bytes);
+    return b === bytes ? v : new Uint32Array(b.buffer, b.byteOffset, v.length);
   };
   const points = pedersen
     ? (pointColumns?.raw ??
@@ -134,7 +161,8 @@ export function preprocess({
     ext: Uint32Array[] = [],
     rawColumns: Uint32Array[] = [];
   let d: Domain | undefined, e: Domain | undefined;
-  for (const [i, { name, log, value }] of info.entries()) {
+  for (const [i, col] of info.entries()) {
+    const { name, log } = col;
     if (readPublic && log > 20) {
       polys.push(new Uint32Array());
       ext.push(new Uint32Array());
@@ -149,27 +177,38 @@ export function preprocess({
     }
     if (d?.log !== log) {
       e = d?.log === log + 1 ? d : new Domain(log + 1);
-      d = new Domain(log);
+      d = new Domain(log, readPublic ? e : undefined);
     }
-    const point = name.startsWith('pedersen_points_');
-    const v = point ? points[Number(name.slice(16))]! : new Uint32Array(2 ** log);
-    if (!point) for (let j = 0; j < v.length; j++) v[j] = value(j);
     if (!readPublic) {
+      const v = name.startsWith('pedersen_points_') ? points[Number(name.slice(16))]! : publicValues(col);
       // Keep the mapped path bounded to a single column at a time.
       const a = d.transform(v, true);
       polys.push(save('p' + i, a));
       ext.push(save('x' + i, e!.transform(a, false)));
       continue;
     }
-    // The browser's remaining public inputs fit in 32 MiB. Reuse them for
-    // LogUp and extend a whole height together to share SIMD twiddle tables.
-    rawColumns.push(v);
     if (info[i + 1]?.log === log) continue;
+    // Extend each distinct public column once at this height. XOR and
+    // range-check tables use the same low/high index bits at logs 8 and 18.
+    // Keep both entries in the commitment, in their original order.
+    const columns: Uint32Array[] = [], positions: number[] = [];
+    const slices = new Map<string, number>();
     const start = polys.length;
-    const group = run(extend({ columns: rawColumns.slice(start), from: d, to: e! }));
     for (let j = start; j <= i; j++) {
-      polys.push(save('p' + j, group.coefficients[j - start]!));
-      ext.push(save('x' + j, group.evals[j - start]!));
+      const current = info[j]!, bits = current.bits;
+      const key = bits && !bits.xor ? bits.shift + '/' + bits.mask : undefined;
+      const pos = key ? slices.get(key) ?? columns.length : columns.length;
+      if (pos === columns.length) {
+        columns.push(publicValues(current));
+        if (key) slices.set(key, pos);
+      }
+      rawColumns.push(columns[pos]!);
+      positions.push(pos);
+    }
+    const group = run(extend({ columns, from: d, to: e! }));
+    for (const [k, slot] of positions.entries()) {
+      polys.push(save('p' + (start + k), group.coefficients[slot]!));
+      ext.push(save('x' + (start + k), group.evals[slot]!));
     }
   }
   const pages: Pages | undefined = readPublic ? new Map() : undefined;
@@ -227,8 +266,13 @@ export async function loadPages(
   try {
     for (let i = 0; i < indices.length; i += 32) {
       const batch = indices.slice(i, i + 32);
-      const data = await Promise.all(batch.map(index => read(frontierBytes + index * pageBytes, pageBytes)));
-      for (const [j, index] of batch.entries()) authenticatePage(tree, rows, pages, index, data[j]!);
+      // A caller can immediately retry or close the archive on failure.
+      // Drain the batch even if a reader throws before returning a promise.
+      const data = await Promise.allSettled(batch.map(async index => read(frontierBytes + index * pageBytes, pageBytes)));
+      for (const result of data) if (result.status === 'rejected') throw result.reason;
+      for (const [j, result] of data.entries()) {
+        if (result.status === 'fulfilled') authenticatePage(tree, rows, pages, batch[j]!, result.value);
+      }
     }
   } catch (e) {
     pages.clear();

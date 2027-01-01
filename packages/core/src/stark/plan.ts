@@ -13,7 +13,15 @@ export type Transform = {
 };
 export type Extended = { coefficients: Uint32Array[]; evals: Uint32Array[] };
 export type Arithmetic =
-  | { kind: 'scan'; n: number; shift: Q; cols: Uint32Array[]; out: Uint32Array[] }
+  | {
+      kind: 'scan';
+      n: number;
+      shift: Q;
+      cols: Uint32Array[];
+      out: Uint32Array[];
+      /** Distinct occupied rows across all four limbs, including any cancellations. */
+      rows?: readonly number[];
+    }
   | ({
       kind: 'air';
       n: number;
@@ -78,7 +86,9 @@ export interface Grind {
 export type Job =
   | Arithmetic
   | Grind
-  | { kind: 'sum'; src: Uint32Array; dst: Uint32Array; domain?: Domain }
+  // The destination is zero from prefix onward when interpolation merges
+  // contributions in ascending order of height.
+  | { kind: 'sum'; src: Uint32Array; dst: Uint32Array; domain?: Domain; prefix?: number }
   | { kind: 'sample'; low: Q[]; columns: SampleColumn[] }
   | { kind: 'release'; cols: Uint32Array[] }
   | { kind: 'host'; cols: Uint32Array[] }

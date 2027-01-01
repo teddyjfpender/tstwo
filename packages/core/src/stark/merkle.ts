@@ -12,6 +12,7 @@ export type LayerStore = ((log: number, data: Uint8Array) => Uint8Array) |
 
 export type HashKind = 'blake2s' | 'poseidon252';
 export type Hash = Uint8Array;
+export const sameHash = (a: Hash, b: Hash) => a.length === b.length && a.every((v, i) => v === b[i]);
 export type Positions = Map<number, number[]>;
 export type Rows = Map<number, (i: number) => ArrayLike<number>> & {
   columns?: Map<number, Uint32Array[]>;
@@ -38,11 +39,15 @@ function node(left: Hash | undefined, right: Hash | undefined, row?: ArrayLike<n
 export class Tree {
   readonly levels: Uint8Array[] = [];
   // During a proof, committed columns stay immutable until the opening.
-  // Keep only one digest per 16 leaves on dense SIMD levels. A caller
+  // Keep one digest per group of up to 16 dense SIMD leaves. A caller
   // requesting stored levels or constructing a Tree directly owns its policy.
   static commit(log: number, rows: Rows, kind?: HashKind, dense = log, store?: LayerStore) {
     if (dense >= 17 && rows.columns && !store && kind !== 'poseidon252' && usingKernels()) {
-      const keep = dense - 4;
+      // A callback-only row (e.g. an empty FRI column) cannot enter the
+      // packed kernel. Retain the frontier immediately above the gap so
+      // it still consumes the callback and discards earlier digest levels.
+      let keep = dense;
+      while (keep > dense - 4 && (!rows.has(keep - 1) || rows.columns.has(keep - 1))) keep--;
       const uniform = Tree.uniform(log, dense, rows);
       const roots = columnFrontier(dense, keep, rows, uniform[dense + 1]);
       if (roots) {
@@ -156,14 +161,16 @@ export class Tree {
   }
   open(positions: Positions): Hash[] {
     const witness: Hash[] = [];
-    const missing: number[] = [];
-    walk(this.log, positions, (l, i) => {
-      if (this.levels[l] || !usingKernels()) witness.push(this.digest(l, i));
-      else missing.push(i);
-    }, l => {
-      if (!missing.length) return;
-      this.rebuild(l + 1, missing, witness);
-      missing.length = 0;
+    walk(this.log, positions, (l, indices, children) => {
+      if (!children) return;
+      const missing: number[] = [];
+      for (let i = 0; i < children.length; i++) {
+        if (children[i] !== -1) continue;
+        const sibling = 2 * indices[i >>> 1]! + (i & 1);
+        if (this.levels[l + 1] || !usingKernels()) witness.push(this.digest(l + 1, sibling));
+        else missing.push(sibling);
+      }
+      if (missing.length) this.rebuild(l + 1, missing, witness);
     });
     return witness;
   }
@@ -205,26 +212,42 @@ export class Tree {
 }
 
 // A shorter column can introduce new openings at an internal layer.
-// Visit missing children in Rust's bottom-up, left-to-right order.
+// Each child slot refers to a digest at the level below, or -1 for a
+// missing sibling. Both sides visit those siblings in the same order.
 function walk(
   log: number,
   positions: Positions,
-  missing: (l: number, i: number) => void,
-  visit?: (l: number, indices: number[]) => void,
+  visit: (level: number, indices: number[], children?: Int32Array) => void,
 ) {
-  let prev = new Set<number>();
+  let previous: number[] = [];
   for (let l = log; l >= 0; l--) {
-    const indices = new Set([...prev].map((i) => i >>> 1));
-    for (const i of positions.get(l) ?? []) indices.add(i);
-    const ordered = [...indices].sort((a, b) => a - b);
-    for (const i of ordered) {
-      if (l < log) {
-        if (!prev.has(2 * i)) missing(l + 1, 2 * i);
-        if (!prev.has(2 * i + 1)) missing(l + 1, 2 * i + 1);
+    // Halving sorted indices preserves order. Only newly introduced
+    // positions can require another sort.
+    let indices: number[] = [];
+    for (const index of previous) {
+      const parent = index >>> 1;
+      if (indices[indices.length - 1] !== parent) indices.push(parent);
+    }
+    const extra = positions.get(l);
+    if (extra?.length) {
+      check(extra.every(Number.isSafeInteger), 'invalid Merkle position');
+      indices = [...new Set(indices.concat(extra))].sort((a, b) => a - b);
+    }
+    if (indices.length) {
+      check(indices[0]! >= 0 && indices[indices.length - 1]! < 2 ** l, 'invalid Merkle position');
+      if (l === log) visit(l, indices);
+      else {
+        const children = new Int32Array(2 * indices.length);
+        let cursor = 0;
+        for (let j = 0; j < indices.length; j++) {
+          const left = 2 * indices[j]!;
+          children[2 * j] = previous[cursor] === left ? cursor++ : -1;
+          children[2 * j + 1] = previous[cursor] === left + 1 ? cursor++ : -1;
+        }
+        visit(l, indices, children);
       }
     }
-    visit?.(l, ordered);
-    prev = indices;
+    previous = indices;
   }
 }
 
@@ -236,52 +259,29 @@ export function verifyTree(
   witness: Hash[],
   kind?: HashKind,
 ) {
-  const levels = Array.from({ length: log + 1 }, () => new Map<number, Hash>());
-  let k = 0;
-  walk(
-    log,
-    positions,
-    (l, i) => {
-      check(k < witness.length, 'missing Merkle sibling');
-      levels[l]!.set(i, witness[k++]!);
-    },
-    (l, indices) => {
-      const children = levels[l + 1],
-        read = rows.get(l),
-        level = levels[l]!;
-      if (kind !== 'poseidon252' && usingKernels() && indices.length >= 4) {
-        // Pack sparse siblings into independent SIMD lanes. Ignore the
-        // padded tail and retain the original tree indices for the next level.
-        const count = Math.ceil(indices.length / 4) * 4;
-        const packed = children ? new Uint8Array(count * 64) : undefined;
-        if (children && packed)
-          for (let j = 0; j < indices.length; j++) {
-            const i = 2 * indices[j]!;
-            packed.set(children.get(i)!, 64 * j);
-            packed.set(children.get(i + 1)!, 64 * j + 32);
-          }
-        const digests = hashLevel(
-          count,
-          packed,
-          read ? (j) => read(indices[j] ?? indices[0]!) : undefined,
-        );
-        indices.forEach((i, j) => level.set(i, digests.subarray(j * 32, j * 32 + 32)));
-        return;
+  // A level is consumed once by its parents. Keep the packed digest
+  // bytes for that level only, including any tail padding used by SIMD.
+  let prior: Uint8Array = new Uint8Array();
+  let consumed = 0;
+  walk(log, positions, (l, indices, children) => {
+    const read = rows.get(l);
+    const count = kind !== 'poseidon252' && usingKernels() && indices.length >= 4
+      ? Math.ceil(indices.length / 4) * 4 : indices.length;
+    let pairs: Uint8Array | undefined;
+    if (children) {
+      pairs = new Uint8Array(count * 64);
+      for (let j = 0; j < children.length; j++) {
+        const from = children[j]!;
+        if (from < 0) {
+          const hash = witness[consumed++];
+          check(hash?.length === 32, 'missing Merkle sibling');
+          pairs.set(hash, j * 32);
+        } else pairs.set(prior.subarray(32 * from, 32 * from + 32), j * 32);
       }
-      for (const i of indices)
-        level.set(
-          i,
-          (kind === 'poseidon252' ? poseidonNode : node)(
-            children?.get(2 * i),
-            children?.get(2 * i + 1),
-            read?.(i),
-          ),
-        );
-    },
-  );
-  const hash = levels[0]!.get(0);
-  check(
-    k === witness.length && hash && hash.every((v, i) => v === root[i]),
-    'invalid Merkle opening ' + log,
-  );
+    }
+    const level = kind === 'poseidon252' ? poseidonLevel : hashLevel;
+    prior = level(count, pairs, read ? j => read(indices[j] ?? indices[0]!) : undefined);
+  });
+  check(consumed === witness.length && prior.length === 32 && sameHash(prior, root),
+    'invalid Merkle opening ' + log);
 }

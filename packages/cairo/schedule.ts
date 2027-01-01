@@ -1,4 +1,4 @@
-import components from './components';
+import components from '#cairo-components';
 import { compile, type Expr, check, P } from '@tstwo/core/protocol';
 
 type Formula = number | string | ['+' | '-' | '*', Formula, Formula];

@@ -2,14 +2,34 @@ import type { Arithmetic, Grind, SampleColumn } from './plan';
 import { inv, type Domain, type Q } from './math';
 
 export const enum Kernel {
-  Tree, Transform, Air, Quotient, Fold, Scan, Previous, Sample, Sum, LocalTransform, Scatter, Grind, Constraints,
+  Tree, Transform, Air, Quotient, Fold, Scan, Previous, Sample, Sum, LocalTransform, Scatter, Grind, Constraints, Radix4,
 }
+export const enum ScanPhase { Dense, Prefix, Apply, Scatter, Sparse }
 export const maxConstraintRegisters = 64;
 export const fftTileLog = 10;
+export const residentRows = 1 << 16;
+
+// Short transforms return every coefficient and evaluation to the host.
+// With SIMD available, require sixteen times as much work to justify that
+// transfer. Rounding up keeps threshold=1 useful for device parity tests.
+export function transformWork(rows: number, columns: number, simd: boolean) {
+  const words = rows * columns;
+  return simd && rows < residentRows ? Math.ceil(words / 16) : words;
+}
 
 // The optional fifth word selects a different kernel within one compute pass.
 export type Pass = [number, number, number, number] | [number, number, number, number, Kernel];
-export type Copy = [Uint32Array, number, number, number];
+// Source and destination starts are indexed in u32 words. A null input
+// clears a sparse column in the shared device arena before scattering.
+export type Copy = [column: Uint32Array, start: number, arenaOffset: number, words: number];
+export type Input = Copy | [null, 0, number, number];
+export type DispatchOptions = {
+  previous?: Copy[];
+  twiddles?: Copy[];
+  zeroTail?: boolean;
+  // Consecutive independent tiles share a staging buffer and one GPU fence.
+  batch?: { target: Uint32Array; offset: number };
+};
 type Submit = (
   kind: Kernel,
   out: Uint32Array,
@@ -19,7 +39,7 @@ type Submit = (
   arena?: number,
   inputs?: Copy[],
   save?: Copy[],
-  previous?: Copy[],
+  options?: DispatchOptions,
 ) => Promise<void>;
 
 // A tiled output can be larger than any buffer on the device. The host
@@ -41,11 +61,13 @@ export function* readbackBatches(
   for (const v of new Set(cols)) {
     const item = saved.get(v);
     if (!item) continue;
-    // Six discarded tree levels cover 64 leaves. A shorter FRI column
-    // can request their sibling at the frontier, so fetch the aligned pair.
-    const length = open ? Math.min(128 * item.stride, v.length) : v.length;
+    // Six discarded levels cover 64 leaves. Ordinary columns open the
+    // projected query only. Packed FRI columns also open sibling pairs
+    // at shorter heights, which can require the adjacent subtree.
+    const block = item.stride === 1 ? 64 : 128;
+    const length = open ? Math.min(block * item.stride, v.length) : v.length;
     const shift = open ? open.max - Math.log2(v.length / item.stride) : 0;
-    const offsets = open ? new Set(open.qs.map(i => ((i >>> shift) & ~127) * item.stride)) : [0];
+    const offsets = open ? new Set(open.qs.map(i => ((i >>> shift) & -block) * item.stride)) : [0];
     if (length * 4 > maxBufferSize) throw Error('resident column exceeds device limit');
     for (const offset of offsets) {
       if (bytes + length * 4 > maxBufferSize) {
@@ -60,8 +82,8 @@ export function* readbackBatches(
   if (bytes) yield { parts, bytes };
 }
 
-// Twiddles stay in dispatch order. Normalization and prefix expansion run as
-// separate outer stages, even when the whole transform fits in one tile.
+// Pack twiddles in dispatch order, leaving gaps for cached GPU tables.
+// The first and last global passes own prefix expansion and normalization.
 export function transformPasses(
   passes: Pass[],
   words: Uint32Array,
@@ -69,20 +91,28 @@ export function transformPasses(
   domain: Domain,
   inverse: boolean,
   from?: Domain,
+  cached?: (twiddles: Uint32Array, offset: number) => boolean,
 ) {
   const tables = inverse ? domain.backward : domain.forward;
   const levels = from?.log ?? domain.log;
   for (let i = 0; i < levels; i++) {
     const s = inverse ? i : levels - 1 - i;
     const twiddles = tables[s]!;
-    words.set(twiddles, offset);
+    if (!cached?.(twiddles, offset)) words.set(twiddles, offset);
     if (levels > fftTileLog && s < fftTileLog) {
       if (s === (inverse ? 0 : fftTileLog - 1))
         passes.push([domain.size, 0, offset, Number(inverse), Kernel.LocalTransform]);
     } else {
       const mode = inverse ? (i === levels - 1 ? inv(domain.size) : 1)
         : from && i === 0 ? 0xffffffff : 0;
-      passes.push([domain.size, 2 ** s, offset, mode, Kernel.Transform]);
+      const previous = passes.at(-1);
+      if (i && previous?.[4] === Kernel.Transform) {
+        // Keep the original twiddle layout. Forward transforms expand
+        // on the first stride and inverses normalize on the last stride.
+        previous[1] = Math.min(previous[1], 2 ** s);
+        if (inverse) previous[3] = mode;
+        previous[4] = Kernel.Radix4;
+      } else passes.push([domain.size, 2 ** s, offset, mode, Kernel.Transform]);
     }
     offset += twiddles.length;
   }
@@ -91,14 +121,14 @@ export function transformPasses(
 
 // Keep batches in canonical nonce order. Each size divides 2^32, so all
 // lanes of a dispatch share a single high word.
-export async function grindBatches(job: Grind, submit: Submit, highWords = 2 ** 32) {
+export async function grindBatches(job: Grind, submit: Submit, highWords = 2 ** 32, n = job.n) {
   const digest = new Uint32Array(Uint8Array.from(job.digest).buffer);
   const hit = new Uint32Array(1);
   for (let hi = 0; hi < highWords; hi++)
-    for (let lo = 0; lo < 2 ** 32; lo += job.n) {
-      await submit(Kernel.Grind, hit, digest, [[job.n, hi, lo, 2 ** job.bits - 1]], 1);
+    for (let lo = 0; lo < 2 ** 32; lo += n) {
+      await submit(Kernel.Grind, hit, digest, [[n, hi, lo, 2 ** job.bits - 1]], 1);
       if (hit[0]) {
-        job.nonce = (BigInt(hi) << 32n) + BigInt(lo + job.n - hit[0]);
+        job.nonce = (BigInt(hi) << 32n) + BigInt(lo + n - hit[0]);
         return true;
       }
     }
@@ -164,21 +194,30 @@ export async function compute(
       blocks = n / 128;
     const words = 4 * (n + blocks);
     if (lowMemory || n < 128 || words > limit || blocks > 65535) return false;
-    const input = new Uint32Array(4 + 4 * n);
+    // The lookup builder already knows every affected row. Scatter the
+    // four limbs together before performing the same circle-order scan.
+    const rows = job.rows?.length && 5 * job.rows.length < 4 * n ? job.rows : undefined;
+    const input = new Uint32Array(4 + (rows ? 5 * rows.length : 4 * n));
     input.set(job.shift);
-    job.cols.forEach((col, h) => input.set(col, 4 + h * n));
+    const passes: Pass[] = [];
+    if (rows) {
+      let at = 4;
+      for (const row of rows) {
+        input[at++] = row;
+        for (const col of job.cols) input[at++] = col[row]!;
+      }
+      passes.push([rows.length, n, 0, ScanPhase.Scatter]);
+    } else job.cols.forEach((col, h) => input.set(col, 4 + h * n));
     const output = new Uint32Array(4 * n);
     const log = Math.log2(n);
+    passes.push([blocks, n, log, rows ? ScanPhase.Sparse : ScanPhase.Dense]);
+    passes.push([1, n, log, ScanPhase.Prefix], [n, n, log, ScanPhase.Apply]);
     const columns = job.cols.map((_, h) => output.subarray(n * h, n * (h + 1)));
     await submit(
       Kernel.Scan,
       output,
       input,
-      [
-        [blocks, n, log, 0],
-        [1, n, log, 1],
-        [n, n, log, 2],
-      ],
+      passes,
       1,
       4 * words,
       [],
@@ -219,9 +258,19 @@ export async function compute(
   let n = Math.min(job.n, lowMemory ? 16384 : 1048576, job.kind === 'air' ? job.block : job.n);
   while (n >= 128 && (header.length + n * width > limit || 20 * n > limit)) n /= 2;
   if (n < 128) return false;
-  const input = new Uint32Array(header.length + n * width);
+  // Fully resident AIR and quotient columns need no host backing store.
+  // Quotients may still upload their two compact twiddle tables.
+  const residentColumns = job.kind !== 'fold' && resident && job.cols.every(resident);
+  const hostWidth = residentColumns ? (job.kind === 'air' ? 0 : 3 / 4) : width;
+  const input = new Uint32Array(header.length + n * hostWidth);
   input.set(header);
   const output = new Uint32Array(n * (job.kind === 'fold' ? 4.125 : 4));
+  // A resident quotient returns one denominator flag per tile. A resident
+  // fold returns the Merkle frontier. Each fits in the full output's budget.
+  const flags = job.kind === 'quotient' && n < job.n && !lowMemory
+    ? new Uint32Array(job.n / n) : undefined;
+  const frontier = job.kind === 'fold' && n < job.n && !lowMemory && !(job.frontier.byteOffset % 4)
+    ? new Uint32Array(job.frontier.buffer, job.frontier.byteOffset, job.n / 8) : undefined;
   for (let start = 0; start < job.n; start += n) {
     const inputs: Copy[] = [];
     let at = header.length;
@@ -257,7 +306,7 @@ export async function compute(
           undefined,
           inputs,
           job.out.map((v, h): Copy => [v, start, h * n, n]),
-          previous,
+          { previous },
         );
         if (!resident?.(job.out[0]!))
           job.out.forEach((col, h) => col.set(output.subarray(n * h, n * (h + 1)), start));
@@ -276,6 +325,7 @@ export async function compute(
           output.byteLength + 4,
           inputs,
           [[job.out, 4 * start, 0, 4 * n]],
+          { batch: flags && { target: flags, offset: start / n } },
         );
         if (resident?.(job.out)) break;
         for (let k = 0; k < output.length; k += 4)
@@ -295,8 +345,10 @@ export async function compute(
         const passes: Pass[] = [[n, +!!job.line.length, +job.hasCircle, +!!job.circle.length]];
         for (let k = 0; k < 7; k++)
           passes.push([n >> k, k ? 0 : 4, k ? 16 : 0, 0x80000000 + 4 * n - n / 8, Kernel.Tree]);
-        await submit(Kernel.Fold, output, input, passes, 1, 20 * n * 4, inputs, [[job.out, 4 * start, 0, 4 * n]]);
+        await submit(Kernel.Fold, output, input, passes, 1, 20 * n * 4, inputs,
+          [[job.out, 4 * start, 0, 4 * n]], { batch: frontier && { target: frontier, offset: start / 8 } });
         if (!resident?.(job.out)) job.out.set(output.subarray(0, 4 * n), 4 * start);
+        else if (frontier) break;
         job.frontier.set(new Uint8Array(output.buffer, 16 * n, n / 2), start / 2);
         break;
       }

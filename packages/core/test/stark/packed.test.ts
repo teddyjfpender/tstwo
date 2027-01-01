@@ -145,6 +145,27 @@ test.skipIf(!usingKernels())('SIMD splits a wide quotient at the scratch limit w
   }
 }, 30000);
 
+test.skipIf(!usingKernels())('repeated mask offsets can exceed the packed arena after a narrow group', () => {
+  const d = new Domain(15), source = Uint32Array.from({ length: d.size }, (_, i) => i + 1);
+  // One column contributes once at the first point and 1,024 times at
+  // the second. Its second group needs more than 128 MiB before splitting.
+  const masks = [[0, ...Array<number>(1024).fill(1)]];
+  const values: Q[][] = [masks[0]!.map(m => [m + 1, 2, 3, 4])];
+  const points = new Map([
+    [0, randomPoint([1, 2, 3, 4])],
+    [1, randomPoint([7, 1, 2, 3])],
+  ]);
+  const random: Q = [7, 8, 9, 10], row = (i: number) => [source[i]!];
+  const packed = new Uint32Array(4 * d.size);
+  const result = quotients(values, masks, points, random, d.x, d.y, row, packed, [source]);
+  expect(result).toHaveLength(d.size);
+  for (const i of [0, 16383, 16384, 32767]) {
+    const expected = quotients(values, masks, points, random,
+      d.x.subarray(i, i + 1), d.y.subarray(i, i + 1), () => row(i));
+    expect(result[i]).toEqual(expected[0]!);
+  }
+}, 30000);
+
 test('large zero transforms preserve shape and a final nonzero coefficient survives', () => {
   const d = new Domain(14);
   const input = new Uint32Array(16384);
@@ -164,6 +185,17 @@ test.skipIf(!usingKernels())('fused extension matches separate transforms across
   expect(extendColumns({ columns, from, to })).toEqual({ coefficients, evals });
   // An independent forward pass exercises every subtree of the reconstruction.
   expect(from.transform(coefficients[3]!, false)).toEqual(sparse);
+});
+
+test.skipIf(!usingKernels())('a cold arena survives lazy inversion of borrowed twiddles', () => {
+  const tower = new Domain(20), from = new Domain(16, tower), to = new Domain(17, tower);
+  const columns = [from.x, from.y, from.y, from.x];
+  // Recreate the worker after constructing its domains. Inverting the
+  // tower now requires more arena space than the extension itself.
+  enableProverKernels(readFileSync(new URL('../../../../kernels/target/stwo.wasm', import.meta.url)));
+  const packed = extendColumns({ columns, from, to })!;
+  expect(from.transform(packed.coefficients[0]!, false)).toEqual(from.x);
+  expect(to.transform(packed.coefficients[1]!, false)).toEqual(packed.evals[1]!);
 });
 
 test.skipIf(!usingKernels())('packed folds agree with scalar QM31 at carry boundaries', () => {

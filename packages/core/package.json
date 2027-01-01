@@ -11,14 +11,36 @@
       "module": "./index.ts",
       "default": "./dist/index.js"
     },
-    "./compact": "./src/compact.ts",
-    "./protocol": "./src/protocol.ts",
+    "./compact": {
+      "bun": "./src/compact.ts",
+      "types": "./dist/src/compact.d.ts",
+      "module": "./src/compact.ts",
+      "default": "./dist/compact.js"
+    },
+    "./verify": {
+      "bun": "./src/verify.ts",
+      "types": "./dist/src/verify.d.ts",
+      "module": "./src/verify.ts",
+      "default": "./dist/verify.js"
+    },
+    "./protocol": {
+      "bun": "./src/protocol.ts",
+      "types": "./dist/src/protocol.d.ts",
+      "module": "./src/protocol.ts",
+      "default": "./dist/protocol.js"
+    },
+    "./protocol/webgpu": {
+      "bun": "./src/stark/webgpu.ts",
+      "types": "./dist/src/stark/webgpu.d.ts",
+      "module": "./src/stark/webgpu.ts",
+      "default": "./dist/protocol/webgpu.js"
+    },
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },
   "scripts": {
     "dev": "bun run --watch index.ts",
-    "build": "vite build && tsc -p tsconfig.build.json --noEmit false --declaration --emitDeclarationOnly --outDir dist",
+    "build": "vite build && vite build --mode umd && tsc -p tsconfig.build.json --noEmit false --declaration --emitDeclarationOnly --outDir dist && node declaration-imports.mjs",
     "test": "bun test --coverage",
     "lint": "eslint . --max-warnings=0"
   }

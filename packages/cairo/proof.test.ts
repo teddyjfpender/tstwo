@@ -1,7 +1,7 @@
 import { test, expect } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
-import { encodeNativeCairoProof } from './proof';
+import { cairoStarkBytes, encodeNativeCairoProof } from './proof';
 import { checkNativeCairo } from './check';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ const json = Buffer.from(JSON.stringify(proof));
 test('the full Cairo encoding equals the Rust reference digest', () => {
   const { stark, bincode } = encodeNativeCairoProof(json);
   expect(stark.length).toBe(402580);
+  expect(cairoStarkBytes(proof.stark_proof)).toEqual(stark);
   expect(bincode.length).toBe(452350);
   expect(createHash('sha256').update(bincode).digest('hex')).toBe(
     '15d8d501399ca1b2a801827ff34cbf16545929daf2e331970e01368b29913886',

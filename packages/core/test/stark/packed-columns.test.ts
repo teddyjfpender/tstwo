@@ -19,6 +19,10 @@ kernels('packed reciprocals handle partial tiles, rejection and subsequent reuse
   const output = fastBatchInverse(input)!;
   expect(output.every((v, i) => mulM31(v, input[i]!) === 1)).toBe(true);
   expect(input).toEqual(expected);
+  for (let vectors = 1; vectors <= 4; vectors++) {
+    const tail = input.subarray(0, 4096 + vectors * 4);
+    expect(fastBatchInverse(tail)).toEqual(output.subarray(0, tail.length));
+  }
   for (const i of [0, 4095, 4096, 8193, input.length - 1]) {
     input[i] = 0;
     expect(() => batchInverse(input)).toThrow('0 has no inverse');
@@ -36,10 +40,12 @@ kernels('mixed-height nodes hash their own child pair before the column values',
   for (const width of [1, 2, 3, 4, 5, 6, 7, 8, 10, 16, 32, 40, 54, 57, 64, 77, 128]) {
     const cols = Array.from({ length: width }, (_, j) =>
       Uint32Array.from({ length: n }, (_, i) => j * n + i));
+    const leaves = columnLeaves(n, cols)!;
     const result = columnLeaves(n, cols, children)!;
     for (const i of [0, 127, 128, 2047, 2048, 4095]) {
       const pair = children.subarray(64 * i, 64 * (i + 1));
       const values = new Uint8Array(Uint32Array.from(cols.map(c => c[i]!)).buffer);
+      expect(leaves.subarray(32 * i, 32 * (i + 1))).toEqual(blake2s(values));
       expect(result.subarray(32 * i, 32 * (i + 1))).toEqual(blake2s(Uint8Array.of(...pair, ...values)));
     }
     if (width === 4) {
@@ -86,6 +92,24 @@ kernels('streamed trees match retained levels and every mixed-height opening', (
     ]);
     expect(tree.open(positions)).toEqual(expected.open(positions));
   }
+});
+
+kernels('a callback inside the SIMD frontier still participates in every opening', () => {
+  const log = 17;
+  const values = Uint32Array.from({ length: 4 << log }, (_, i) => Math.imul(123457, i) >>> 1);
+  const rows: Rows = new Map([
+    [log, (i: number) => values.subarray(4 * i, 4 * i + 4)],
+    [log - 3, (i: number) => Uint32Array.of(i, i + 1, 0, 0)],
+  ]);
+  rows.columns = new Map([[log, [values]]]);
+  const full = new Tree(log, rows);
+  const packed = Tree.commit(log, rows);
+  expect(packed.levels[log]).toBeUndefined();
+  expect(packed.levels[log - 1]).toBeUndefined();
+  expect(packed.levels[log - 2]).toEqual(full.levels[log - 2]!);
+  expect(packed.root).toEqual(full.root);
+  const positions = new Map([[log, [0, 23, 65535, (1 << log) - 1]], [log - 3, [0, 7, 1000]]]);
+  expect(packed.open(positions)).toEqual(full.open(positions));
 });
 
 kernels('variable-width SIMD rows stop at their own partial or exact block boundary', () => {

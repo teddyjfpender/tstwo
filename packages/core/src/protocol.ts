@@ -25,10 +25,11 @@ export {
 } from './stark/math';
 export { compile, type Expr } from './stark/air';
 export { type Proof, encode, decode } from './stark/codec';
-export { draw, mix, grindPlan, type LayerStore } from './stark/fri';
+export { draw, mix, grindPlan } from './stark/transcript';
+export type { LayerStore } from './stark/merkle';
 export { batches, interactionMasks, type drawRelations } from './stark/logup';
 export { Tree, type Rows } from './stark/merkle';
-export { run, extend } from './stark/plan';
+export { run, extend, type SparseColumns } from './stark/plan';
 export { layoutPlan, checkSamples, verifyOpenings, type Col } from './stark';
 // The Node preprocessing workers use the same SIMD state without loading WGSL.
 export { enableProverKernels, hashPacked, setHashBatch } from './stark/accelerator';

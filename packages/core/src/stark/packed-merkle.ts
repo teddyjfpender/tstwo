@@ -2,6 +2,11 @@ import { hashOp } from './kernel-ops';
 import { active, base, maxBytes, pool, scratch } from './kernel-runtime';
 import type { Rows } from './merkle';
 
+// A worker wake-up can dominate a short final level. Measure the
+// work in BLAKE2s blocks, since a wide mixed-height row needs several.
+const parallelBlocks = 4096;
+const minColumnRows = 1024;
+
 // One shared slot per worker. The caller owns each slot until it submits
 // a batch, then waits for the digest bytes before reusing the slot.
 type HashBatch = (
@@ -95,7 +100,7 @@ export function fastLevel(
   const len = n * w * 4;
   const buf = scratch(len + 32 * n);
   packRows(n, w, width, new Uint8Array(buf, base, len), children, row);
-  if (pool && n >= 16384 && n % (4 * pool.count) === 0)
+  if (pool && n * Math.ceil(w / 16) >= parallelBlocks && n % (4 * pool.count) === 0)
     pool.dispatch(op, n, base, base + len, w);
   else kernel(base, base + len, n, w);
   const view = new Uint8Array(buf, base + len, 32 * n);
@@ -120,7 +125,7 @@ function level(n: number, columns: Uint32Array[]): Level | undefined {
 // boundary. A leading uniform child is the repeated zero-column FRI prefix.
 function tiledTree(n: number, levels: Level[], child?: Uint8Array) {
   const wasm = active;
-  if (!wasm?.treeRange || hashBatch || n < 4096) return;
+  if (!wasm?.treeRange || hashBatch || n < minColumnRows) return;
   const uniform = child?.length === 32;
   if (uniform && !levels[0]!.packed) return;
   if (child && !uniform && child.length !== 64 * n) return;
@@ -134,28 +139,34 @@ function tiledTree(n: number, levels: Level[], child?: Uint8Array) {
     words += width / 2 ** i;
   }
 
-  // Leave distinct storage for each level of the tile, plus 128
-  // interleaved rows per worker. Only the final level leaves scratch.
+  // Only the retained frontier leaves scratch. Earlier treeRange kernels
+  // took two additional arguments for a private interleaving workspace.
   const header = 2 * levels.length;
-  const fixed = header + (uniform ? 8 : 0) + count * 128 * maxWidth;
+  const laneWords = wasm.treeRange.length === 9 ? 0 : 128 * maxWidth;
   const hashWords = 16 - 8 / reduction;
+  // Stagger wide columns to avoid mapping every load to the same
+  // cache set. Each level halves the stride. Keep even the narrowest
+  // one aligned to four words while hashing exactly the requested rows.
+  const padding = words >= 16 ? Math.max(32, 4 * reduction) : 0;
+  const fixed = header + (uniform ? 8 : 0) + count * laneWords + padding * (words + hashWords);
   const perRow = words + (child && !uniform ? 16 : 0) + hashWords;
   let tile = Math.min(n, 262144);
-  while (4 * (fixed + tile * perRow) > maxBytes && tile >= 4096) tile /= 2;
-  if (tile < 4096 || n % tile || tile % (4 * count * reduction)) return;
+  while (4 * (fixed + tile * perRow) > maxBytes && tile >= minColumnRows) tile /= 2;
+  if (tile < minColumnRows || n % tile || tile % (4 * count * reduction)) return;
   const memory = scratch(4 * (fixed + tile * perRow));
   const pairs = base + 4 * header;
   const src = pairs + (child ? uniform ? 32 : tile * 64 : 0);
-  const dst = src + 4 * tile * words;
-  const tiles = dst + 4 * hashWords * tile;
+  const capacity = tile + padding;
+  const dst = src + 4 * capacity * words;
+  const tiles = dst + 4 * hashWords * capacity;
   const spec = new Uint32Array(memory, base, header);
   for (const [i, { width, packed }] of levels.entries()) spec.set([width, Number(packed)], 2 * i);
   const digests = new Uint8Array(memory, pairs, src - pairs);
   if (uniform) digests.set(child);
-  const input = new Uint32Array(memory, src, tile * words);
-  const output = new Uint8Array(memory, tiles - 32 * tile / reduction, 32 * tile / reduction);
+  const input = new Uint32Array(memory, src, capacity * words);
+  const output = new Uint8Array(memory, tiles - 32 * capacity / reduction, 32 * tile / reduction);
   const result = new Uint8Array(32 * n / reduction);
-  const args = [tile, base, levels.length, src, child ? pairs : 0, Number(uniform), dst, tiles, 512 * maxWidth];
+  const args = [capacity, base, levels.length, src, child ? pairs : 0, Number(uniform), dst, tiles, 4 * laneWords];
   for (let start = 0; start < n; start += tile) {
     if (child && !uniform) digests.set(child.subarray(64 * start, 64 * (start + tile)));
     let pos = 0;
@@ -163,10 +174,10 @@ function tiledTree(n: number, levels: Level[], child?: Uint8Array) {
       const stride = (packed ? 4 : 1) / 2 ** i;
       for (const col of columns) {
         input.set(col.subarray(start * stride, (start + tile) * stride), pos);
-        pos += tile * stride;
+        pos += capacity * stride;
       }
     }
-    if (pool) pool.dispatch('treeRange', tile, ...args);
+    if (pool && tile * Math.ceil(maxWidth / 16) >= parallelBlocks) pool.dispatch('treeRange', tile, ...args);
     else wasm.treeRange(0, tile, ...args);
     result.set(output, 32 * start / reduction);
   }
@@ -174,7 +185,7 @@ function tiledTree(n: number, levels: Level[], child?: Uint8Array) {
 }
 
 export function columnLeaves(n: number, cols: Uint32Array[], child?: Uint8Array) {
-  if (!cols.length || n < 4096) return;
+  if (!cols.length || n < minColumnRows) return;
   const leaf = level(n, cols);
   return leaf && tiledTree(n, [leaf], child);
 }

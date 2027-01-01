@@ -2,6 +2,8 @@
 // statement and AIR via checkCairoExecution or the native verifier.
 import {
   P,
+  addM31,
+  mulM31,
   Blake2sChannel,
   verifyOpenings,
   draw,
@@ -18,23 +20,9 @@ import {
   unbox,
   randomPoint,
 } from '@tstwo/core/protocol';
-import { parseStark } from './proof';
+import { readCairoProof, type DecodedCairoProof, type PublicData, type Segment } from './proof';
 
-type State = { pc: number; ap: number; fp: number };
-type Memory = [number, number[]][];
-type Pointer = { id: number; value: number };
-type Segment = { start_ptr: Pointer; stop_ptr: Pointer };
-interface PublicData {
-  initial_state: State;
-  final_state: State;
-  public_memory: {
-    public_segments: Record<string, Segment | null>;
-    program: Memory;
-    output: Memory;
-    safe_call: Memory;
-  };
-}
-const state = (s: State) => [s.pc, s.ap, s.fp];
+const state = (s: PublicData['initial_state']) => [s.pc, s.ap, s.fp];
 const segments = (d: PublicData) =>
   Object.values(d.public_memory.public_segments).filter((v): v is Segment => v !== null);
 
@@ -64,17 +52,33 @@ function publicLookup(ch: Blake2sChannel, d: PublicData) {
     for (let i = words.length - 1; i >= 0; i--) t = plus(times(t, alpha!), [words[i]!, 0, 0, 0]);
     return minus(t, z!);
   };
-  const denominators: Q[] = [];
+  // Accumulate the sum of reciprocal denominators with one final
+  // inversion. No list of public memory denominators needs to survive.
+  let product: Q = [1, 0, 0, 0], sum: Q = zero;
+  function addTerm(v: Q) {
+    sum = plus(times(sum, v), product);
+    product = times(product, v);
+  }
+  // MemoryIdToBig combines [id, limb_0, ..., limb_27] with powers of
+  // the same challenge for every address. Ignore zero limbs, which are
+  // common in program words, and scale the remaining powers by M31.
+  const [z, alpha] = elements[14]!;
+  const powers = [alpha!];
+  for (let i = 1; i < 28; i++) powers.push(times(powers[i - 1]!, alpha!));
   function memory(addr: number, id: number, limbs: number[]) {
-    const words = [id];
-    for (let i = 0; i < 252; i += 9) {
-      const k = i >>> 5,
-        shift = i & 31;
+    const value: Q = [id, 0, 0, 0];
+    for (let i = 0; i < 28; i++) {
+      const k = (9 * i) >>> 5,
+        shift = (9 * i) & 31;
       let word = (limbs[k] ?? 0) >>> shift;
       if (shift > 23) word |= (limbs[k + 1] ?? 0) << (32 - shift);
-      words.push(word & 511);
+      word &= 511;
+      if (!word) continue;
+      const scale = powers[i]!;
+      for (let j = 0; j < 4; j++) value[j] = addM31(value[j]!, mulM31(word, scale[j]!));
     }
-    denominators.push(combine(13, [addr, id]), combine(14, words));
+    addTerm(combine(13, [addr, id]));
+    addTerm(minus(value, z!));
   }
   const { initial_state: a, final_state: b, public_memory: m } = d;
   for (const [base, section] of [
@@ -88,21 +92,19 @@ function publicLookup(ch: Blake2sChannel, d: PublicData) {
     memory(a.ap + i, x.id, [x.value]);
     memory(b.ap - seg.length + i, y.id, [y.value]);
   });
-  denominators.push(combine(0, state(b)), minus(zero, combine(0, state(a))));
-  // One inversion for all public memory entries.
-  let product: Q = [1, 0, 0, 0],
-    sum: Q = zero;
-  for (const v of denominators) {
-    sum = plus(times(sum, v), product);
-    product = times(product, v);
-  }
+  addTerm(combine(0, state(b)));
+  addTerm(minus(zero, combine(0, state(a))));
   check(!equal(product, zero), 'degenerate public lookup');
   return times(sum, inverse(product));
 }
 
 export function checkNativeCairo(proof: Uint8Array, sizes: number[][]) {
-  const raw = JSON.parse(new TextDecoder().decode(proof));
-  const p = parseStark(raw.stark_proof);
+  const decoded = readCairoProof(proof);
+  checkDecodedCairo(decoded, sizes);
+  return decoded;
+}
+
+export function checkDecodedCairo({ raw, proof: p }: DecodedCairoProof, sizes: number[][]) {
   const ch = Blake2sChannel.create(),
     c = p.config;
   for (const v of [c.powBits, c.logBlowup, c.queries, c.logLast]) ch.mix_u64(v);

@@ -17,6 +17,10 @@ interface CommittedColumns {
 
 const limbs = (size: number) => Array.from({ length: 4 }, () => new Uint32Array(size));
 
+function addColumns(dst: Uint32Array, src: Uint32Array, count: number) {
+  for (let i = 0; i < count; i++) dst[i] = addM31(dst[i]!, src[i]!);
+}
+
 // Build the four coefficient columns in transcript order. A component
 // can run on the device, in WASM tiles or in the scalar row interpreter.
 export function* composition(
@@ -31,7 +35,7 @@ export function* composition(
   const weights: Q[] = [one];
   while (weights.length < layout.total) weights.push(times(weights[weights.length - 1]!, alpha));
   weights.reverse();
-  const result = limbs(2 ** layout.comp);
+  const result: Uint32Array[] = limbs(2 ** layout.comp);
   // Interpolation is linear. Sum the evaluations at one height before
   // transforming, then merge their coefficient prefixes in canonical order.
   const buckets = new Map<number, Uint32Array[]>();
@@ -148,18 +152,24 @@ export function* composition(
       for (let k = 0; k < 4; k++) {
         const dst = prior[k]!,
           src = cols[k]!;
-        if (!(yield* tryArithmetic({ kind: 'sum', src, dst })))
-          for (let i = 0; i < src.length; i++) dst[i] = addM31(dst[i]!, src[i]!);
+        if (!(yield* tryArithmetic({ kind: 'sum', src, dst }))) addColumns(dst, src, src.length);
       }
   }
-  for (const [log, columns] of [...buckets].sort(([a], [b]) => a - b))
+  let prefix = 0;
+  for (const [log, columns] of [...buckets].sort(([a], [b]) => a - b)) {
+    const domain = get(log);
     for (let k = 0; k < 4; k++) {
       const dst = result[k]!,
-        src = columns[k]!,
-        domain = get(log);
-      if (yield* tryArithmetic({ kind: 'sum', src, dst, domain })) continue;
+        src = columns[k]!;
+      if (yield* tryArithmetic({ kind: 'sum', src, dst, domain, prefix })) continue;
       const poly = domain.transform(src, true);
-      for (let i = 0; i < poly.length; i++) dst[i] = addM31(dst[i]!, poly[i]!);
+      // The suffix has no prior contributions. The tallest polynomial
+      // already owns a full result buffer, so keep it in place.
+      addColumns(poly, dst, prefix);
+      if (poly.length === dst.length) result[k] = poly;
+      else dst.set(poly);
     }
+    prefix = domain.size;
+  }
   return result;
 }

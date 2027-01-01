@@ -29,10 +29,32 @@ export interface Proof {
   last: Q[];
 }
 
+// Measure the bincode sections before allocating the output. BLAKE2s
+// digests always occupy 32 bytes. A Poseidon digest has a u64 length
+// followed by up to 76 decimal digits.
+function capacity(p: Proof) {
+  const digest = p.config.hash === 'poseidon252' ? 8 + 76 : 32;
+  const path = (hashes: Hash[]) => 16 + hashes.length * digest;
+  // PCS config, six outer vector lengths, nonce and last-layer log size.
+  let n = 20 + 6 * 8 + 8 + 4 + p.roots.length * digest + p.last.length * 16;
+  for (const tree of p.samples) {
+    n += 8;
+    for (const column of tree) n += 8 + 16 * column.length;
+  }
+  for (const hashes of p.paths) n += path(hashes);
+  for (const tree of p.values) n += 8 + 4 * tree.length;
+  for (const layer of p.layers)
+    n += 8 + 16 * layer.witness.length + path(layer.hashes) + digest;
+  return n;
+}
+
 export function encode(p: Proof): Uint8Array {
-  const bytes: number[] = [];
+  const bytes = new Uint8Array(capacity(p));
+  const view = new DataView(bytes.buffer);
+  let pos = 0;
   const u32 = (n: number) => {
-    bytes.push(n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24);
+    view.setUint32(pos, n, true);
+    pos += 4;
   };
   const size = (n: number) => {
     u32(n);
@@ -47,8 +69,12 @@ export function encode(p: Proof): Uint8Array {
       // starknet-ff 0.3 serializes FieldElement as a decimal string even in bincode.
       const text = felt(h).toBigInt().toString();
       size(text.length);
-      for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i));
-    } else bytes.push(...h);
+      for (let i = 0; i < text.length; i++) bytes[pos++] = text.charCodeAt(i);
+    } else {
+      check(h.byteLength === 32, 'invalid BLAKE2s digest');
+      bytes.set(h, pos);
+      pos += 32;
+    }
   };
   const q = (v: Q) => v.forEach(u32);
   const path = (h: Hash[]) => {
@@ -75,7 +101,7 @@ export function encode(p: Proof): Uint8Array {
   vec(p.layers.slice(1), layer);
   vec(p.last, q);
   u32(c.logLast);
-  return Uint8Array.from(bytes);
+  return pos === bytes.length ? bytes : bytes.slice(0, pos);
 }
 
 // Validate lengths before allocation. Layout and PCS parameters are supplied
@@ -123,7 +149,9 @@ export function decode(bytes: Uint8Array, c: Config, widths: number[][], layerCo
       (count === undefined || count === n) && n <= (bytes.length - pos) / stride,
       'invalid vector length',
     );
-    return Array.from({ length: n }, (_, i) => read(i));
+    const result = new Array<T>(n);
+    for (let i = 0; i < n; i++) result[i] = read(i);
+    return result;
   }
   const path = () => {
     const h = vec(hash, c.hash === 'poseidon252' ? 9 : 32);

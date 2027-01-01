@@ -4,4 +4,5 @@ bun run build:kernels
 dir=packages/cairo/target
 mkdir -p "$dir/protocol"
 cp packages/cairo/protocol/components.br "$dir/protocol"
-bun build packages/cairo/standalone.ts --target node --outfile "$dir/standalone.mjs"
+# Resolve workspace sources even before the ESM distribution is built.
+bun build packages/cairo/standalone.ts --target node --conditions=bun --outfile "$dir/standalone.mjs"

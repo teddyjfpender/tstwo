@@ -1,12 +1,7 @@
-import { commitTree, run, tryArithmetic, type Grind, type Plan } from './plan';
-import { fastGrind, fastFold } from './accelerator';
+import { commitTree, run, tryArithmetic, type Plan } from './plan';
+import { fastFold } from './accelerator';
 import { Poseidon252Channel } from '../channel/poseidon';
-import { Poseidon252MerkleChannel } from '../vcs/poseidon252_merkle';
-import { felt } from './poseidon';
-import { Queries } from '../queries';
-import { Block } from './hash';
-import type { Blake2sChannel } from '../channel/blake2';
-import { Blake2sHash, Blake2sHasher } from '../vcs/blake2_hash';
+import { draw, grindPlan, mix, queries, type Transcript } from './transcript';
 import type { Config, Layer, Proof } from './codec';
 import {
   type Q,
@@ -22,14 +17,12 @@ import {
   reverse,
   scale,
   times,
-  unbox,
   zero,
 } from './math';
 
 import {
   Tree,
   type LayerStore,
-  type Hash,
   type Positions,
   type Rows,
   foldPositions,
@@ -37,59 +30,7 @@ import {
   verifyTree,
 } from './merkle';
 
-export type Transcript = Blake2sChannel | Poseidon252Channel;
-export function mix(ch: Transcript, root: Hash) {
-  if (ch instanceof Poseidon252Channel) return Poseidon252MerkleChannel.mixRoot(ch, felt(root));
-  ch.updateDigest(Blake2sHasher.concatAndHash(ch.digest(), new Blake2sHash(root)));
-}
-export const draw = (ch: Transcript) => unbox(ch.draw_felt());
-
-// A caller can bound a search by high nonce words. The default covers all u64 values.
-export function grind(ch: Transcript, bits: number, highWords = 2 ** 32): bigint {
-  check(Number.isSafeInteger(highWords) && highWords >= 0 && highWords <= 2 ** 32, 'invalid nonce range');
-  if (ch instanceof Poseidon252Channel) {
-    for (let i = 0n, end = BigInt(highWords) << 32n; i < end; i++) {
-      const candidate = ch.clone();
-      candidate.mix_u64(i);
-      if (candidate.trailing_zeros() >= bits) return i;
-    }
-    throw new Error('nonce exhausted');
-  }
-  const block = new Block();
-  const bytes = ch.digestBytes();
-  const nonce = fastGrind(bytes, bits, highWords);
-  if (nonce !== undefined) return nonce;
-  const input = new DataView(bytes.buffer, bytes.byteOffset);
-  for (let j = 0; j < 8; j++) block.words[j] = input.getUint32(4 * j, true);
-  const digest = new Uint8Array(32),
-    view = new DataView(digest.buffer);
-  const mask = 2 ** bits - 1;
-  for (let hi = 0; hi < highWords; hi++) {
-    block.words[9] = hi;
-    for (let lo = 0; lo < 2 ** 32; lo++) {
-      block.words[8] = lo;
-      block.write(40, view, 0);
-      if ((view.getUint32(0, true) & mask) === 0) return (BigInt(hi) << 32n) + BigInt(lo);
-    }
-  }
-  throw new Error('nonce exhausted');
-}
-// Small searches are faster on the CPU. The caller always mixes and checks
-// the chosen nonce on the original transcript, regardless of backend.
-export function* grindPlan(ch: Transcript, bits: number): Plan<bigint> {
-  if (!(ch instanceof Poseidon252Channel) && bits >= 18 && bits <= 32) {
-    const job: Grind = {
-      kind: 'grind', n: 2 ** Math.min(20, bits), bits, digest: ch.digestBytes(),
-    };
-    if ((yield job) === true && job.nonce !== undefined) return job.nonce;
-  }
-  return grind(ch, bits);
-}
-function queries(ch: Transcript, c: Config, log: number, nonce: bigint) {
-  ch.mix_u64(nonce);
-  check(ch.trailing_zeros() >= c.powBits, 'invalid proof of work');
-  return [...Queries.generate(ch, log, c.queries).positions];
-}
+export { draw, grind, grindPlan, mix, type Transcript } from './transcript';
 
 function fold(a: Q, b: Q, alpha: Q, reciprocal: number): Q {
   return plus(plus(a, b), times(alpha, scale(minus(a, b), reciprocal)));

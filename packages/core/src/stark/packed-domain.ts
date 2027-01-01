@@ -26,12 +26,12 @@ export function packedTwiddles(
   return twiddles;
 }
 
-// Four independent prefix products per worker. A zero in any stream
+// Four independent SIMD vectors per worker. A zero in any stream
 // makes the first output of that worker zero, which is never a valid inverse.
 export function fastBatchInverse(values: Uint32Array) {
   const n = values.length;
   if (!active?.inverseRange || n < 1024 || n % 4 || 8 * n > maxBytes) return;
-  const lanes = pool && n >= 16384 && !(n % (4 * pool.count)) ? pool : undefined;
+  const lanes = pool && n >= 65536 && !(n % (4 * pool.count)) ? pool : undefined;
   const memory = scratch(8 * n);
   const dst = base + 4 * n, result = new Uint32Array(memory, dst, n);
   new Uint32Array(memory, base, n).set(values);
@@ -91,10 +91,13 @@ export function extendColumns({ columns, from, to, sparse }: Transform) {
   const m = from?.size, n = to.size;
   if (!active || !m || m < 65536 || n !== 2 * m || columns.length < 4 ||
       4 * (2 * n + m) > maxBytes || columns.some(v => v.length !== m)) return;
+  // A borrowed tower can lazily invert a larger stage in the same arena.
+  // Finish it first, since growing WASM memory detaches earlier views.
+  const inverses = from.backward;
   const buf = scratch(4 * (2 * n + m));
   const data = new Uint32Array(buf, base, n), half = data.subarray(0, m);
   const backward = base + 4 * n, forward = backward + 4 * m;
-  copyTables(new Uint32Array(buf, backward, m), from.backward);
+  copyTables(new Uint32Array(buf, backward, m), inverses);
   copyTables(new Uint32Array(buf, forward, n), to.forward);
   const coefficients: Uint32Array[] = [], evals: Uint32Array[] = [];
   const normalizer = powMinusTwo(m);

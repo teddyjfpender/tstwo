@@ -1,7 +1,8 @@
 import { Tree, type Rows } from '../src/stark/merkle';
 import { columnFrontier } from '../src/stark/packed-merkle';
-import { Domain, one, zero, type Q } from '../src/stark/math';
-import { packedScan } from '../src/stark/packed-air';
+import { compile } from '../src/stark/air';
+import { Domain, batchInverse, one, zero, type Q } from '../src/stark/math';
+import { fastTable, packedScan } from '../src/stark/packed-air';
 import {
   blockSampler, columnLeaves, disableProverKernels, enableParallelKernels, fastFold, fastLevel, fastQuotient,
 } from '../src/stark/accelerator';
@@ -22,6 +23,16 @@ function checkParallelArithmetic() {
   const values = domain.transform(coefficients, false);
   expect(values.every(x => x === 17)).toBe(true);
   expect(domain.transform(values, true).subarray(0, coefficients.length)).toEqual(coefficients);
+
+  // Both workers have a partial last block of three SIMD vectors.
+  // A zero in either block must reach the coordinator before publication.
+  const denominators = new Uint32Array(65536 + 24).fill(1);
+  for (const i of [denominators.length / 2 - 1, denominators.length - 1]) {
+    denominators[i] = 0;
+    expect(() => batchInverse(denominators)).toThrow('0 has no inverse');
+    denominators[i] = 1;
+  }
+  expect(batchInverse(denominators)).toEqual(denominators);
 
   const n = 16384;
   const low = Array<Q>(n).fill([1, 2, 3, 4]);
@@ -55,6 +66,37 @@ function checkParallelArithmetic() {
   const line = Uint32Array.from({ length: 8 * n }, (_, i) => i);
   expect(fastFold(line, undefined, xs, undefined, zero, zero, out)).toBe(out);
   expect(out.every((x, i) => x === 16 * (i >> 2) + 2 * (i % 4) + 4)).toBe(true);
+}
+
+// Share a prepared lookup matrix across lanes and both padded cosets.
+function checkParallelTable() {
+  const p = compile({
+    logSize: () => 13,
+    maxConstraintLogDegreeBound: () => 14,
+    evaluate(row) {
+      const x = row.preprocessed('x');
+      for (let k = 0; k < 8; k++)
+        row.addRelation('r', [x.add(row.constant(k))], row.constant(0).sub(row.nextTraceMask()));
+    },
+  });
+  const n = 2 ** p.comp;
+  const out = Array.from({ length: 4 }, () => new Uint32Array(n));
+  const columns = [Uint32Array.from({ length: n }, (_, i) => i + 1)];
+  const coefficients: Q[][] = [];
+  for (let k = 0; k < 8; k++) {
+    columns.push(new Uint32Array(n).fill(k + 1));
+    coefficients.push([[k, 0, 0, 0], one]);
+  }
+  const extra = Array.from({ length: 16 }, () => new Uint32Array(n));
+  const scale = (i: number) => i < n / 2 ? 1 : 3;
+  expect(fastTable(p, columns, extra, Array<Q>(4).fill(one), 0, out, zero, coefficients, scale)).toBe(true);
+  // With zero running sums, each multiplicity multiplies its partner's denominator.
+  expect(out[0]!.every((v, i) => {
+    let sum = 0;
+    for (let k = 0; k < 8; k++) sum += (k + 1) * (i + 1 + (k ^ 1));
+    return v === scale(i) * sum;
+  })).toBe(true);
+  for (const limb of out.slice(1)) expect(limb.every(x => x === 0)).toBe(true);
 }
 
 // Deliver one worker command at each coordinator wait. The real shared WASM
@@ -125,6 +167,7 @@ test.skipIf(!existsSync(wasm))(
         padded.set(input);
         expect(domain.transform(actual, true)).toEqual(padded);
         checkParallelArithmetic();
+        checkParallelTable();
         // Distinct affine columns expose swapped lane, row and block offsets.
         for (const width of [16, 18, 22, 26, 32]) {
           const cols = Array.from({ length: width }, (_, j) =>
@@ -141,7 +184,7 @@ test.skipIf(!existsSync(wasm))(
         // different lane has yet to consume at a higher level.
         const rows: Rows = new Map();
         rows.columns = new Map();
-        for (const [log, width] of [[14, 8], [13, 2], [12, 5], [10, 1]] as const) {
+        for (const [log, width] of [[14, 16], [13, 2], [12, 5], [10, 1]] as const) {
           const cols = Array.from({ length: width }, (_, j) =>
             Uint32Array.from({ length: 2 ** log }, (_, i) => j * 37 + i + 19 * log));
           rows.columns.set(log, cols);

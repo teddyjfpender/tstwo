@@ -102,7 +102,7 @@ export class Blake2sChannel implements Channel {
   mix_felts(felts: readonly SecureField[]): void {
     const hasher = new Blake2sHasher();
     hasher.update(this._digest.bytes);
-    hasher.update(SecureField.into_slice(felts as SecureField[]));
+    hasher.update(SecureField.into_slice(felts));
     this.updateDigest(hasher.finalize());
   }
 
@@ -112,14 +112,19 @@ export class Blake2sChannel implements Channel {
     const hasher = new Blake2sHasher();
     hasher.update(this._digest.bytes);
 
-    // Performance optimization: reuse buffer
-    const buf = new Uint8Array(4);
+    // Pack whole blocks, with bounded scratch even for long transcripts.
+    const buf = new Uint8Array(4 * Math.min(data.length, 4096));
     const view = new DataView(buf.buffer);
-
+    let used = 0;
     for (const word of data) {
-      view.setUint32(0, word >>> 0, true); // Little-endian
-      hasher.update(buf);
+      view.setUint32(used, word, true);
+      used += 4;
+      if (used === buf.length) {
+        hasher.update(buf);
+        used = 0;
+      }
     }
+    if (used) hasher.update(buf.subarray(0, used));
 
     this.updateDigest(hasher.finalize());
   }

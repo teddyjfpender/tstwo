@@ -120,6 +120,21 @@ export function at(log: number, index: number): Pair {
   return index & 1 ? [p[0], neg(p[1])] : p;
 }
 
+// In bit-reversed order the x stage stores (a,b) for every eight
+// points. The y stage is a signed permutation of the same pair. Signs
+// and permutations commute with inversion since no twiddle is zero.
+function circleStage(x: Uint32Array) {
+  const y = new Uint32Array(x.length * 2);
+  for (let i = 0; i < x.length; i += 2) {
+    const a = x[i]!, b = x[i + 1]!;
+    y[2 * i] = b;
+    y[2 * i + 1] = P - b;
+    y[2 * i + 2] = P - a;
+    y[2 * i + 3] = a;
+  }
+  return y;
+}
+
 // The first circle butterfly uses y, then x, then 2x²-1 and its iterates.
 // Each stage pairs consecutive blocks of increasing power-of-two width.
 export class Domain {
@@ -128,13 +143,27 @@ export class Domain {
   private inverses?: Uint32Array[];
   private xs?: Uint32Array;
   private ys?: Uint32Array;
+  private readonly larger?: Domain;
   get backward() {
     // Extension domains need no inverse twiddles until interpolation or FRI.
-    return (this.inverses ??= this.forward.map(batchInverse));
+    if (this.inverses) return this.inverses;
+    if (this.log < 3) return this.inverses = this.forward.map(batchInverse);
+    const stages: Uint32Array[] = this.larger
+      ? this.larger.backward.slice(this.larger.log - this.log + 1)
+      : this.forward.slice(1).map(batchInverse);
+    return this.inverses = [circleStage(stages[0]!), ...stages];
   }
 
-  constructor(readonly log: number) {
+  constructor(readonly log: number, larger?: Domain) {
     const n = this.size = 2 ** log;
+    if (larger && log >= 3 && log < larger.log) {
+      // Repeated doubling on the canonical circle puts all x stages of
+      // a smaller domain at the end of the larger one's twiddle table.
+      this.larger = larger;
+      const stages = larger.forward.slice(larger.log - log + 1);
+      this.forward.push(circleStage(stages[0]!), ...stages);
+      return;
+    }
     const packed = packedTwiddles(log, generators, at);
     if (packed) {
       this.forward.push(...packed);
@@ -175,33 +204,43 @@ export class Domain {
     }
   }
 
-  // FFTs need only the compact twiddles. Materialize dense coordinates
-  // for consumers such as the quotient pass, which visits every row.
+  // The prover streams aligned tiles straight out of the compact tables.
+  // Other callers can still request a full coordinate column.
   get x() {
-    if (this.xs) return this.xs;
-    const x = new Uint32Array(this.size);
+    return this.xs ??= this.fillX(new Uint32Array(this.size), 0);
+  }
+  get y() {
+    return this.ys ??= this.fillY(new Uint32Array(this.size), 0);
+  }
+  /** Fill one four-row-aligned interval of a circle quotient. */
+  coordinates(start: number, x: Uint32Array, y: Uint32Array) {
+    check(Number.isInteger(start) && start >= 0 && start % 4 === 0 && x.length === y.length &&
+      x.length % 4 === 0 && start + x.length <= this.size, 'invalid coordinate range');
+    this.fillX(x, start);
+    this.fillY(y, start);
+  }
+  private fillX(x: Uint32Array, start: number) {
     if (this.log < 2) x.fill(generators[this.log + 1]![0]);
     else {
       const t = this.forward[1]!;
-      for (let i = 0; i < t.length; i++) {
-        const a = t[i]!;
-        x[4 * i] = x[4 * i + 1] = a;
-        x[4 * i + 2] = x[4 * i + 3] = neg(a);
+      for (let i = 0, j = start >>> 2; i < x.length; i += 4) {
+        const a = t[j++]!;
+        x[i] = x[i + 1] = a;
+        x[i + 2] = x[i + 3] = neg(a);
       }
     }
-    return this.xs = x;
+    return x;
   }
-  get y() {
-    if (this.ys) return this.ys;
-    const y = new Uint32Array(this.size);
+  private fillY(y: Uint32Array, start: number) {
     if (this.log) {
       const t = this.forward[0]!;
-      for (let i = 0; i < t.length; i++) {
-        y[2 * i] = t[i]!;
-        y[2 * i + 1] = neg(t[i]!);
+      for (let i = 0, j = start >>> 1; i < y.length; i += 2) {
+        const a = t[j++]!;
+        y[i] = a;
+        y[i + 1] = neg(a);
       }
     }
-    return this.ys = y;
+    return y;
   }
 
   transform(input: Uint32Array, interpolate: boolean): Uint32Array {

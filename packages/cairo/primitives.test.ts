@@ -2,7 +2,16 @@ import { test, expect } from 'bun:test';
 import { createHash } from 'node:crypto';
 import * as reference from '@scure/starknet';
 import { prime } from '@tstwo/core/protocol';
+import { mod } from './felt';
 import { pedersen } from './pedersen';
+
+test('felt reduction is canonical at both ends of the field', () => {
+  for (const multiple of [-prime, -2n, -1n, 0n, 1n, 2n, prime]) {
+    expect(mod(multiple * prime - 1n)).toBe(prime - 1n);
+    expect(mod(multiple * prime)).toBe(0n);
+    expect(mod(multiple * prime + 1n)).toBe(1n);
+  }
+});
 
 test('Pedersen agrees with the independent Starknet implementation', () => {
   const samples = Array.from({ length: 12 }, (_, i) => {

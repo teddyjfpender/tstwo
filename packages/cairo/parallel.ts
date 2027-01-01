@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fillPedersen } from './pedersen';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { Domain, Tree, enableProverKernels, hashPacked, setHashBatch } from '@tstwo/core/protocol';
-import { publicColumns, publicRows, keep, type Preprocessing } from './public';
+import { publicColumns, publicValues, publicRows, keep, type Preprocessing } from './public';
 
 type Task =
   | { op: 'fft'; indices: number[] }
@@ -55,13 +55,12 @@ function run(task: Task): Result {
   };
   let d: Domain | undefined, e: Domain | undefined;
   return task.indices.map((i) => {
-    const { log, value } = columns[i]!;
+    const { log } = columns[i]!;
     if (!d || d.log !== log) {
       e = d?.log === log + 1 ? d : new Domain(log + 1);
       d = new Domain(log);
     }
-    const v = new Uint32Array(2 ** log);
-    for (let j = 0; j < v.length; j++) v[j] = value(j);
+    const v = publicValues(columns[i]!);
     const p = d.transform(v, true);
     return [i, p, share(e!.transform(p, false))];
   });

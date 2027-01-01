@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
 import { executeCairo } from './vm';
 import { adaptCairo } from './adapter';
-import { expandWitness, type Component } from './witness';
+import { expandWitness, provingWitness, type Component } from './witness';
 import { checkCairoExecution } from './prove';
 import { first, pedersenLookup } from './pedersen';
 import { cairoProgram, rowPrograms, type Rule } from './schedule';
 import components from './components';
-import { publicColumns, preprocess } from './public';
+import { publicColumns, publicValues, preprocess } from './public';
 
 const read = (name: string) =>
   JSON.parse(
@@ -44,14 +44,65 @@ for (const v of cases)
     60000,
   );
 
+test('Cairo sparse hints describe exactly the nonzero rows of generated counters', () => {
+  const fixture = cases.find(c => c.name === 'all_opcode_components')!;
+  const { components, sparse } = provingWitness(adaptCairo(executeCairo(bytes(fixture.program))));
+  let tracked = 0;
+  for (const { cols, name } of components) {
+    for (const col of cols) {
+      const indices = sparse.get(col);
+      if (name === 'verify_bitwise_xor_12') expect(indices).toBeDefined();
+      if (!indices) continue;
+      const expected = [];
+      for (let j = 0; j < col.length; j++) if (col[j]) expected.push(j);
+      expect(indices).toEqual(expected);
+      tracked++;
+    }
+  }
+  expect(tracked).toBeGreaterThan(16);
+  expect(traceDigest(components)).toBe(fixture.trace);
+}, 60000);
+
+test('word tiles agree with the scalar interpreter through the last padded row', () => {
+  const fixture = cases.find(c => c.name === 'bitwise')!;
+  const program = structuredClone(fixture.program) as { data: string[] };
+  expect(program.data.slice(34, 36)).toEqual(['0x400780017fff8000', '0x32']);
+  program.data[35] = '0x401'; // Cross a tile and force padding in the builtin.
+  const input = adaptCairo(executeCairo(bytes(program)));
+  const tiled = expandWitness(input);
+  const programs = [...rowPrograms.values()].filter(([name]) =>
+    name.includes('_opcode') || name === 'bitwise_builtin');
+  try {
+    // Negation is a scalar operation. Appending it to the register file
+    // without changing an output forces the scalar path on the same inputs.
+    for (const [name, ops, outs, targets] of programs)
+      rowPrograms.set(name, [name, [...ops, ['neg', outs[0]!]], outs, targets]);
+    const scalar = expandWitness(input);
+    expect(tiled.claim).toEqual(scalar.claim);
+    expect(traceDigest(tiled.components)).toBe(traceDigest(scalar.components));
+  } finally {
+    for (const program of programs) rowPrograms.set(program[0], program);
+  }
+}, 60000);
+
 test('Poseidon rows and range multiplicities match with and without repeated-row sharing', () => {
   const fixture = cases.find(c => c.name === 'poseidon')!;
   const input = adaptCairo(executeCairo(bytes(fixture.program)));
-  const leaves = ['cube_252', 'range_check_felt_252_width_27'].map(name => rowPrograms.get(name)!);
+  const programs = [
+    'cube_252', 'range_check_felt_252_width_27',
+    'poseidon_3_partial_rounds_chain', 'poseidon_full_round_chain',
+  ].map(name => rowPrograms.get(name)!);
   try {
-    // Make the first output read the row index through i - i. Index-dependent
-    // programs must execute every row, including the disabled padding rows.
-    for (const [name, ops, outs, targets] of leaves) {
+    for (const [name, ops, outs, targets] of programs) {
+      // Move the chain id read out of its designated register. The
+      // general interpreter must still produce every subsidiary row.
+      if (name.endsWith('_chain')) {
+        const changed = [...ops, ops[1]!];
+        changed[1] = ['get', 0, 1];
+        rowPrograms.set(name, [name, changed, [ops.length, ...outs.slice(1)], targets]);
+        continue;
+      }
+      // Force index-dependent leaves to execute every row, including padding.
       const i = ops.length;
       rowPrograms.set(name, [
         name,
@@ -62,9 +113,22 @@ test('Poseidon rows and range multiplicities match with and without repeated-row
     }
     expect(traceDigest(expandWitness(input).components)).toBe(fixture.trace);
   } finally {
-    for (const program of leaves) rowPrograms.set(program[0], program);
+    for (const program of programs) rowPrograms.set(program[0], program);
   }
 }, 60000);
+
+test('dense public tables agree with random access across bit boundaries', () => {
+  for (const col of publicColumns()) {
+    if (col.log > 20) continue;
+    const dense = publicValues(col);
+    expect(dense.length).toBe(2 ** col.log);
+    for (let i = 1; i < dense.length; i *= 2) {
+      expect(dense[i - 1]).toBe(col.value(i - 1));
+      expect(dense[i]).toBe(col.value(i));
+    }
+    expect(dense[dense.length - 1]).toBe(col.value(dense.length - 1));
+  }
+});
 
 test('replay Rust proof with standalone AIR and reject a different program or parameter set', () => {
   const [, proof] = read('opcodes');
@@ -154,9 +218,12 @@ test('Cairo shares commutative expressions and preserves ordered differences and
     expect(regs[xMinusY!]).toBe(6);
     expect(regs[yMinusX!]).toBe(0x7fffffff - 6);
 
+    const input = adaptCairo(executeCairo(bytes(cases.find(c => c.name === 'bitwise')!.program)));
+    constraints.length = count;
+    constraints.push(1);
+    expect(() => expandWitness(input)).toThrow('invalid verify_instruction constraint');
     constraints.length = count;
     relations.push(['UnknownRelation', 1, ['t0']]);
-    const input = adaptCairo(executeCairo(bytes(cases.find(c => c.name === 'bitwise')!.program)));
     expect(() => expandWitness(input)).toThrow('unsupported subsidiary relation');
   } finally {
     constraints.length = count;

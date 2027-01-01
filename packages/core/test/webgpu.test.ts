@@ -7,6 +7,8 @@ import { test, expect } from 'bun:test';
 import { createProver, prove, P, verifyBatch, type Air } from '../index';
 import { WideFibonacciEval } from '../src/examples/fibonacci';
 import { Domain, inv, type Q } from '../src/stark/math';
+import { positions } from '../src/stark/layout';
+import { pairs, Tree } from '../src/stark/merkle';
 import { commitTree, extend, run, type Grind, type SampleColumn } from '../src/stark/plan';
 
 test('async prover preserves CPU bytes, validates inputs and releases resources', async () => {
@@ -213,8 +215,33 @@ test('readback respects maxBufferSize for CPU fallback and aligned FRI openings'
   const blocks = [...readbackBatches([a, packed], saved, 4096, open)];
   expect(blocks.map(batch => batch.bytes)).toEqual([3072, 2048]);
   expect(blocks.flatMap(batch => batch.parts.map(([, i, n]) => [i, n])))
-    .toEqual([[0, 128], [128, 128], [0, 512], [512, 512]]);
+    .toEqual([[0, 64], [64, 64], [128, 64], [192, 64], [0, 512], [512, 512]]);
+  const sparse = [...readbackBatches([a, packed], saved, 4096, { max: 9, qs: [128, 129] })];
+  expect(sparse.flatMap(batch => batch.parts.map(([, i, n]) => [i, n])))
+    .toEqual([[64, 64], [0, 512]]);
   expect([...readbackBatches([host], saved, 4096)]).toEqual([]);
+});
+
+test('readback alone reconstructs every discarded level of a mixed-height opening', () => {
+  const log = 10, keep = log - 6;
+  const sizes = [10, 9, 8, 7, 6, 5, 4];
+  const open = { max: 11, qs: [128, 129, 1023, 2047] };
+  for (const stride of [1, 4]) {
+    const rows = (cols: Uint32Array[]) => new Map(cols.map((v, j) =>
+      [sizes[j]!, (i: number) => v.subarray(i * stride, (i + 1) * stride)]));
+    const sources = sizes.map(l => Uint32Array.from({ length: stride * 2 ** l }, (_, i) => l + i));
+    const full = new Tree(log, rows(sources));
+    const partial = sources.map(v => new Uint32Array(v.length));
+    const saved = new Map<Uint32Array, { stride: number; source: Uint32Array }>();
+    partial.forEach((v, j) => saved.set(v, { stride, source: sources[j]! }));
+    for (const { parts } of readbackBatches(partial, saved, 4096, open)) {
+      for (const [v, start, n] of parts) v.set(saved.get(v)!.source.subarray(start, start + n), start);
+    }
+    const pos = positions({ max: open.max, sizes }, open.qs);
+    if (stride === 4) for (const [l, indices] of pos) pos.set(l, pairs(indices));
+    const rebuilt = Tree.fromFrontier(log, keep, rows(partial), full.levels[keep]!);
+    expect(rebuilt.open(pos)).toEqual(full.open(pos));
+  }
 });
 
 test('retaining a tile requires space for each full destination', () => {

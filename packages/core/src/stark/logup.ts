@@ -1,8 +1,8 @@
 import { run, tryArithmetic, type Plan, type SparseColumns } from './plan';
 import { packedAir, packedScan } from './packed-air';
 import type { Program } from './air';
-import type { Transcript } from './fri';
-import { P, addM31, subM31 } from '../fields/m31';
+import type { Transcript } from './transcript';
+import { P, addM31, subM31, mulM31 } from '../fields/m31';
 import {
   type Q,
   box,
@@ -217,6 +217,21 @@ export function tableCoefficients(p: Program, el: Elements) {
   });
 }
 
+// The lookup compiler checks linearity and table recognition excludes
+// trace-dependent denominators. Evaluate each affine form once per live
+// entry without running unrelated register instructions on the same row.
+function tableValue(weights: Q[], columns: Uint32Array[], row: number): Q {
+  let [a, b, c, d] = weights[0]!;
+  for (let i = 1; i < weights.length; i++) {
+    const x = columns[i - 1]![row]!, w = weights[i]!;
+    a = addM31(a, mulM31(x, w[0]));
+    b = addM31(b, mulM31(x, w[1]));
+    c = addM31(c, mulM31(x, w[2]));
+    d = addM31(d, mulM31(x, w[3]));
+  }
+  return [a, b, c, d];
+}
+
 // Only occupied entries contribute to the running sum. This avoids
 // allocating an extension-field fraction and inverse per unused entry.
 function* tableInteraction(
@@ -225,11 +240,12 @@ function* tableInteraction(
   const n = 2 ** p.log,
     out: Uint32Array[] = [],
     acc = [0, 1, 2, 3].map(() => new Uint32Array(n));
+  const coefficients = tableCoefficients(p, el);
   let claim = zero, occupied = false;
-  let touched = sparse && batches(p) > 1 ? new Set<number>() : undefined;
+  let touched = sparse && p.relations.length > 1 ? new Set<number>() : undefined;
   for (let k = 0; k < p.relations.length; k++) {
     const col = cols[p.fixed + k]!,
-      r = p.relations[k]!;
+      weights = coefficients[k]!;
     const indices: number[] = [],
       ds: Q[] = [],
       ps: Q[] = [];
@@ -239,7 +255,7 @@ function* tableInteraction(
       for (let j = indices.length - 1; j >= 0; j--) {
         const i = indices[j]!,
           delta = scale(times(t, ps[j]!), P - col[i]!);
-        for (let h = 0; h < 4; h++) acc[h]![i] = (acc[h]![i]! + delta[h]!) % P;
+        for (let h = 0; h < 4; h++) acc[h]![i] = addM31(acc[h]![i]!, delta[h]!);
         claim = plus(claim, delta);
         t = times(t, ds[j]!);
       }
@@ -256,7 +272,7 @@ function* tableInteraction(
         touched.add(i);
         if (touched.size > 4096) touched = undefined;
       }
-      const d = combine(el, r.id, r.values, p.base(column => cols[column]![i]!));
+      const d = tableValue(weights, cols, i);
       indices.push(i);
       ds.push(d);
       ps.push(product);
@@ -271,7 +287,10 @@ function* tableInteraction(
       }
       const shift = scale(claim, inv(n));
       const scanned: Uint32Array[] = [];
-      if (yield* tryArithmetic({ kind: 'scan', n, shift, cols: acc, out: scanned })) {
+      // One relation already has a unique index. For wider tables the
+      // union is sufficient even when several fractions cancel on one row.
+      const rows = p.relations.length === 1 ? nonzero : touched && [...touched];
+      if (yield* tryArithmetic({ kind: 'scan', n, shift, cols: acc, out: scanned, rows })) {
         out.push(...scanned);
         return { columns: out, claim };
       }

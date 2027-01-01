@@ -3,6 +3,7 @@ set -euo pipefail
 # Run both ordinary and paged preprocessing, even in a shell previously
 # configured for the Cairo benchmarks. Pedersen requires the full tables.
 unset PUBLIC_ARCHIVE CASE LANES RUNS GPU HARDWARE KERNEL_BUILD BROWSER_BUILD
+unset LOW_MEMORY TRACE ENGINE CPU_ONLY COVERAGE_FILE
 STWO_THREADS=1 bun run cairo:build
 bun run build:browser
 node bench/assurance/prepare.mjs

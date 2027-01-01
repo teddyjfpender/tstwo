@@ -1,5 +1,5 @@
 import { IV, SIGMA } from '../vcs/blake2s_ref';
-import { fftTileLog, maxConstraintRegisters } from './tiles';
+import { fftTileLog, maxConstraintRegisters, ScanPhase } from './tiles';
 
 // Ordered dispatches in one compute pass avoid host round trips.
 const bindings = `
@@ -28,7 +28,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   let i=id.x;
   if(i>=p.x){return;}
   if(p.y==0u){data[i]=aux[i];}
-  else{data[i]=add(data[i],aux[p.x+i]);}
+  else{data[i]=add(data[i],aux[p.y+i]);}
 }`;
 // The host has already cleared the sparse columns of the reused arena.
 export const scatterShader = bindings + `
@@ -60,6 +60,39 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     var u=add(a,b); var v=mul(t,sub(a,b));
     if(p.w!=1u){u=mul(u,p.w);v=mul(v,p.w);}
     data[i]=u; data[i+h]=v;
+  }
+}`;
+
+// Pair two adjacent global strides in one invocation. Each invocation
+// loads a disjoint quartet and stores it once after both butterflies.
+export const radix4Shader = field + `
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  if(id.x>=p.x/4u){return;}
+  let h=p.y;
+  let j=id.x>>firstTrailingBit(h);
+  let local=j*4u*h+(id.x&(h-1u));
+  let forward=p.w==0u || p.w==0xffffffffu;
+  let i=select(0u,aux[0],forward)+id.y*p.x+local;
+  var src=i;
+  if(p.w==0xffffffffu){src=id.y*4u*h+(local&(4u*h-1u));}
+  let a=data[src];let b=data[src+h];let c=data[src+2u*h];let d=data[src+3u*h];
+  if(forward){
+    let t=aux[p.z+j];
+    let off=p.z+p.x/(4u*h)+2u*j;
+    let ct=mul(t,c);let dt=mul(t,d);
+    let x=add(a,ct);let y=mul(aux[off],add(b,dt));
+    let z=sub(a,ct);let w=mul(aux[off+1u],sub(b,dt));
+    data[i]=add(x,y);data[i+h]=sub(x,y);
+    data[i+2u*h]=add(z,w);data[i+3u*h]=sub(z,w);
+  }else{
+    let t=aux[p.z+p.x/(2u*h)+j];
+    let x=add(a,b);let y=mul(aux[p.z+2u*j],sub(a,b));
+    let z=add(c,d);let w=mul(aux[p.z+2u*j+1u],sub(c,d));
+    var u=add(x,z);var v=add(y,w);
+    var r=mul(t,sub(x,z));var s=mul(t,sub(y,w));
+    if(p.w!=1u){u=mul(u,p.w);v=mul(v,p.w);r=mul(r,p.w);s=mul(s,p.w);}
+    data[i]=u;data[i+h]=v;data[i+2u*h]=r;data[i+3u*h]=s;
   }
 }`;
 
@@ -153,14 +186,22 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   var r=B;
   for(var k=0u;k<max(width,1u);k+=16u){
     var m:array<u32,16>;
-    for(var j=0u;j<16u;j++){
-      m[j]=0u; let w=j+k;
-      if(p.z==32u && w<16u){m[j]=aux[w%8u];}
-      else if(w<children){m[j]=data[2u*base-skip+w];}
-      else if(fused && w<width){m[j]=data[4u*i+w];}
-      else if(w<width){
-        let col=w-children;
-        m[j]=aux[select(p.w+i*p.y+col,(p.w&0x3fffffffu)+col*p.x+i,(p.w&0x40000000u)!=0u)];
+    // The common internal node and fused FRI leaf have fixed lengths.
+    // Only rows with attached columns need the generic block loader.
+    if(p.y==0u && p.z==16u) {
+      let off=2u*base-skip;
+      m=array<u32,16>(${Array.from({length:16},(_,i)=>'data[off+'+i+'u]').join(',')});
+    }else if(fused){
+      m[0]=data[4u*i];m[1]=data[4u*i+1u];m[2]=data[4u*i+2u];m[3]=data[4u*i+3u];
+    }else{
+      for(var j=0u;j<16u;j++){
+        m[j]=0u; let w=j+k;
+        if(p.z==32u && w<16u){m[j]=aux[w%8u];}
+        else if(w<children){m[j]=data[2u*base-skip+w];}
+        else if(w<width){
+          let col=w-children;
+          m[j]=aux[select(p.w+i*p.y+col,(p.w&0x3fffffffu)+col*p.x+i,(p.w&0x40000000u)!=0u)];
+        }
       }
     }
     var a=l;var b=r;var c=A;
@@ -333,8 +374,8 @@ fn main(@builtin(global_invocation_id) id:vec3u){
  for(var h=0u;h<4u;h++){data[h*p.x+i]=v[h];}
 }`;
 
-// Three dispatches over one storage buffer. Scan 128-row segments in
-// circle order, prefix their totals, then add each segment's carry.
+// Scatter sparse inputs into the cleared arena if needed. Scan 128-row
+// segments in circle order, prefix totals, then apply each segment's carry.
 export const scanShader = extension + `
 fn circle(i:u32)->u32 {
  let j=select(i>>1u,p.y-1u-(i>>1u),(i&1u)!=0u);
@@ -344,18 +385,24 @@ fn circle(i:u32)->u32 {
 fn main(@builtin(global_invocation_id) id:vec3u) {
  let i=id.x;if(i>=p.x){return;}
  let base=4u*p.y;
- if(p.w==0u){
+ if(p.w==${ScanPhase.Scatter}u){
+   let off=4u+5u*i;
+   let row=aux[off];
+   for(var h=0u;h<4u;h++){data[h*p.y+row]=aux[off+1u+h];}
+ }else if(p.w==${ScanPhase.Dense}u || p.w==${ScanPhase.Sparse}u){
    var v=vec4u(0u);
    for(var k=0u;k<128u;k++){
      let j=circle(128u*i+k);
      for(var h=0u;h<4u;h++){
        let pos=h*p.y+j;
-       v[h]=add(v[h],sub(aux[4u+pos],aux[h]));
+       var value:u32;
+       if(p.w==${ScanPhase.Sparse}u){value=data[pos];}else{value=aux[4u+pos];}
+       v[h]=add(v[h],sub(value,aux[h]));
        data[pos]=v[h];
      }
    }
    writeQ(p.y+i,v);
- }else if(p.w==1u){
+ }else if(p.w==${ScanPhase.Prefix}u){
    var carry=vec4u(0u);
    for(var b=0u;b<p.y/128u;b++){
      for(var h=0u;h<4u;h++){

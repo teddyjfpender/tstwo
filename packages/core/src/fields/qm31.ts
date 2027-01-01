@@ -127,15 +127,15 @@ export class QM31 implements Field<QM31>, ExtensionOf<QM31> {
     }
     return this.c0.tryIntoM31();
   }
-  static into_slice(elements: QM31[]): Uint8Array {
+  static into_slice(elements: readonly QM31[]): Uint8Array {
     const result = new Uint8Array(elements.length * 16);
+    const view = new DataView(result.buffer);
     for (let i = 0; i < elements.length; i++) {
       const el = elements[i]!;
-      const view = new DataView(result.buffer, i * 16, 16);
-      view.setUint32(0, el.c0.real.value, true);
-      view.setUint32(4, el.c0.imag.value, true);
-      view.setUint32(8, el.c1.real.value, true);
-      view.setUint32(12, el.c1.imag.value, true);
+      view.setUint32(16 * i, el.c0.real.value, true);
+      view.setUint32(16 * i + 4, el.c0.imag.value, true);
+      view.setUint32(16 * i + 8, el.c1.real.value, true);
+      view.setUint32(16 * i + 12, el.c1.imag.value, true);
     }
     return result;
   }

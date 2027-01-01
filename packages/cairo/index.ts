@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adaptCairo, encodeCairoInput, type VmOutput } from './adapter';
-import { cairoStarkBytes, assertProgram, encodeNativeCairoProof } from './proof';
+import { cairoStarkBytes, assertProgram, encodeDecodedCairoProof } from './proof';
 export { adaptCairo, encodeCairoInput, cairoStarkBytes, type VmOutput };
 const here = fileURLToPath(new URL('.', import.meta.url));
 export const checkout = join(here, 'native/target/cairo-ref/stwo_cairo_prover');
@@ -57,9 +57,9 @@ export function proveCairo(compiled: string, opts: CairoOptions) {
     writeFileSync(input, encodeCairoInput(witness));
     runNative(opts, 'prove', input, path);
     const proof = readFileSync(path);
-    assertProgram(readFileSync(compiled), proof);
-    checkNativeCairo(proof, JSON.parse(readFileSync(path + '.sizes', 'utf8')));
-    const { stark, bincode } = encodeNativeCairoProof(proof);
+    const decoded = checkNativeCairo(proof, JSON.parse(readFileSync(path + '.sizes', 'utf8')));
+    assertProgram(readFileSync(compiled), decoded.raw.claim.public_data);
+    const { stark, bincode } = encodeDecodedCairoProof(decoded);
     if (!readFileSync(path + '.full.bin').equals(bincode))
       throw new Error('Cairo serialization differs from Rust');
     if (!readFileSync(path + '.bin').equals(stark))
@@ -79,11 +79,10 @@ export function verifyCairoOrThrow(
     const path = join(d, 'incoming.json');
     writeFileSync(path, proof);
     runNative(opts, 'verify', path, path);
-    checkNativeCairo(proof, JSON.parse(readFileSync(path + '.sizes', 'utf8')));
-    assertProgram(readFileSync(compiled), proof);
-    const decoded = JSON.parse(new TextDecoder().decode(proof));
+    const { raw: decoded } = checkNativeCairo(proof, JSON.parse(readFileSync(path + '.sizes', 'utf8')));
+    assertProgram(readFileSync(compiled), decoded.claim.public_data);
     if (
-      !Buffer.from(decoded.stark_proof.commitments[0]).equals(expected.preprocessedRoot) ||
+      !Buffer.from(decoded.stark_proof.commitments[0]!).equals(expected.preprocessedRoot) ||
       !isDeepStrictEqual(decoded.claim.public_data, expected.publicData)
     )
       throw new Error('unexpected Cairo statement');

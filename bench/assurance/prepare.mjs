@@ -1,4 +1,3 @@
-import { brotliDecompressSync } from 'node:zlib';
 import { createInstrumenter } from 'istanbul-lib-instrument';
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
@@ -25,9 +24,6 @@ writeFileSync('coverage/inventory.json', JSON.stringify(inventory));
 const plugin = {
   name: 'instrument',
   setup(b) {
-    b.onLoad({filter: /cairo\/components\.ts$/}, () => b.initialOptions.platform === "browser" ? {
-      contents: brotliDecompressSync(readFileSync("packages/cairo/protocol/components.br")).toString(), loader: "json",
-    } : undefined);
     b.onLoad({filter: /\.ts$/}, ({path}) => {
       const name = relative(process.cwd(), path);
       if (inventory[name]) return { contents: readFileSync('coverage/subject/' + name, 'utf8'), loader: 'ts' };

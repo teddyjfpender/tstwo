@@ -24,6 +24,8 @@ interface Exports extends Partial<Record<HashOp, HashKernel>> {
   scanRange?: (...args: number[]) => number;
   sampleBlock: (poly: number, terms: number, n: number, out: number) => void;
   appendGroup: (n: number, prev: number, out: number, power: number) => void;
+  prepareTable?: (buf: number, fixed: number, count: number, dst: number) => number;
+  tableRange?: (...args: number[]) => number;
   tableAir: (
     n: number,
     fixed: number,

@@ -47,13 +47,22 @@ test.skipIf(!usingKernels())('paged preprocessing keeps only the smaller public 
     readPublic: () => Promise.reject(Error('unexpected page read')),
   });
   expect(p.pages?.size).toBe(0);
-  for (const [i, col] of publicColumns().entries()) {
+  const metadata = publicColumns();
+  for (const [i, col] of metadata.entries()) {
     const size = col.log > 20 ? 0 : 2 ** col.log;
     expect(p.polys[i]!.length).toBe(size);
     expect(p.ext[i]!.length).toBe(2 * size);
     const raw = p.rawColumns![i]!;
     expect(raw.length).toBe(size);
     if (size) expect(raw[size - 1]).toBe(col.value(size - 1));
+  }
+  for (const bits of [4, 9]) {
+    for (const part of [0, 1]) {
+      const xor = metadata.findIndex(c => c.name === 'bitwise_xor_' + bits + '_' + part);
+      const range = metadata.findIndex(c => c.name === 'range_check_' + bits + '_' + bits + '_column_' + part);
+      for (const columns of [p.rawColumns!, p.polys, p.ext])
+        expect(columns[xor]).toBe(columns[range]!);
+    }
   }
 }, 60000);
 
@@ -102,6 +111,28 @@ test('paged public rows reproduce dense paths and authenticate each requested pa
     .toBe('invalid public page length');
   expect(await loadPages({ tree: reference }, () => Promise.resolve(data[0]!), [0], 25).catch(message))
     .toBe('expected paged preprocessing');
+});
+
+test('a failed archive batch drains sibling reads before allowing a retry', async () => {
+  const pages = new Map<number, Uint32Array>();
+  const rows = publicRows([], false, pages);
+  const tree = Tree.fromFrontier(25, 17, rows, new Uint8Array(frontierBytes));
+  for (const sync of [true, false]) {
+    const events: string[] = [];
+    const read = (offset: number) => {
+      if (offset === frontierBytes) {
+        if (sync) throw Error('sync failure');
+        return Promise.reject(Error('async failure'));
+      }
+      return new Promise<Uint8Array>(resolve => setTimeout(() => {
+        events.push('drained');
+        resolve(new Uint8Array(pageBytes));
+      }, 0));
+    };
+    await loadPages({ tree, rows, pages }, read, [0, 256], 25).catch(e => events.push(message(e)));
+    expect(events).toEqual(['drained', sync ? 'sync failure' : 'async failure']);
+    expect(pages.size).toBe(0);
+  }
 });
 
 test('standalone public archives reject truncated indices and incompatible sources', () => {
