@@ -9,6 +9,8 @@
     "build": "bun run typecheck && bun run build:core && bun run test:exports && bun run build:app",
     "build:core": "cd packages/core && bun run build",
     "build:app": "cd packages/app && bun run build",
+    "prepare:site": "STWO_THREADS=1 bun run build:kernels && bun run build:browser && bun bench/build-site.ts",
+    "build:site": "bun run build:app",
     "dev": "cd packages/app && bun run dev",
     "test": "bun test",
     "test:exports": "tsc -p bench/assurance/tsconfig.consumer.json && tsc -p bench/assurance/tsconfig.consumer.json --module NodeNext --moduleResolution NodeNext && node bench/assurance/exports.mjs",

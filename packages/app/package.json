@@ -3,16 +3,18 @@
   "module": "index.ts",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "bun run --cwd ../.. prepare:site && vite",
     "start": "bun run index.ts",
-    "build": "vite build",
+    "build": "bun run --cwd ../.. prepare:site && vite build",
     "test": "bun test --coverage",
     "lint": "eslint . --max-warnings=0"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@tstwo/cairo": "workspace:*",
     "@tstwo/core": "workspace:*"
   },
   "peerDependencies": {
     "typescript": "^5"
   }
-} 
+}

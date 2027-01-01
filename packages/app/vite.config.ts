@@ -1,8 +1,13 @@
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vite';
+
+const headers = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
 
 export default defineConfig({
-  build: {
-    outDir: 'dist',
-    sourcemap: true
-  }
-}) 
+  publicDir: 'target/static',
+  server: { headers },
+  preview: { headers },
+  build: { outDir: 'dist' },
+});
