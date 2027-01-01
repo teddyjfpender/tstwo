@@ -30,6 +30,18 @@ export type WorkerMessage =
   | { type: 'done' }
   | { type: 'error'; message: string };
 
+export type ProofDigest = Pick<BenchmarkResult, 'bytes' | 'sha256'>;
+
+/** Generated sizes use the first replay-verified proof as the reference for warm runs. */
+export function proofDigestCheck(pinned: ProofDigest | undefined) {
+  let reference = pinned;
+  return (actual: ProofDigest) => {
+    if (!reference) reference = actual;
+    else if (actual.bytes !== reference.bytes || actual.sha256 !== reference.sha256)
+      throw Error(pinned ? 'The proof differs from the pinned Rust reference' : 'The proof changed across runs');
+  };
+}
+
 export function checkRequest({ id, backend, lanes, runs }: BenchmarkRequest) {
   if (!id || !Number.isSafeInteger(runs) || runs < 1) throw Error('Invalid benchmark request');
   if (!['simd', 'parallel', 'webgpu'].includes(backend) || ![1, 2, 4, 8].includes(lanes) ||

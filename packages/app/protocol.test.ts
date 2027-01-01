@@ -1,5 +1,18 @@
 import { expect, test } from 'bun:test';
-import { checkRequest, hardwareLabel, transfers } from './protocol';
+import { checkRequest, hardwareLabel, proofDigestCheck, transfers } from './protocol';
+
+test('check every pinned proof and compare repeated generated proofs to the first replay', () => {
+  const proof = { bytes: 100, sha256: 'a'.repeat(64) };
+  const pinned = proofDigestCheck(proof);
+  const generated = proofDigestCheck(undefined);
+  for (const altered of [{ ...proof, bytes: 101 }, { ...proof, sha256: 'b'.repeat(64) }])
+    expect(() => pinned(altered)).toThrow('pinned Rust reference');
+  pinned({ ...proof });
+  generated(proof);
+  generated({ ...proof });
+  expect(() => generated({ ...proof, sha256: 'b'.repeat(64) })).toThrow('changed across runs');
+  expect(() => generated({ ...proof, bytes: 101 })).toThrow('changed across runs');
+});
 
 test('the benchmark rejects mislabeled lane counts and invalid run counts', () => {
   const request = { id: 'bitwise', backend: 'simd', lanes: 1, runs: 2 } as const;

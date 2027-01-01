@@ -1,11 +1,13 @@
 /// <reference types="@webgpu/types" />
 import type { VmOutput } from '@tstwo/cairo';
 import type * as BrowserProver from '@tstwo/cairo/browser';
-import { checkRequest, hardwareLabel, transfers, type BenchmarkRequest, type WorkerMessage } from './protocol';
+import {
+  checkRequest, hardwareLabel, proofDigestCheck, transfers, type BenchmarkRequest, type WorkerMessage,
+} from './protocol';
+import { selectFixture, type Fixture } from './sweep';
 
 type ProvingModule = typeof BrowserProver;
 type VmModule = { execute(module: WebAssembly.Module, program: unknown): VmOutput };
-type Fixture = { id: string; program: unknown; expected: { bytes: number; sha256: string } };
 declare const self: {
   onmessage: ((event: MessageEvent<BenchmarkRequest>) => void) | null;
   postMessage(message: WorkerMessage): void;
@@ -27,9 +29,7 @@ async function bytes(name: string) {
 
 async function fixture(id: string) {
   const cases = await (await load('cases.json')).json() as Fixture[];
-  const selected = cases.find(c => c.id === id);
-  if (!selected?.expected) throw Error('No Rust reference for this program');
-  return selected;
+  return selectFixture(cases, id);
 }
 
 // One dedicated worker per backend. Intercept only this worker's selection
@@ -75,6 +75,7 @@ async function benchmark(request: BenchmarkRequest) {
     else await cairo.enableParallelKernels(kernels, asset('lane-worker.js'), lanes);
     const { prover, adapter } = await session(cairo, frontier, backend === 'webgpu');
     try {
+      const checkDigest = proofDigestCheck(expected);
       for (let run = 1; run <= runs; run++) {
         const progress = (stage: string) => self.postMessage({ type: 'progress', run, stage });
         const before = { ...prover.stats };
@@ -93,10 +94,10 @@ async function benchmark(request: BenchmarkRequest) {
         const verifyStart = performance.now();
         cairo.checkCairoExecution(compiled, json, { ...params, pedersen: false });
         const verifyMs = performance.now() - verifyStart;
+        progress('Checking proof digest');
         const digest = await crypto.subtle.digest('SHA-256', bincode);
         const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-        if (bincode.length !== expected.bytes || sha256 !== expected.sha256)
-          throw Error('The proof differs from the pinned Rust reference');
+        checkDigest({ bytes: bincode.length, sha256 });
         self.postMessage({
           type: 'result', run, lanes, vmMs, proveMs, verifyMs, adapter, ...counters,
           steps: output.relocatable_trace.length, bytes: bincode.length, sha256,
