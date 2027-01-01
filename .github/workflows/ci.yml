@@ -96,6 +96,13 @@ jobs:
             bun run bench:cairo:scaling all_opcode_components
           done
 
+      - name: Test the benchmark site and worker controls
+        if: matrix.engine == 'chromium'
+        run: |
+          bun bench/build-site.ts
+          ./node_modules/.bin/vite build packages/app
+          node bench/site-ui.mjs
+
   models:
     runs-on: ubuntu-24.04
     permissions:
