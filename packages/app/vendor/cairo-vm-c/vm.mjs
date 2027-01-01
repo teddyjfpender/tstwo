@@ -10,7 +10,7 @@ export function execute(module, p) {
     p.identifiers?.['__main__.__end__']?.pc !== 4 ||
     JSON.stringify(p.builtins) !== JSON.stringify(builtins.split(' ')) ||
     !Array.isArray(p.data) ||
-    p.data.length > 65536
+    p.data.length > 524288
   )
     throw Error('Unsupported Cairo Zero layout');
   const vm = new WebAssembly.Instance(module, {
@@ -22,6 +22,9 @@ export function execute(module, p) {
     },
   }).exports;
   vm._initialize?.();
+  // TStwo also ships a larger benchmark build. Check the module's bound
+  // before creating an input view over the fixed-size word buffer.
+  if (p.data.length > (vm.maxWords?.() ?? 65536)) throw Error('Cairo program exceeds VM capacity');
   const words = new BigUint64Array(vm.memory.buffer, vm.words(), 4 * p.data.length);
   p.data.forEach((word, i) => {
     if (typeof word !== 'string') throw Error('Expected string word');

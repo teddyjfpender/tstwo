@@ -5,6 +5,10 @@ import {
   checkRequest, hardwareLabel, proofDigestCheck, transfers, type BenchmarkRequest, type WorkerMessage,
 } from './protocol';
 import { selectFixture, type Fixture } from './sweep';
+import { bookPoint } from './book-sweeps';
+import { bookProgram } from './book-programs';
+import { bookHash } from './book-hash';
+import { doublingProgram } from './book-ec';
 
 type ProvingModule = typeof BrowserProver;
 type VmModule = { execute(module: WebAssembly.Module, program: unknown): VmOutput };
@@ -28,6 +32,14 @@ async function bytes(name: string) {
 }
 
 async function fixture(id: string) {
+  const point = bookPoint(id);
+  if (point) {
+    const { axis, size } = point;
+    const program = axis === 'ec' ? doublingProgram(size) :
+      axis === 'sha2' || axis === 'sha2-chain' || axis === 'sha3' || axis === 'sha3-chain'
+        ? bookHash(axis, size) : bookProgram(axis, size);
+    return { program, expected: undefined };
+  }
   const cases = await (await load('cases.json')).json() as Fixture[];
   return selectFixture(cases, id);
 }
@@ -62,7 +74,7 @@ async function benchmark(request: BenchmarkRequest) {
   const [cairo, vm, module, frontier, kernels, { program, expected }] = await Promise.all([
     import(asset('browser.js')) as Promise<ProvingModule>,
     import(asset('vm.mjs')) as Promise<VmModule>,
-    bytes('cairo.wasm').then(data => WebAssembly.compile(data)),
+    bytes(bookPoint(id) ? 'book.wasm' : 'cairo.wasm').then(data => WebAssembly.compile(data)),
     bytes('frontier.bin'),
     bytes(lanes === 1 ? 'stwo.wasm' : 'threads.wasm'),
     fixture(id),

@@ -47,7 +47,7 @@ if (import.meta.main) {
     copyFileSync(target + '/' + name, out + '/' + name);
   copyFileSync(target + '/browser/cairo/browser.js', out + '/browser.js');
   copyFileSync(target + '/browser/core/src/stark/lane-worker.js', out + '/lane-worker.js');
-  for (const name of ['vm.mjs', 'cairo.wasm'])
+  for (const name of ['vm.mjs', 'cairo.wasm', 'book.wasm'])
     copyFileSync(vendor + '/' + name, out + '/' + name);
   copyFileSync(vendor + '/LICENSE', out + '/cairo-vm-c-LICENSE.txt');
   copyFileSync('LICENSE.md', out + '/tstwo-LICENSE.txt');

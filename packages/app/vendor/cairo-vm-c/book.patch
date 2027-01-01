@@ -1,0 +1,30 @@
+--- a/browser/bridge.c
++++ b/browser/bridge.c
+@@ -4,3 +4,6 @@
+ #define EXPORT(name) __attribute__((export_name(#name)))
+-enum { LIMIT = 65536, SEGMENTS = 256 };
++/* TStwo book benchmarks need more code, trace and builtin cells.
++ * Keep the small upstream module for the original cases. */
++enum { LIMIT = 524288, SEGMENTS = 256 };
++EXPORT(maxWords) unsigned maxWords(void) { return LIMIT; }
+ static Felt code[LIMIT];
+@@ -43,2 +46,6 @@
+     for (i=0;i<SEGMENTS;i++) caps[i] = i < 2 ? LIMIT : (i < 11 ? 4096 : 256);
++    caps[0] = n;
++    caps[4] = caps[7] = 131072;
++    caps[5] = LIMIT;
++    for (i=11;i<15;i++) caps[i] = 65536;
+     segments = 11;
+--- a/browser/vm.mjs
++++ b/browser/vm.mjs
+@@ -12,3 +12,3 @@
+     !Array.isArray(p.data) ||
+-    p.data.length > 65536
++    p.data.length > 524288
+   )
+@@ -24,2 +24,5 @@
+   vm._initialize?.();
++  // TStwo also ships a larger benchmark build. Check the module's bound
++  // before creating an input view over the fixed-size word buffer.
++  if (p.data.length > (vm.maxWords?.() ?? 65536)) throw Error('Cairo program exceeds VM capacity');
+   const words = new BigUint64Array(vm.memory.buffer, vm.words(), 4 * p.data.length);

@@ -30,6 +30,7 @@
       "name": "@tstwo/app",
       "dependencies": {
         "@fontsource-variable/manrope": "^6.0.0",
+        "@noble/curves": "1.7.0",
         "@tstwo/cairo": "workspace:*",
         "@tstwo/core": "workspace:*",
       },
